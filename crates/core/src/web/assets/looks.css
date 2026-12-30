@@ -1,22 +1,56 @@
 /* 换外观：预览和试用时的一条、外观页、缩小的首页，和不常见的几种选择。 */
 
 /* 单色的图标、发光的边、没有背景光 */
-body[data-icons="mono"] [class*="hue-"]:not(#light), .sketch[data-icons="mono"] .sk-icon { --hue: var(--ink); --hue-soft: var(--sunken); --hue-ink: var(--ink); --on-hue: var(--bg); }
+body[data-icons="mono"] [class*="hue-"]:not(#light, dialog:not(.ui-sheet) *), .sketch[data-icons="mono"] .sk-icon { --hue: var(--ink); --hue-soft: var(--sunken); --hue-ink: var(--ink); --on-hue: var(--bg); }
 body[data-glow="none"] #light { display: none !important; }
 body[data-glow="own"] .ask-box::before { background: conic-gradient(var(--glow-1), var(--accent), var(--glow-2), var(--glow-3), var(--glow-1)) !important; }
 body[data-edge="glow"][data-lit] .page .app-card { box-shadow: 0 0 0 1px var(--hue), 0 0 26px -6px var(--hue) !important; }
-body[data-density="compact"] .row { min-height: 48px; }
-body[data-density="roomy"] .row { min-height: 64px; }
+body[data-density="compact"] .row:not(dialog:not(.ui-sheet) *) { min-height: 48px; }
+body[data-density="roomy"] .row:not(dialog:not(.ui-sheet) *) { min-height: 64px; }
 
 /* 材质：色块。没有影子，按钮用主题色的浅底 */
 body[data-material="tonal"], .sketch[data-material="tonal"] { --shadow: 0 0 #0000; }
 body:is([data-material="tonal"], [data-material="glass"]) .app-ui { --fill-2: light-dark(color-mix(in srgb, var(--ink) 9%, transparent), color-mix(in srgb, var(--ink) 16%, transparent)); }
 body[data-material="tonal"] { --button: var(--accent-soft); --button-in: var(--accent-soft); }
-/* 玻璃：深色时影子看不出来，卡片里外的按钮都亮一层 */
+/* 玻璃：控件的大小、底色照 iOS 27 的组件（docs/design.md 有逐项的比较）。普通按钮是半透明的灰底、主题色的字 */
 @supports (color: light-dark(#fff, #000)) {
-  body[data-material="glass"] { --button: light-dark(var(--surface), color-mix(in srgb, var(--ink) 15%, var(--surface))); --button-in: light-dark(var(--sunken), color-mix(in srgb, var(--ink) 15%, var(--surface))); }
+body[data-material="glass"] {
+  --button: var(--fill-3); --button-in: var(--fill-3); --button-ink: color-mix(in srgb, var(--accent) 65%, var(--ink)); --button-shadow: none; --fill-3: light-dark(#7676801f, #7676803d); --hairline: light-dark(#0000001f, #ffffff1f);
+  & .app-ui button.ui-press:not(.primary, .main, .danger) { background: var(--fill-3); color: color-mix(in srgb, var(--hue-ink) 65%, var(--ink)); }
+  & .page :is(.app-bar, .home-head) .round { width: 44px; min-width: 44px; min-height: 44px !important; color: var(--ink); }
+  & .rows > li + li { border-top: 1px solid var(--hairline); }
+  /* 整张卡片能按的，字照常 */
+  & .look-preset { color: var(--ink); }
+  /* 开关 */
+  & :is(.app-ui input[role="switch"], .phone-keep input) { width: 64px; height: 28px; padding: 0 2px; }
+  & :is(.app-ui input[role="switch"], .phone-keep input)::after { width: 38px; height: 24px; border-radius: 12px; }
+  & .phone-keep input { padding: 2px; }
+  & :is(.app-ui input[role="switch"], .phone-keep input):checked::after { transform: translateX(22px); }
+  /* 几样里选一样、分页 */
+  & .segments, & .ui-pills[role="tablist"] { padding: 2px; gap: 0; margin: 0; border-radius: 99px; background: var(--fill-3); }
+  & .ui-pills[role="tablist"] button { flex: 1 0 auto; justify-content: center; color: var(--ink); }
+  & .segments span { border-radius: 99px; }
+  & .segments input:checked + span, & .app-ui .ui-pills[role="tablist"] button[aria-selected="true"] { background: light-dark(#fff, #ffffff45); color: var(--ink); font-weight: 600; box-shadow: 0 2px 20px #0000000f; }
+  /* 菜单、弹出的面板 */
+  & .menu-items { width: 250px; padding: calc(var(--s2) + 2px); border-radius: 32px; }
+  & .menu-items > * { border-radius: 22px; }
+  & .ui-sheet-head { display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; text-align: center; }
+  & .ui-sheet-head > button.ui-more { grid-area: 1 / 1; width: 44px; height: 44px; background: light-dark(#78788029, #78788052); }
+  & .ui-sheet-head > div { grid-area: 1 / 2; }
 }
-.guard, dialog:not(.ui-sheet), .sketch { --button: initial; --button-in: initial; }
+}
+@media (max-width: 760px) {
+  body[data-material="glass"][data-tab] { --bar: 76px; }
+  body[data-material="glass"] {
+    & #nav a { min-height: 54px; }
+    & .ui-sheet { width: calc(100% - 16px); max-width: none; margin: auto auto max(var(--s2), var(--safe-bottom)); border-radius: 34px; padding-bottom: var(--s4); }
+    & .ui-sheet::before { width: 60px; }
+  }
+}
+.ask-box > .icon { flex: none; margin-left: var(--s4); color: var(--muted); }
+body[data-material="glass"] .ask-box { height: 48px; & > .icon { display: block; } & > input { padding-left: 0; } }
+/* 和 app.css 开头“颜色都不变”的那几样一致 */
+.guard, dialog:not(.ui-sheet), .sketch, .attention, .risk, .trouble, .approve, .reject, .danger, .asking-who, #late, #offline { --button: initial; --button-in: initial; --button-ink: initial; --button-shadow: initial; }
 body[data-material="tonal"] .ask-box { background: var(--surface); }
 
 /* 标题：大而粗 */

@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { source } from "/apps.js";
+import { diffColors } from "/code-colors.js";
 import { size } from "/contents.js";
 import { action, block, button, empty, escape, exact, failure, field, fill, h, list as ul, message, named, toast, u } from "/dom.js";
 import { replace } from "/moves.js";
@@ -145,7 +146,7 @@ export async function one(root, { id }) {
       h("section", { "aria-labelledby": "sends" }, h("h2", { id: "sends" }, "会发出去的"),
         h("p", {}, "下面这些会", u(c.who), "。"),
         h("div", { class: "materials" },
-          h("div", { class: "material" }, h("strong", {}, "应用的代码、清单和例子"), source({ app: c.app }, c.version)),
+          h("div", { class: "material" }, h("strong", {}, "应用的清单、例子和代码"), source({ app: c.app }, c.version)),
           h("div", { class: "material" }, h("strong", {}, "这次运行做了哪些操作、结果怎样"), h("p", { class: "hint" }, "只有名称，没有具体内容。"),
             full(c.always)),
           boxes.map(([p, box]) => h("div", { class: "material" },
@@ -230,8 +231,12 @@ export function changesFrom(w) {
     if (loaded) return;
     loaded = true;
     try {
-      const { diff } = await run("version_changes", { app: w.result.app, from: w.base.version, to: w.result.version });
-      fill(body, diff ? block(diff, { diff: true, max: 200 }) : h("p", {}, "代码和清单都没有变。"));
+      const { app, version } = w.result;
+      const { diff } = await run("version_changes", { app, from: w.base.version, to: version });
+      // 全文只用来上色，取不到就不上
+      const [old, now] = diff ? await Promise.all([w.base.version, version].map((v) => run("package", { app, version: v }).catch(() => null))) : [];
+      const sources = (file) => old && now && [old, now].map((p) => p.sources[file.replace(/\.ts$/, "")] ?? "");
+      fill(body, diff ? block(diff, { diff: true, max: 200, lang: (text) => diffColors(text, sources) }) : h("p", {}, "代码和清单都没有变。"));
     } catch (e) {
       loaded = false;
       fill(body, h("p", { class: "error-text" }, message(e)));

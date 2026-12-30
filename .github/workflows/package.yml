@@ -37,8 +37,18 @@ jobs:
           NAME: ${{ inputs.name }}
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev dpkg-dev
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      # 只缓存依赖的编译结果，自己的代码每次重新编译。正式发布时不用，见 README 开头
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package-ubuntu-22.04
+          workspaces: |
+            . -> target
+            crates/desktop -> target
       - run: cargo build --locked --release -p wishledger
-      - run: cargo build --locked --release --manifest-path crates/desktop/Cargo.toml --target-dir target
+      # 各用各的输出目录：合在一起的话，存缓存前清理时会互相删掉对方的
+      - run: |
+          cargo build --locked --release --manifest-path crates/desktop/Cargo.toml
+          cp crates/desktop/target/release/wishledger-desktop target/release/
       - run: crates/desktop/packaging/linux.sh target/release dist
       # 装上、看缺不缺东西，再卸载：数据要还在
       - run: |
@@ -78,8 +88,16 @@ jobs:
         env:
           NAME: ${{ inputs.name }}
       - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package-macos
+          workspaces: |
+            . -> target
+            crates/desktop -> target
       - run: cargo build --locked --release -p wishledger
-      - run: cargo build --locked --release --manifest-path crates/desktop/Cargo.toml --target-dir target
+      - run: |
+          cargo build --locked --release --manifest-path crates/desktop/Cargo.toml
+          cp crates/desktop/target/release/wishledger-desktop target/release/
       - run: crates/desktop/mac/bundle.sh target/release dist
       - run: |
           dist/wishledger.app/Contents/MacOS/wishledger --version | grep -F "$WISHLEDGER_BUILD"
@@ -89,7 +107,8 @@ jobs:
       - run: ditto -c -k --keepParent dist/wishledger.app "dist/wishledger-$WISHLEDGER_VERSION-$WISHLEDGER_BUILD-macos-arm64.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: wishledger-macos
+          # 试用版的带上版本名：发布时按它找，见 packaging/dev_release.py 的 fetch_mac
+          name: wishledger-macos${{ inputs.name && format('-{0}', inputs.name) }}
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 14
@@ -126,6 +145,9 @@ jobs:
           done
           echo "ANDROID_NDK_ROOT=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: package-android
       - run: cargo build --locked --release -p wishledger --target aarch64-linux-android --target x86_64-linux-android
       # 这里只有临时的测试签名；固定的签名在 release.yml 里另一个任务换上，编译时碰不到密钥
       - run: |

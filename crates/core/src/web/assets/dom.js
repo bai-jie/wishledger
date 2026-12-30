@@ -2,6 +2,7 @@
 // 文件名、网页、模型或 agent（约定见 crates/core/src/command.rs 开头）。
 
 import { deceptive, invisible } from "/characters.js";
+import { colors } from "/code-colors.js";
 import { moving, pull, small } from "/touch.js";
 
 const within = (ranges, c) => {
@@ -180,15 +181,53 @@ export function withSpaces(line) {
 /** 路径、命令等要看准的一行文字。 */
 export const exact = (text) => h("bdi", { class: "exact" }, withSpaces(escape(text)));
 
-/** 多行外来内容：每行单独一个元素，带行号，折行的部分看得出仍属于同一行。 */
-export function block(text, { diff = false, max = Infinity } = {}) {
+/**
+ * 给一行转义好的字上色，字一个也不变。`marks` 是 code-colors.js 按原文 `raw` 给的位置；
+ * `parts` 是这一行已经分成的几段，标出来的空格照旧。
+ */
+export function colored(raw, marks, parts = [escape(raw)]) {
+  if (!marks?.length) return parts;
+  let at = 0;
+  let to = 0;
+  const upTo = (n) => {
+    to += escape(raw.slice(at, n)).length;
+    at = n;
+    return to;
+  };
+  const places = marks.map(([a, b, kind]) => [upTo(a), upTo(b), kind]);
+  let here = 0;
+  return parts.flatMap((part) => {
+    const start = here;
+    here += typeof part === "string" ? part.length : part.textContent.length;
+    if (typeof part !== "string") return [part];
+    const out = [];
+    let done = start;
+    while (places.length > 0 && places[0][0] < here) {
+      const [a, b, kind] = places[0];
+      const [from, end] = [Math.max(a, done), Math.min(b, here)];
+      out.push(part.slice(done - start, from - start), h("span", { class: `code-${kind}` }, part.slice(from - start, end - start)));
+      done = end;
+      if (b > here) break;
+      places.shift();
+    }
+    out.push(part.slice(done - start));
+    return out;
+  });
+}
+
+/**
+ * 多行外来内容：每行单独一个元素，带行号，折行的部分看得出仍属于同一行。
+ * `lang`：是代码（"ts"、"json"），上色；也可以是一个函数，由它给出各行的颜色。要用户批准的内容不上色。
+ */
+export function block(text, { diff = false, max = Infinity, lang } = {}) {
   const lines = String(text).replace(/\n$/, "").split("\n");
   const shown = lines.slice(0, max);
-  const box = verbatim(shown.map(escape), diff);
+  const marks = typeof lang === "function" ? lang(String(text)) : lang && colors(String(text));
+  const box = verbatim(shown.map(escape), diff, marks && ((parts, i) => colored(shown[i], marks[i], parts)));
   if (lines.length > max) {
     const more = h("button", {
       type: "button", class: "link",
-      onclick: () => wrap.replaceWith(block(text, { diff })),
+      onclick: () => wrap.replaceWith(block(text, { diff, lang })),
     }, `共 ${lines.length} 行，全部显示`);
     const wrap = h("div", {}, box, more);
     return wrap;
@@ -196,8 +235,8 @@ export function block(text, { diff = false, max = Infinity } = {}) {
   return box;
 }
 
-/** 已经转义好的各行。 */
-export function verbatim(lines, diff = false) {
+/** 已经转义好的各行。`paint(分好的几段, 第几行)`：上色。 */
+export function verbatim(lines, diff = false, paint = (parts) => parts) {
   // 开头的“--- 文件”“+++ 文件”不是改动
   const head = diff && lines[0]?.startsWith("--- ") && lines[1]?.startsWith("+++ ") ? 2 : 0;
   const kind = (l, i) => {
@@ -208,7 +247,7 @@ export function verbatim(lines, diff = false) {
     return l.startsWith("@@") ? "hunk" : undefined;
   };
   return h("ol", { class: "verbatim", tabindex: "0", "aria-label": `内容，共 ${lines.length} 行` },
-    lines.map((l, i) => h("li", { class: kind(l, i) }, h("span", {}, withSpaces(l)))));
+    lines.map((l, i) => h("li", { class: kind(l, i) }, h("span", {}, paint(withSpaces(l), i)))));
 }
 
 /** 已经转义好的各行，太长就先放开头，写明还有多少没显示。 */

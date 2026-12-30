@@ -521,6 +521,27 @@ fn app_files_go_through_their_own_path() {
     assert!(a.body.contains("沙箱"), "{}", a.body);
 }
 
+/// 每一页都要表态：整套外观都用，还是要看清再决定、只换底色。漏了的当成后一种。
+#[test]
+fn every_page_says_how_much_of_the_look_it_takes() {
+    let look = include_str!("assets/look.js");
+    let list = |name: &str| -> Vec<&str> {
+        let (_, rest) = look.split_once(&format!("const {name} = [")).unwrap();
+        let (all, _) = rest.split_once(']').unwrap();
+        all.split(", ").map(|x| x.trim_matches('"')).collect()
+    };
+    let (full, careful) = (list("FULL"), list("CAREFUL"));
+    let main = include_str!("assets/main.js");
+    let pages: Vec<_> = (main.lines())
+        .filter_map(|l| l.strip_prefix("  [\"")?.split('"').next())
+        .collect();
+    assert!(pages.len() > 15, "{pages:?}");
+    for p in &pages {
+        assert!(full.contains(p) != careful.contains(p), "{p}");
+    }
+    assert_eq!(pages.len(), full.len() + careful.len());
+}
+
 /// 间距只用 `--s1` 到 `--s8`（docs/interaction.md 的“布局”）。3 像素以下的微调不管；别的例外在同一行注明“不是间距”。
 #[test]
 fn spacing_comes_from_the_scale() {

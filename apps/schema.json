@@ -38304,6 +38304,22 @@
                                 "description": "选中时的浅底",
                                 "type": "string",
                                 "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "picked": {
+                                "description": "玻璃的底栏里，选中的那一项的字",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "picked_icon": {
+                                "description": "同上，图标",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^#[0-9a-fA-F]{6}$"
                               }
                             },
                             "required": [
@@ -38391,6 +38407,22 @@
                               "soft": {
                                 "description": "选中时的浅底",
                                 "type": "string",
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "picked": {
+                                "description": "玻璃的底栏里，选中的那一项的字",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
+                                "pattern": "^#[0-9a-fA-F]{6}$"
+                              },
+                              "picked_icon": {
+                                "description": "同上，图标",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ],
                                 "pattern": "^#[0-9a-fA-F]{6}$"
                               }
                             },
@@ -38981,6 +39013,22 @@
                                       "description": "选中时的浅底",
                                       "type": "string",
                                       "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "picked": {
+                                      "description": "玻璃的底栏里，选中的那一项的字",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "picked_icon": {
+                                      "description": "同上，图标",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
                                     }
                                   },
                                   "required": [
@@ -39068,6 +39116,22 @@
                                     "soft": {
                                       "description": "选中时的浅底",
                                       "type": "string",
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "picked": {
+                                      "description": "玻璃的底栏里，选中的那一项的字",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
+                                      "pattern": "^#[0-9a-fA-F]{6}$"
+                                    },
+                                    "picked_icon": {
+                                      "description": "同上，图标",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ],
                                       "pattern": "^#[0-9a-fA-F]{6}$"
                                     }
                                   },
@@ -39641,6 +39705,22 @@
                                   "description": "选中时的浅底",
                                   "type": "string",
                                   "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },
                               "required": [
@@ -39728,6 +39808,22 @@
                                 "soft": {
                                   "description": "选中时的浅底",
                                   "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },
@@ -40241,6 +40337,22 @@
                                   "description": "选中时的浅底",
                                   "type": "string",
                                   "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },
                               "required": [
@@ -40328,6 +40440,22 @@
                                 "soft": {
                                   "description": "选中时的浅底",
                                   "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },
@@ -40873,6 +41001,22 @@
                             "description": "选中时的浅底",
                             "type": "string",
                             "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
                         "required": [
@@ -40960,6 +41104,22 @@
                           "soft": {
                             "description": "选中时的浅底",
                             "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
@@ -41482,6 +41642,22 @@
                             "description": "选中时的浅底",
                             "type": "string",
                             "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
                         "required": [
@@ -41569,6 +41745,22 @@
                           "soft": {
                             "description": "选中时的浅底",
                             "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
@@ -42149,6 +42341,22 @@
                             "description": "选中时的浅底",
                             "type": "string",
                             "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
                         "required": [
@@ -42236,6 +42444,22 @@
                           "soft": {
                             "description": "选中时的浅底",
                             "type": "string",
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked": {
+                            "description": "玻璃的底栏里，选中的那一项的字",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "pattern": "^#[0-9a-fA-F]{6}$"
+                          },
+                          "picked_icon": {
+                            "description": "同上，图标",
+                            "type": [
+                              "string",
+                              "null"
+                            ],
                             "pattern": "^#[0-9a-fA-F]{6}$"
                           }
                         },
@@ -42826,6 +43050,22 @@
                                   "description": "选中时的浅底",
                                   "type": "string",
                                   "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },
                               "required": [
@@ -42913,6 +43153,22 @@
                                 "soft": {
                                   "description": "选中时的浅底",
                                   "type": "string",
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked": {
+                                  "description": "玻璃的底栏里，选中的那一项的字",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "pattern": "^#[0-9a-fA-F]{6}$"
+                                },
+                                "picked_icon": {
+                                  "description": "同上，图标",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
                                   "pattern": "^#[0-9a-fA-F]{6}$"
                                 }
                               },

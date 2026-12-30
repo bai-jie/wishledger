@@ -77,11 +77,12 @@
 ## 代码在哪：界面
 
 - 网页界面：`web/`（`http.rs` 收发，`mod.rs` 登录和白名单，`assets/` 前端；首页 `home.js`，导航 `nav.js`，来回换页和返回手势 `moves.js`，手机上的拖动 `touch.js`，手机底栏 `bar.js`、玻璃 `glass.js`，弹性的参数只在 `motion.js`，“我的” `me.js`，图标 `icons.js`）。
+- 代码的颜色：`code-colors.js` 只算哪几个字是哪一类，`dom.js` 的 `block` 写 `lang` 才用；待批准的、要用户确认的内容不用。颜色在 `app.css` 的 `--code-*`，对比度由 `looks/paint.rs` 的测试保证。
 - 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`fit.rs` 太长、太多时怎么办（新加会显示或会交回应用的字段，在那里也要加），`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）；加部件要一起改 `view.rs`、`widgets.js`、展示页和提示词。部件的字段只说意思，不写外观。
 - 对话：`llm.ask` 的 `messages`（`model_call.rs` 的 `chat_body`），写到哪里、停止在 `progress.rs` 和 `broker.rs`（停止后哪些不做），网页在 `chat.js`，回答的排版在 `rich.js`（不出链接和图片）。
 - 画布：`ui/canvas.rs`（把代码交给网页、启用前试一遍），`ui/canvas_js/`（引擎里先执行的 `prelude.js`、没有浏览器时检查的 `check.js`、给应用看的声明），网页里 `canvas.js` 核对单子并画、`canvas-worker.js` 开引擎；单子不可信，加一种画法要三处一起改；上限写在 `canvas.rs` 和 `canvas.js` 两处，有测试核对。
 - 首页的常用：`home.rs`。
-- 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`，改了要用真实模型试几句），网页只经 `look.js` 套用和保存（哪些页面套用是白名单），外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
+- 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`，改了要用真实模型试几句），网页只经 `look.js` 套用和保存（分三档，新加的页面要在那里表态），外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
 - 特效只写在 `effects.css`、`effects.js`，批准、权限、卸载、密钥这些页面不加。
 
 ## 代码在哪：桌面版、安卓版

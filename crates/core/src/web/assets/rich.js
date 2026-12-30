@@ -1,7 +1,8 @@
 // 模型的回答里的排版：标题、粗体、列表、代码块、引用、表格。只建元素、只放文本节点（见 dom.js），
 // 没有链接和图片：地址照字写出来。写到一半的也画得出来，没有结尾的代码块算到最后。
 
-import { append, h } from "/dom.js";
+import { colors } from "/code-colors.js";
+import { append, colored, h } from "/dom.js";
 
 /** 再长的一行不找里面的记号，照原样写。 */
 const LONG = 4000;
@@ -36,6 +37,8 @@ const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.tr
 const ITEM = /^(\s*)([-*+•]|\d{1,3}[.)、])\s+(.*)$/;
 const RULE = /^\s*([-*_])(\s*\1){2,}\s*$/;
 const FENCE = /^\s*(`{3,}|~{3,})\s*([\w+#.-]*)[^`]*$/;
+/** 上色的几种语言。 */
+const CODE = /^(ts|typescript|js|javascript|mjs|json)$/i;
 const SPLIT = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
 
 /** `live`：还在写。`table(列名, 行)` 画表格。 */
@@ -62,7 +65,7 @@ export function rich(text, { live = false, table }) {
       flush();
       const end = lines.findIndex((x, n) => n > i && x.trim().startsWith(fence[1]) && /^[`~]+$/.test(x.trim()));
       const code = lines.slice(i + 1, end < 0 ? undefined : end);
-      out.push(h("div", { class: "ui-code" }, fence[2] && h("small", {}, fence[2]), h("pre", { tabindex: "0" }, codeText(code))));
+      out.push(h("div", { class: "ui-code" }, fence[2] && h("small", {}, fence[2]), h("pre", { tabindex: "0" }, codeText(code, CODE.test(fence[2])))));
       i = end < 0 ? lines.length : end;
     } else if (l.trim() === "") {
       const kept = list;
@@ -110,7 +113,8 @@ export function rich(text, { live = false, table }) {
 }
 
 /** 一行一个文本节点：换行交给 `h` 会写成看得见的“\\n”。 */
-function codeText(lines) {
-  return lines.map((l, i) => [i > 0 && h("br"), l]);
+function codeText(lines, color) {
+  const marks = color ? colors(lines.join("\n")) : [];
+  return lines.map((l, i) => [i > 0 && h("br"), colored(l, marks[i])]);
 }
 const plain = (s) => s.replace(/\*\*|`/g, "");
