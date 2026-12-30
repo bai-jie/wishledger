@@ -46,6 +46,8 @@ mod erasure;
 mod explain;
 /// 应用读取用户选定的文件夹。
 mod files;
+/// 在要权限的卡上填设置。
+mod filling;
 /// 让模型修一次失败的运行。
 mod fix;
 /// 外部审查发现的问题的回归测试。
@@ -82,6 +84,8 @@ mod sends;
 mod stream;
 /// 权限开关、看约定。
 mod switches;
+/// 由开关决定的权限和定时，确认页上变大了的。
+mod switching;
 /// 和附带的应用一起启用。
 mod together;
 /// 试问：换个模型或参数，用同样的输入再问一次。
@@ -2337,6 +2341,7 @@ fn prompt_fences_untrusted_data() {
         contract: None,
         agreed: None,
         tapped: false,
+        live: false,
         once: Default::default(),
         raw_files: Default::default(),
     };

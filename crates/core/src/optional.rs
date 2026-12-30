@@ -3,6 +3,9 @@
 //! - 只有用户刚在应用界面里点的那一下（`Approvals::tapped`）能让系统来问，给了的也只在那时有效。
 //!   定时、有新文件、别的应用请求引起的，一律当作没有给。
 //! - 给的是看到的那些：以后范围、限定变了（只是数字变小除外），就当没有给过。
+//! - 写了 `switch` 的，那个开关打开着，这一组就按必需的算：自己运行时也有。打开要像改设置一样确认，
+//!   关掉马上生效（见 `Approver::closed`、`Core::switch_off`）。
+//! - 这一组要用、还没填的设置可以在卡上填，和给权限一起存（见 filling.rs）。
 //! - 应用只知道“没有得到允许”，和别的拒绝一样；没有办法问给了没有。
 //!
 //! 查的时候见 `Approver::closed`，问在 asking.rs，这里是格式、存下来的和给用户看的。
@@ -23,7 +26,10 @@ use crate::{
     core::{Core, LoadedApp, find_app, json_column},
     ledger::DbResult,
     limits::LimitsNow,
-    manifest::{ItemNow, Manifest, SECRET, Scope, ScopeItem, check_label, is_name},
+    manifest::{
+        Config, ItemNow, Manifest, ON, SECRET, Scope, ScopeItem, SettingKind, SettingSpec,
+        check_label, is_name,
+    },
     switches::PermissionEntry,
     types::{ErrorCode, RequestError},
 };
@@ -36,6 +42,9 @@ pub struct OptionalSpec {
     pub title: String,
     /// `permissions` 里的哪几条，写成 "net.send:api.notion.com"、"secret:@设置名"、"llm.ask:用途"
     pub permissions: Vec<String>,
+    /// 它自己运行时也要用的：一个 "type": "switch" 的设置，用户打开了，这一组就和启用时给的一样
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<String>,
 }
 
 /// 一条权限属于哪一组。
@@ -43,6 +52,17 @@ pub struct OptionalSpec {
 pub struct Group {
     pub name: String,
     pub title: String,
+    /// 决定它自己运行时有没有的开关
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<String>,
+    /// 开关打开着：按必需的算
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub on: bool,
+}
+
+/// 开关现在开着没有。
+pub(crate) fn is_on(settings: &BTreeMap<String, String>, switch: &str) -> bool {
+    settings.get(switch).is_some_and(|v| v == ON)
 }
 
 /// 用户对一组选了什么。
@@ -97,6 +117,19 @@ pub struct OptionalNow {
     /// 要先填的设置
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unset: Vec<String>,
+    /// 它自己运行时也要用的，由这个开关决定
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<SwitchNow>,
+}
+
+/// 决定一组权限在它自己运行时有没有的开关。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SwitchNow {
+    /// 设置的名字
+    pub setting: String,
+    /// 应用写的
+    pub title: String,
+    pub on: bool,
 }
 
 /// 问用户要一组权限时给他看的，和请求的内容在同一张卡上。
@@ -106,6 +139,22 @@ pub struct OptionalOffer {
     pub title: String,
     /// 这一组的全部，不只是这次用到的
     pub items: Vec<PermissionEntry>,
+    /// 要先填的设置。有的话这张卡只问填什么、给不给：应用刚才的请求是照没填时写的，不会做
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fill: Vec<FillField>,
+}
+
+/// 卡上要填的一项设置，和现在填了什么。答复之前只在内存里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FillField {
+    pub key: String,
+    pub spec: SettingSpec,
+    /// 密钥的只有名字
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    /// 刚在卡上填的新密钥，批准时才存
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new_secret: bool,
 }
 
 /// 用户怎样答复一张要权限的卡。
@@ -142,6 +191,7 @@ fn quoted(title: &str) -> String {
 /// 决定的依据里这样写。这一句删除内容后仍然留着，应用写的名字放在 `detail` 里。
 pub(crate) const MUST_FILL: &str = "用到时才要的权限，要先填好设置";
 pub(crate) const ONLY_TAPPED: &str = "用到时才要的权限，只在你操作时能用";
+pub(crate) const FILLED: &str = "刚填好设置、给了权限，这一次没有做";
 pub(crate) const REFUSED: &str = "用到时才要的权限，你没有给它";
 pub(crate) const NOT_GIVEN: &str = "用到时才要的权限还没有给，先问你";
 
@@ -165,6 +215,10 @@ impl Closed {
     }
 }
 
+pub(crate) fn just_filled(title: &str) -> Basis {
+    basis(FILLED, quoted(title))
+}
+
 pub(crate) fn must_fill(title: &str, unset: &[String]) -> Basis {
     let unset: Vec<_> = unset.iter().map(|t| quoted(t)).collect();
     basis(
@@ -174,19 +228,31 @@ pub(crate) fn must_fill(title: &str, unset: &[String]) -> Basis {
 }
 
 /// 清单里的各条属于哪一组。
-pub(crate) fn group_of(m: &Manifest, key: &str) -> Option<Group> {
+pub(crate) fn group_of(
+    m: &Manifest,
+    key: &str,
+    settings: &BTreeMap<String, String>,
+) -> Option<Group> {
     (m.optional.iter())
         .find(|(_, o)| o.permissions.iter().any(|p| p == key))
         .map(|(name, o)| Group {
             name: name.clone(),
             title: o.title.clone(),
+            switch: o.switch.clone(),
+            on: o.switch.as_ref().is_some_and(|s| is_on(settings, s)),
         })
 }
 
-/// 这个请求要不要靠用到时才要的权限，只看清单。`sure`：说不准的不算。
-pub(crate) fn asks_for(m: &Manifest, capability: &str, args: &Value, sure: bool) -> bool {
+/// 这个请求要不要靠用到时才要的权限，只看清单和开关。`sure`：说不准的不算。
+pub(crate) fn asks_for(
+    m: &Manifest,
+    settings: &BTreeMap<String, String>,
+    capability: &str,
+    args: &Value,
+    sure: bool,
+) -> bool {
     let key = capability::permission_of(capability);
-    let items = m.items(&BTreeMap::new());
+    let items = m.items(settings);
     let mut mine = (items.iter()).filter(|i| {
         i.of.permission == key
             && match &i.of.item {
@@ -194,7 +260,7 @@ pub(crate) fn asks_for(m: &Manifest, capability: &str, args: &Value, sure: bool)
                 _ => true,
             }
     });
-    let optional = |i: &ItemNow| i.group.is_some();
+    let optional = ItemNow::later;
     match sure {
         true => mine.clone().next().is_some() && mine.all(optional),
         false => mine.any(optional),
@@ -220,7 +286,28 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
     }
     let items = m.items(&BTreeMap::new());
     let mut seen = BTreeSet::new();
+    let mut switches = BTreeSet::new();
     for (name, o) in &m.optional {
+        if let Some(k) = &o.switch {
+            let fits = (m.settings.get(k)).is_some_and(|s| {
+                s.kind == SettingKind::Switch && !s.required && s.default.is_none()
+            });
+            if !fits {
+                return Err(format!(
+                    "optional 的 {name} 的 switch 写的 {k} 要是一个 \"type\": \"switch\" 的设置，不写 required 和 default：一开始是关着的，由用户打开"
+                ));
+            }
+            // 一个开关只管一组：打开它时看到的就是全部
+            if !switches.insert(k) {
+                return Err(format!("开关 {k} 在 optional 里写了两次，只能管一组"));
+            }
+            let alone = m.triggers.iter().any(|t| t.event != "manual");
+            if !alone && m.provides.is_empty() {
+                return Err(format!(
+                    "optional 的 {name} 写了 switch，但它不会自己运行：没有别的 trigger，也没有 provides"
+                ));
+            }
+        }
         if !is_name(&name.replace('_', "-")) {
             return Err(format!(
                 "optional 的名字 {name:?} 不合格：用小写字母、数字、下划线"
@@ -280,15 +367,15 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
     Ok(())
 }
 
-/// 这些设置只有用到时才要的权限用得着：没填也能启用。
-pub(crate) fn only_optional(m: &Manifest) -> BTreeSet<String> {
+/// 这些设置只有用到时才要的权限用得着：没填也能启用。开关打开着的那几组不算。
+pub(crate) fn only_optional(m: &Manifest, settings: &BTreeMap<String, String>) -> BTreeSet<String> {
     let mut mine = BTreeSet::new();
     let mut others = BTreeSet::new();
-    for i in m.items(&BTreeMap::new()) {
+    for i in m.items(settings) {
         let used = settings_of(m, &i);
-        match i.group {
-            Some(_) => mine.extend(used),
-            None => others.extend(used),
+        match i.later() {
+            true => mine.extend(used),
+            false => others.extend(used),
         }
     }
     for t in &m.triggers {
@@ -313,17 +400,26 @@ fn settings_of(m: &Manifest, i: &ItemNow) -> BTreeSet<String> {
     out
 }
 
-/// 这一组还有哪些设置没填，给用户看的标题。
-pub(crate) fn unset(m: &Manifest, settings: &BTreeMap<String, String>, name: &str) -> Vec<String> {
+/// 这一组还有哪些设置没填。
+pub(crate) fn unset_keys(
+    m: &Manifest,
+    settings: &BTreeMap<String, String>,
+    name: &str,
+) -> Vec<String> {
     let mut keys = BTreeSet::new();
     for i in m.items(settings) {
         if i.group.as_ref().is_some_and(|g| g.name == name) {
             keys.extend(settings_of(m, &i));
         }
     }
-    (keys.iter())
-        .filter(|k| settings.get(*k).is_none_or(|v| v.trim().is_empty()))
-        .map(|k| m.settings.get(k).map_or(k.clone(), |s| s.title.clone()))
+    let empty = |k: &String| settings.get(k).is_none_or(|v| v.trim().is_empty());
+    keys.into_iter().filter(empty).collect()
+}
+
+/// 它们给用户看的标题。
+pub(crate) fn unset(m: &Manifest, settings: &BTreeMap<String, String>, name: &str) -> Vec<String> {
+    (unset_keys(m, settings, name).into_iter())
+        .map(|k| m.settings.get(&k).map_or(k.clone(), |s| s.title.clone()))
         .collect()
 }
 
@@ -337,6 +433,10 @@ impl Kept {
                     s.scope == i.scope && s.scope.is_some() && within(&i.limits, &s.limits)
                 })
             })
+    }
+
+    pub fn is_refused(&self) -> bool {
+        self.choice == Some(OptionalChoice::Refused)
     }
 
     pub fn choice_for(&self, now: &[&ItemNow]) -> Option<OptionalChoice> {
@@ -402,6 +502,22 @@ pub(crate) fn of_group<'a>(items: &'a [ItemNow], name: &str) -> Vec<&'a ItemNow>
     items.iter().filter(mine).collect()
 }
 
+/// 记下给了这一组，`items` 是现在的全部。
+pub(crate) fn give(
+    tx: &Transaction,
+    app: &str,
+    name: &str,
+    items: &[ItemNow],
+    time: i64,
+) -> DbResult<()> {
+    let missed = kept_in(tx, app)?.remove(name).and_then(|k| k.missed);
+    let k = Kept {
+        missed,
+        ..given(&of_group(items, name), time)
+    };
+    save(tx, app, name, &k)
+}
+
 /// 启用一个版本时：清单里没有了的忘掉；以前一启用就有、现在改成用到时才要的，算已经给了。
 pub(crate) fn carry(
     tx: &Transaction,
@@ -413,7 +529,17 @@ pub(crate) fn carry(
     let names: BTreeSet<_> = (now.iter())
         .filter_map(|i| Some(i.group.as_ref()?.name.clone()))
         .collect();
-    let kept = kept_in(tx, app)?;
+    let mut kept = kept_in(tx, app)?;
+    // 确认了打开开关，以前的“不给”就不算了；以后关掉，用到时重新问
+    for g in now.iter().filter_map(|i| i.group.as_ref()) {
+        if let Some(k) = kept.get_mut(&g.name)
+            && g.on
+            && k.choice == Some(OptionalChoice::Refused)
+        {
+            k.choice = None;
+            save(tx, app, &g.name, k)?;
+        }
+    }
     for name in kept.keys().filter(|n| !names.contains(*n)) {
         forget(tx, app, name)?;
     }
@@ -435,17 +561,25 @@ pub(crate) fn carry(
     Ok(())
 }
 
+fn title_of(m: &Manifest, setting: &str) -> String {
+    (m.settings.get(setting)).map_or(setting.into(), |s| s.title.clone())
+}
+
 /// 两个版本里都有的权限，以前用到时才要，现在一启用就有：它自己运行时也能用了。
 pub(crate) fn now_required(old: &LoadedApp, new: &LoadedApp) -> Vec<String> {
     let before = old.manifest.items(&old.config.settings);
     (new.manifest.items(&new.config.settings).iter())
-        .filter(|i| i.group.is_none())
-        .filter(|i| before.iter().any(|b| b.of == i.of && b.group.is_some()))
+        .filter(|i| !i.later())
+        .filter(|i| before.iter().any(|b| b.of == i.of && b.later()))
         .map(|i| {
             let title = capability::permission_title(&i.of.permission);
             let shown = i.shown.as_ref().map(|s| format!("（{s}）"));
+            let when = match i.group.as_ref().and_then(|g| g.switch.as_ref()) {
+                Some(k) => format!("打开{}以后就有", quoted(&title_of(&new.manifest, k))),
+                None => "现在启用了就有".into(),
+            };
             format!(
-                "“{title}”{}原来用到时才要，现在启用了就有，它自己运行时也能用",
+                "“{title}”{}原来用到时才要，{when}，它自己运行时也能用",
                 shown.unwrap_or_default()
             )
         })
@@ -463,11 +597,16 @@ pub(crate) fn lines(a: &LoadedApp) -> Vec<String> {
                 format!("{title}{}", shown.unwrap_or_default())
             })
             .collect();
-        format!(
-            "用到时才要，那时再问你：{}要{}",
-            quoted(&o.title),
-            what.join("、")
-        )
+        let when = match &o.switch {
+            Some(k) if is_on(&a.config.settings, k) => {
+                format!(
+                    "{}开着，它自己运行时也有",
+                    quoted(&title_of(&a.manifest, k))
+                )
+            }
+            _ => "用到时才要，那时再问你".into(),
+        };
+        format!("{when}：{}要{}", quoted(&o.title), what.join("、"))
     };
     a.manifest.optional.iter().map(one).collect()
 }
@@ -498,6 +637,11 @@ impl Core {
                 since: k.filter(|_| choice.is_some()).map(|k| k.since),
                 missed: k.and_then(|k| k.missed),
                 unset: unset(&a.manifest, &a.config.settings, name),
+                switch: o.switch.as_ref().map(|k| SwitchNow {
+                    setting: k.clone(),
+                    title: title_of(&a.manifest, k),
+                    on: is_on(&a.config.settings, k),
+                }),
                 choice,
             }
         };
@@ -573,10 +717,11 @@ impl Core {
     }
 
     /// 在权限那里改：收回给过的，改成不给，或改回用到时再问。这里不能给：要在用到时看着内容给。
+    /// 有开关、开着的，一起关掉。
     pub(crate) fn set_optional(&self, app: &str, name: &str, refuse: bool) -> CommandResult<()> {
         let row = self.known(app)?;
         let configs = [row.active.as_ref(), row.pending.as_ref().map(|p| &p.config)];
-        let has = |c: &&crate::manifest::Config| {
+        let has = |c: &&Config| {
             (self.package(app, c.version).ok().flatten())
                 .is_some_and(|(p, _)| p.manifest.optional.contains_key(name))
         };
@@ -587,6 +732,11 @@ impl Core {
             ));
         }
         let now = self.now();
+        let keys: Vec<_> = (configs.into_iter().flatten())
+            .filter_map(|c| self.package(app, c.version).ok().flatten())
+            .filter_map(|(p, _)| p.manifest.optional.get(name)?.switch.clone())
+            .collect();
+        self.switch_off(app, &keys)?;
         Ok(self.store.tx(|tx| {
             if find_app(tx, app)?.is_none() {
                 return Ok(());
@@ -600,5 +750,60 @@ impl Core {
             };
             save(tx, app, name, &k)
         })?)
+    }
+
+    /// 关掉这几个开关：正在用的和待启用的都关，马上生效，不用确认，只会变少。
+    /// 靠它定时、看新文件的也停了；再打开要重新确认。
+    pub(crate) fn switch_off(&self, app: &str, keys: &[String]) -> CommandResult<()> {
+        let row = self.known(app)?;
+        let less = |c: &Config| {
+            let mut c = c.clone();
+            keys.iter().for_each(|k| {
+                c.settings.remove(k);
+            });
+            c
+        };
+        let active = row.active.as_ref().map(less);
+        let pending = row.pending.as_ref().map(|p| less(&p.config));
+        if active == row.active && pending.as_ref() == row.pending.as_ref().map(|p| &p.config) {
+            return Ok(());
+        }
+        let loaded = match &active {
+            Some(c) => {
+                let invalid = |m| CommandError::new(CommandErrorCode::Invalid, m);
+                Some(self.load_with(app, c, true).map_err(invalid)?)
+            }
+            None => None,
+        };
+        let places = loaded.as_ref().map(|l| self.watched_places(l));
+        let done = self.update_app(app, |tx, a| {
+            let was = a.pending.as_ref().map(|p| &p.config);
+            if a.active != row.active || was != row.pending.as_ref().map(|p| &p.config) {
+                return Ok(false);
+            }
+            let changed = a.active != active;
+            a.active = active.clone();
+            if let (Some(p), Some(c)) = (&mut a.pending, pending) {
+                p.config = c;
+            }
+            if a.pending.as_ref().map(|p| &p.config) == a.active.as_ref() {
+                a.pending = None;
+            }
+            if let (Some(l), Some(places), true) = (&loaded, &places, changed) {
+                self.reset_timers(tx, app, &l.timers(), true)?;
+                self.reset_watches(tx, app, places)?;
+            }
+            Ok(true)
+        })?;
+        if !done {
+            return Err(CommandError::new(
+                CommandErrorCode::Stale,
+                "刚刚在别处改过了，没有改，请重新看",
+            ));
+        }
+        if let Some(l) = loaded.filter(|_| self.is_enabled(app)) {
+            self.start_watching(&l);
+        }
+        Ok(())
     }
 }

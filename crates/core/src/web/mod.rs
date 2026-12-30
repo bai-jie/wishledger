@@ -292,6 +292,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | CancelTrials { .. }
         | Approvals {}
         | Answer { .. }
+        | FillOptional { .. }
         | Unanswered {}
         | Rerun { .. }
         | Dismiss { .. }

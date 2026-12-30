@@ -316,7 +316,8 @@ fn run_example(
     // 这里是它自己运行，或别的应用请求它；用户点出来的写在 steps 里
     bad.extend((e.requests.iter()).find_map(|r| {
         let c = &r.capability;
-        let wrong = matches!(r.reply, Reply::Ok(_)) && optional::asks_for(m, c, &r.args, true);
+        let wrong =
+            matches!(r.reply, Reply::Ok(_)) && optional::asks_for(m, &settings, c, &r.args, true);
         wrong.then(|| {
             let got = json!(Reply::Error(optional::denied(c)));
             format!(

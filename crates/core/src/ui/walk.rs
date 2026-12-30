@@ -692,7 +692,7 @@ impl Walker<'_> {
         let mut any = false;
         for r in &mut requests {
             let m = &self.package.manifest;
-            if optional::asks_for(m, &r.capability, &r.args, false) {
+            if optional::asks_for(m, &context.settings, &r.capability, &r.args, false) {
                 r.reply = Reply::Error(optional::denied(&r.capability));
                 any = true;
             }

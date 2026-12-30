@@ -55,8 +55,10 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
         (None, Some(what)) => format!("，r = {what}"),
         (None, None) => String::new(),
     };
+    let fill = p.optional.as_ref().is_some_and(|o| !o.fill.is_empty());
     let question = match p.truncated {
         true => "只能拒绝。n = 拒绝，也可以直接写拒绝的理由：".into(),
+        false if fill => "要在网页界面里填。n = 这次先不做：".into(),
         false => format!("允许吗？y = 允许，n = 拒绝，也可以直接写拒绝的理由{more}："),
     };
     let gone = || stop() || pending(c, None).is_ok_and(|v| v.iter().all(|x| x.id != p.id));
@@ -69,7 +71,7 @@ fn ask(c: &Client, p: &PendingApproval, stop: &dyn Fn() -> bool) -> Result<(), S
     let whole_run = p.whole_run.is_some() && matches!(line.as_str(), "r" | "R");
     let (allow, note) = match line.as_str() {
         _ if always || whole_run => (true, String::new()),
-        "y" | "Y" | "yes" | "是" => (true, String::new()),
+        "y" | "Y" | "yes" | "是" if !fill => (true, String::new()),
         "n" | "N" | "no" | "否" => (false, String::new()),
         other => (false, other.to_string()),
     };

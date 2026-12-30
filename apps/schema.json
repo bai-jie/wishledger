@@ -1961,7 +1961,7 @@
               ]
             },
             "only_if": {
-              "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+              "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
               "type": [
                 "string",
                 "null"
@@ -2120,6 +2120,13 @@
                 "type": "string"
               },
               "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+            },
+            "switch": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样"
             }
           },
           "required": [
@@ -2906,7 +2913,7 @@
                           ]
                         },
                         "only_if": {
-                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -3065,6 +3072,13 @@
                             "type": "string"
                           },
                           "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+                        },
+                        "switch": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样"
                         }
                       },
                       "required": [
@@ -3933,7 +3947,7 @@
                           ]
                         },
                         "only_if": {
-                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -4092,6 +4106,13 @@
                             "type": "string"
                           },
                           "description": "`permissions` 里的哪几条，写成 \"net.send:api.notion.com\"、\"secret:@设置名\"、\"llm.ask:用途\""
+                        },
+                        "switch": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样"
                         }
                       },
                       "required": [
@@ -6551,6 +6572,44 @@
           "allow"
         ],
         "description": "答复一个待批准的请求。`digest` 是看到的那份的标识；过期、重复或内容不同都会报错"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "fill_optional"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {}
+          },
+          "secrets": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "description": "密钥的值。`Debug` 不显示内容；写成 JSON 是为了交给常驻进程，记账前由\n`System::execute` 去掉。"
+            },
+            "default": {}
+          }
+        },
+        "required": [
+          "command",
+          "id",
+          "digest"
+        ],
+        "description": "在要权限的卡上填设置：只能填卡上列出的几项。什么都不存，返回照新的范围重画的那张卡，\n标识也换了；选了“给它”才一起存。这条命令不记账；`secrets`（刚填的新密钥）也不在回复里"
       },
       {
         "type": "object",
@@ -9364,6 +9423,31 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "answered"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "notice": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "notice"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ],
+        "description": "答复好了，还有一句要告诉用户的，如密钥存成了明文"
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "checked"
           },
           "data": {
@@ -9825,6 +9909,31 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "switch": {
+                          "description": "它自己运行时也要用的，由这个开关决定",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "setting": {
+                              "description": "设置的名字",
+                              "type": "string"
+                            },
+                            "title": {
+                              "description": "应用写的",
+                              "type": "string"
+                            },
+                            "on": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "setting",
+                            "title",
+                            "on"
+                          ]
                         }
                       },
                       "required": [
@@ -10079,6 +10188,79 @@
                         "risk",
                         "why"
                       ]
+                    }
+                  },
+                  "later": {
+                    "description": "`risks` 里要给了用到时才要的权限以后才走得通的",
+                    "type": "array",
+                    "items": {
+                      "description": "一条“注意”因为收紧了权限，现在走不通。",
+                      "type": "object",
+                      "properties": {
+                        "risk": {
+                          "type": "string"
+                        },
+                        "why": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "risk",
+                        "why"
+                      ]
+                    }
+                  },
+                  "grown": {
+                    "description": "更新、改设置时：比正在用的多出来的。没有正在用的，或看的就是它时没有",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "items": {
+                        "type": "array",
+                        "items": {
+                          "description": "变大了的一条权限。",
+                          "type": "object",
+                          "properties": {
+                            "key": {
+                              "description": "`PermissionEntry::key`",
+                              "type": "string"
+                            },
+                            "before": {
+                              "description": "原来是什么样，一行一句；空的就是原来没有",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "key"
+                          ]
+                        }
+                      },
+                      "triggers": {
+                        "description": "新的运行时机",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "triggers_before": {
+                        "description": "有新的时机时，原来有、现在没有了的",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "provides": {
+                        "description": "新实现的能力",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
                     }
                   },
                   "left": {
@@ -10511,6 +10693,31 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "switch": {
+                      "description": "它自己运行时也要用的，由这个开关决定",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "setting": {
+                          "description": "设置的名字",
+                          "type": "string"
+                        },
+                        "title": {
+                          "description": "应用写的",
+                          "type": "string"
+                        },
+                        "on": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "setting",
+                        "title",
+                        "on"
+                      ]
                     }
                   },
                   "required": [
@@ -10765,6 +10972,79 @@
                     "risk",
                     "why"
                   ]
+                }
+              },
+              "later": {
+                "description": "`risks` 里要给了用到时才要的权限以后才走得通的",
+                "type": "array",
+                "items": {
+                  "description": "一条“注意”因为收紧了权限，现在走不通。",
+                  "type": "object",
+                  "properties": {
+                    "risk": {
+                      "type": "string"
+                    },
+                    "why": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "risk",
+                    "why"
+                  ]
+                }
+              },
+              "grown": {
+                "description": "更新、改设置时：比正在用的多出来的。没有正在用的，或看的就是它时没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "items": {
+                    "type": "array",
+                    "items": {
+                      "description": "变大了的一条权限。",
+                      "type": "object",
+                      "properties": {
+                        "key": {
+                          "description": "`PermissionEntry::key`",
+                          "type": "string"
+                        },
+                        "before": {
+                          "description": "原来是什么样，一行一句；空的就是原来没有",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "key"
+                      ]
+                    }
+                  },
+                  "triggers": {
+                    "description": "新的运行时机",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "triggers_before": {
+                    "description": "有新的时机时，原来有、现在没有了的",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "provides": {
+                    "description": "新实现的能力",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
                 }
               },
               "left": {
@@ -13230,7 +13510,7 @@
                           ]
                         },
                         "only_if": {
-                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -13390,6 +13670,13 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "switch": {
+                          "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "additionalProperties": false,
@@ -14581,6 +14868,31 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "switch": {
+                              "description": "它自己运行时也要用的，由这个开关决定",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "setting": {
+                                  "description": "设置的名字",
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "description": "应用写的",
+                                  "type": "string"
+                                },
+                                "on": {
+                                  "type": "boolean"
+                                }
+                              },
+                              "required": [
+                                "setting",
+                                "title",
+                                "on"
+                              ]
                             }
                           },
                           "required": [
@@ -14835,6 +15147,79 @@
                             "risk",
                             "why"
                           ]
+                        }
+                      },
+                      "later": {
+                        "description": "`risks` 里要给了用到时才要的权限以后才走得通的",
+                        "type": "array",
+                        "items": {
+                          "description": "一条“注意”因为收紧了权限，现在走不通。",
+                          "type": "object",
+                          "properties": {
+                            "risk": {
+                              "type": "string"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "risk",
+                            "why"
+                          ]
+                        }
+                      },
+                      "grown": {
+                        "description": "更新、改设置时：比正在用的多出来的。没有正在用的，或看的就是它时没有",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "items": {
+                            "type": "array",
+                            "items": {
+                              "description": "变大了的一条权限。",
+                              "type": "object",
+                              "properties": {
+                                "key": {
+                                  "description": "`PermissionEntry::key`",
+                                  "type": "string"
+                                },
+                                "before": {
+                                  "description": "原来是什么样，一行一句；空的就是原来没有",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "key"
+                              ]
+                            }
+                          },
+                          "triggers": {
+                            "description": "新的运行时机",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "triggers_before": {
+                            "description": "有新的时机时，原来有、现在没有了的",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "provides": {
+                            "description": "新实现的能力",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
                         }
                       },
                       "left": {
@@ -20089,6 +20474,154 @@
                           "if_deny"
                         ]
                       }
+                    },
+                    "fill": {
+                      "description": "要先填的设置。有的话这张卡只问填什么、给不给：应用刚才的请求是照没填时写的，不会做",
+                      "type": "array",
+                      "items": {
+                        "description": "卡上要填的一项设置，和现在填了什么。答复之前只在内存里。",
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "spec": {
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              },
+                              "type": {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "text",
+                                      "folder"
+                                    ]
+                                  },
+                                  {
+                                    "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
+                                    "type": "string",
+                                    "const": "url"
+                                  },
+                                  {
+                                    "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                                    "type": "string",
+                                    "const": "secret"
+                                  },
+                                  {
+                                    "description": "开关：开着是 \"on\"，关着是空的",
+                                    "type": "string",
+                                    "const": "switch"
+                                  }
+                                ],
+                                "default": "text"
+                              },
+                              "default": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "required": {
+                                "description": "必填：没填之前不能预演和启用",
+                                "type": "boolean",
+                                "default": false
+                              },
+                              "send_to": {
+                                "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "send_as": {
+                                "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                                "anyOf": [
+                                  {
+                                    "description": "密钥放在请求的哪里。",
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "query": {
+                                            "description": "网址参数的名字，如 `appid`",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "query"
+                                        ]
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "header": {
+                                            "description": "请求头的名字，如 `Authorization`",
+                                            "type": "string"
+                                          },
+                                          "prefix": {
+                                            "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "header"
+                                        ]
+                                      },
+                                      {
+                                        "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                        "type": "object",
+                                        "properties": {
+                                          "url": {
+                                            "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                            "type": "object",
+                                            "additionalProperties": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "url"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title"
+                            ]
+                          },
+                          "value": {
+                            "description": "密钥的只有名字",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "new_secret": {
+                            "description": "刚在卡上填的新密钥，批准时才存",
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "spec"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -21035,6 +21568,154 @@
                               "choices",
                               "if_ask",
                               "if_deny"
+                            ]
+                          }
+                        },
+                        "fill": {
+                          "description": "要先填的设置。有的话这张卡只问填什么、给不给：应用刚才的请求是照没填时写的，不会做",
+                          "type": "array",
+                          "items": {
+                            "description": "卡上要填的一项设置，和现在填了什么。答复之前只在内存里。",
+                            "type": "object",
+                            "properties": {
+                              "key": {
+                                "type": "string"
+                              },
+                              "spec": {
+                                "type": "object",
+                                "properties": {
+                                  "title": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  },
+                                  "type": {
+                                    "oneOf": [
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "text",
+                                          "folder"
+                                        ]
+                                      },
+                                      {
+                                        "description": "用在 net.get、net.send 的权限里时，范围是它的域名",
+                                        "type": "string",
+                                        "const": "url"
+                                      },
+                                      {
+                                        "description": "密钥，如 API key：值是密钥库里的名字，应用看不到密钥本身",
+                                        "type": "string",
+                                        "const": "secret"
+                                      },
+                                      {
+                                        "description": "开关：开着是 \"on\"，关着是空的",
+                                        "type": "string",
+                                        "const": "switch"
+                                      }
+                                    ],
+                                    "default": "text"
+                                  },
+                                  "default": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "required": {
+                                    "description": "必填：没填之前不能预演和启用",
+                                    "type": "boolean",
+                                    "default": false
+                                  },
+                                  "send_to": {
+                                    "description": "只用于 secret：密钥只能发给这个网站，如 `api.example.com`",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "send_as": {
+                                    "description": "只用于 secret：密钥放在请求的哪里，按网站的接口文档写",
+                                    "anyOf": [
+                                      {
+                                        "description": "密钥放在请求的哪里。",
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "query": {
+                                                "description": "网址参数的名字，如 `appid`",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "query"
+                                            ]
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "header": {
+                                                "description": "请求头的名字，如 `Authorization`",
+                                                "type": "string"
+                                              },
+                                              "prefix": {
+                                                "description": "写在密钥前面的文字，如 `Bearer `（注意后面的空格）",
+                                                "type": "string"
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "header"
+                                            ]
+                                          },
+                                          {
+                                            "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                            "type": "object",
+                                            "properties": {
+                                              "url": {
+                                                "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                                "type": "object",
+                                                "additionalProperties": {
+                                                  "type": "string"
+                                                }
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "url"
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "title"
+                                ]
+                              },
+                              "value": {
+                                "description": "密钥的只有名字",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "new_secret": {
+                                "description": "刚在卡上填的新密钥，批准时才存",
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "key",
+                              "spec"
                             ]
                           }
                         }
@@ -27738,7 +28419,7 @@
                           ]
                         },
                         "only_if": {
-                          "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -27898,6 +28579,13 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "switch": {
+                          "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "additionalProperties": false,
@@ -31281,7 +31969,7 @@
                             ]
                           },
                           "only_if": {
-                            "description": "只用于 fs.added：一个 \"type\": \"switch\" 的设置，开着才因新文件运行；不写就是一直开着",
+                            "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
                             "type": [
                               "string",
                               "null"
@@ -31441,6 +32129,13 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "switch": {
+                            "description": "它自己运行时也要用的：一个 \"type\": \"switch\" 的设置，用户打开了，这一组就和启用时给的一样",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
                           }
                         },
                         "additionalProperties": false,
@@ -32845,6 +33540,31 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "switch": {
+                                  "description": "它自己运行时也要用的，由这个开关决定",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "setting": {
+                                      "description": "设置的名字",
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "description": "应用写的",
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting",
+                                    "title",
+                                    "on"
+                                  ]
                                 }
                               },
                               "required": [
@@ -33592,6 +34312,31 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "switch": {
+                                  "description": "它自己运行时也要用的，由这个开关决定",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "setting": {
+                                      "description": "设置的名字",
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "description": "应用写的",
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting",
+                                    "title",
+                                    "on"
+                                  ]
                                 }
                               },
                               "required": [
@@ -34339,6 +35084,31 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "switch": {
+                                  "description": "它自己运行时也要用的，由这个开关决定",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "setting": {
+                                      "description": "设置的名字",
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "description": "应用写的",
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting",
+                                    "title",
+                                    "on"
+                                  ]
                                 }
                               },
                               "required": [
@@ -35093,6 +35863,31 @@
                                   "items": {
                                     "type": "string"
                                   }
+                                },
+                                "switch": {
+                                  "description": "它自己运行时也要用的，由这个开关决定",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "setting": {
+                                      "description": "设置的名字",
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "description": "应用写的",
+                                      "type": "string"
+                                    },
+                                    "on": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting",
+                                    "title",
+                                    "on"
+                                  ]
                                 }
                               },
                               "required": [
@@ -35851,6 +36646,31 @@
                                         "items": {
                                           "type": "string"
                                         }
+                                      },
+                                      "switch": {
+                                        "description": "它自己运行时也要用的，由这个开关决定",
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "setting": {
+                                            "description": "设置的名字",
+                                            "type": "string"
+                                          },
+                                          "title": {
+                                            "description": "应用写的",
+                                            "type": "string"
+                                          },
+                                          "on": {
+                                            "type": "boolean"
+                                          }
+                                        },
+                                        "required": [
+                                          "setting",
+                                          "title",
+                                          "on"
+                                        ]
                                       }
                                     },
                                     "required": [
