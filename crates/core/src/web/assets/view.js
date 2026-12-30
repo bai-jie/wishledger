@@ -352,7 +352,8 @@ export async function show(root, { id, reload }) {
 
   /** 正在做哪个，后面还排着几个。 */
   function working() {
-    const [first, ...more] = queue.doing.values();
+    const [first, ...more] = [...queue.doing.values()].filter(Boolean);
+    if (!first) return;
     say(h("div", { class: "ui-told" }, h("p", {}, "正在处理“", line(first, LABEL), "”",
       more.length > 0 && `，后面还排着 ${more.length} 个`, "…如果停住了，看看",
       h("a", { href: "#/approvals" }, "有没有等你批准的请求"))));
@@ -375,7 +376,8 @@ export async function show(root, { id, reload }) {
   function act(a, values, label, key, chat = false) {
     if (queue.doing.has(key)) return;
     const back = paint.remember();
-    queue.doing.set(key, label);
+    // 对话自己会说在做什么
+    queue.doing.set(key, chat ? "" : label);
     paint.disable(key);
     const { version, name } = drawn;
     unsent++;

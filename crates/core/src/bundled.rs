@@ -29,6 +29,7 @@ fn read() -> Vec<Package> {
     }
     [
         app!("tidy-downloads"),
+        app!("chat"),
         app!("page-watch"),
         app!("page-digest"),
         app!("expense"),

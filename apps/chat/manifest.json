@@ -1,0 +1,14 @@
+{
+  "id": "chat",
+  "version": 1,
+  "name": "聊天",
+  "description": "和模型聊天，边答边看；以前聊的都留着，能接着聊",
+  "icon": "chat",
+  "color": "purple",
+  "settings": {
+    "manner": { "title": "希望它怎么答", "description": "如“说短一点”“像英语老师，顺便改我的语法”；不填就是平常的样子" }
+  },
+  "llm_uses": { "chat": { "title": "陪你聊天" } },
+  "ui": { "actor": "main" },
+  "permissions": { "state": true }
+}

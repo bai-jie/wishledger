@@ -15,7 +15,7 @@ const EVERY = 250;
 /** 离底边这么近，新写的就跟着往下走。 */
 const NEAR = 90;
 /** 手机上回车是换行，用按钮发送。 */
-const typing = () => matchMedia("(pointer: fine)").matches;
+const typing = () => !matchMedia("(pointer: coarse)").matches;
 
 /**
  * `progress(request, from)`、`stop(request)`：命令 chat_progress、stop_chat；没有就只画存着的。
@@ -93,8 +93,8 @@ export function chats({ api, act, off, busy, again, root, keyOf, place }) {
     const was = now;
     now = { ...p, text };
     if (halting && !p.stopping) api.stop(p.request).catch(() => {});
-    if (fresh || was.done) return again();
-    paintLive(p.text !== "" || was.text.length !== text.length);
+    if (fresh || was.done) again();
+    paintLive(fresh || p.text !== "" || was.text.length !== text.length);
   }
 
   function paintLive(more) {
@@ -240,7 +240,7 @@ export function chats({ api, act, off, busy, again, root, keyOf, place }) {
       open && h("div", { class: "ui-chat-again" }, h("div", {}, why ?? "这句还没有回答。"),
         note(place(el("button", { type: "button", class: "ui-press", disabled: dead, onclick: () => say(v, at) }, h("span", {}, "再试一次")), `${at}/again`, v.action, "再试一次"), { spot: `${mine}again` })),
       h("div", { class: "ui-chat-foot" },
-        api && note(el("button", { type: "button", class: "ui-chat-end", onclick: () => { box()?.classList.remove("away"); end(true); } }, icon("down"), "到最新"), { spot: `${mine}end` }),
+        api && note(el("button", { type: "button", class: "ui-chat-end", "aria-label": "到最新", onclick: () => { box()?.classList.remove("away"); end(true); } }, icon("down"), "到最新"), { spot: `${mine}end` }),
         going && fixed("ui-chat-state"),
         el("form", { class: "ui-say", onsubmit: send }, field, button))), { key: "chat" });
   }

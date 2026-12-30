@@ -664,6 +664,74 @@ async function folders() {
 async function models() {
   step("模型：什么都没有，填接口、选模型、试一句");
   await resources();
+  step("和模型对话：边答边看、停止、再试一次");
+  await chatting();
+}
+
+/** 附带的“聊天”。 */
+async function chatting() {
+  const id = (out) => JSON.parse(out).data;
+  await cli("models", "add-service", await host.chat_service(), "--title", "陪聊", "--no-key");
+  const service = id(await cli("--json", "models")).services.find((s) => s.title === "陪聊").id;
+  await cli("models", "add", service, "fake/quick", "--title", "快的");
+  await host.sample("chat");
+  await go("#/open/chat");
+  await see("想聊什么都行");
+  const box = ".app-ui textarea[name=ui-say]";
+  const say = async (t) => { await type(box, t); await page.keyboard.press("Enter"); };
+  const live = (t) => until(`正在写“${t}”`, () => page.$eval(".ui-says-live", (e, t) => e.innerText.includes(t), t));
+
+  // 自己说的马上看得到；先想，再一点点写，代码块没写完也画得出来
+  await page.focus(box);
+  await page.keyboard.type("第一行");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("Enter");
+  await page.keyboard.up("Shift");
+  await page.keyboard.type("第二行");
+  await page.keyboard.press("Enter");
+  await see("第二行");
+  assert.equal(await page.$eval(box, (e) => e.value), "");
+  await see("正在想");
+  await host.model_goes_on();
+  await live("let a");
+  assert.ok(await page.$(".ui-says-live .ui-code pre"));
+  await see("正在写");
+  await shot("对话-正在写", { only: ["", "-手机", "-深色"] });
+  // 离开再回来，接着看
+  await go("#/apps");
+  await go("#/open/chat");
+  await live("let a");
+  await host.model_goes_on();
+  await see("完了");
+  await until("不在写了", async () => !(await page.$(".ui-says-live")) && !(await page.$(".ui-halt")));
+  assert.equal(await page.$(".ui-says :is(a, b, img)"), null, "回答里不能有链接、图片、标签");
+  await see("https://evil.invalid/x");
+  await shot("对话-答完", { only: ["", "-手机"] });
+
+  // 停止：写出来的留着
+  await say("再说说");
+  await host.model_goes_on();
+  await live("第 2 答");
+  await click("停止", ".app-ui");
+  await until("停下了", () => page.$(".app-ui .ui-send"));
+  await host.model_goes_on();
+  await until("只有半截", () => page.$$eval(".ui-says > .model", (e) => e.length === 2 && !e[1].innerText.includes("完了")));
+
+  // 没有答成：说明原因，再试一次就好；说过的不重复
+  await host.model_broken(true);
+  await say("<b>还在吗");
+  await until("说明没有回答", () => page.$(".ui-chat-again"));
+  await see("模型服务没有正常回答");
+  await shot("对话-没有回答", { only: ["", "-手机"] });
+  await host.model_broken(false);
+  await click("再试一次", ".app-ui");
+  await host.model_goes_on();
+  await live("第 3 答");
+  await host.model_goes_on();
+  await until("三问三答", () => page.$$eval(".ui-says > li", (e) => e.length === 6));
+  await click("新对话", ".app-ui");
+  await see("想聊什么都行");
+  await cli("uninstall", "chat", "--yes");
 }
 
 /** 许愿、让模型修、换外观。要有画不出来的“系统设置”。 */

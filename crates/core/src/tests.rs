@@ -745,6 +745,7 @@ fn samples_pass_their_examples() {
     let e = Env::new();
     for s in [
         "tidy-downloads",
+        "chat",
         "page-watch",
         "page-digest",
         "expense",
@@ -763,7 +764,7 @@ fn samples_pass_their_examples() {
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" => 1,
+            "page-watch" | "page-digest" | "chat" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);

@@ -52,7 +52,7 @@ export async function deleteContents(what, title, also) {
     title,
     body: [
       h("p", {}, `会删除 ${counts(r) || "你的操作里"}的内容，约 ${size(r.bytes)}：参数、回复、日志、说过的话等。不能恢复。`),
-      h("p", {}, "仍然留着：什么时候、哪个应用、做了哪种事、结果、依据、模型和花费。"),
+      h("p", {}, "仍然留着：什么时候、哪个应用、做了哪种事、结果、依据、模型和花费；应用自己存着的（如聊过的话）也在，要到它的界面里删。"),
       r.undoable > 0 && h("div", { class: "risk" }, h("strong", {}, `其中 ${r.undoable} 项操作现在还能撤销，删除后就不能了。`)),
       r.event_runs > 0 && h("p", {}, `它发出的事件还引起了 ${r.event_runs} 次别的运行，里面可能有同样的内容，没有包括在内。`),
       r.requested > 0 && h("p", {}, `其中 ${r.requested} 次运行是应别的应用的请求做的：对方的记录里还留着请求的参数和给它的回复，没有包括在内。`),
