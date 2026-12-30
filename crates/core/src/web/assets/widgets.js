@@ -476,6 +476,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   /** 弹出了哪一个；画的时候找到它，内容放在 `sheet` */
   let up = null;
   let sheet = null;
+  /** 能弹出的每一个 → 画它里面的 */
+  const lifts = new Map();
   let sheetForms = new Set();
   let inSheet = false;
   let floating = null;
@@ -746,12 +748,20 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     return h("span", { hidden: true });
   }
 
-  /** 画到了弹出着的那一个。 */
+  /** 画到了能弹出的一个：正弹出着就画里面的，不然等点了再画。 */
   function lift(key, title, content) {
-    if (up !== key || sheet) return;
-    inSheet = true;
-    sheet = { title, content: content() };
-    inSheet = false;
+    if (lifts.has(key)) return;
+    const here = [within, above, around];
+    const draw = () => {
+      const outer = [within, above, around];
+      [within, above, around] = here;
+      inSheet = true;
+      sheet = { title, content: content() };
+      inSheet = false;
+      [within, above, around] = outer;
+    };
+    lifts.set(key, draw);
+    if (up === key) draw();
   }
 
   /** 一条的右边。 */
@@ -776,7 +786,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
         act(q.action, {}, q.label, key);
         slid = null;
         if (!slides) close();
-        else again();
+        again();
       },
     }, q.icon && appIcon(q.icon), h("span", {}, q.label)), at, q.action, q.label, q.style === "danger"), { spot: slides ? `s${key}` : key, key });
   }
@@ -1130,12 +1140,20 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   // ---------- 弹出 ----------
 
   function open(key) {
+    if (!lifts.has(key)) return;
     up = key;
-    again();
-    const box = dialog;
+    sheet = null;
+    sheetForms = new Set();
+    lifts.get(key)();
+    if (dialog) leave();
+    // 别处都没有变，只放上弹出的这一块：很长的列表重画一遍，点了要等一下才升起来
+    const box = paintSheet();
+    if (leaving) leaving.before(box);
+    else over.append(box);
+    ready(box);
     // 手机上自动进输入框会马上弹出键盘，挡住别的字段
-    const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox], [type=file]), .ui-field textarea");
-    (field || box)?.focus({ preventScroll: true });
+    const field = matchMedia("(pointer: fine)").matches && box.querySelector(".ui-field input:not([type=radio], [type=checkbox], [type=file]), .ui-field textarea");
+    (field || box).focus({ preventScroll: true });
   }
 
   /** 退下去的那一个：重画时留着它，动完再去掉。 */
@@ -1156,9 +1174,9 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   function close() {
     if (!dialog) return;
     const key = up;
-    up = null;
+    up = sheet = null;
+    sheetForms = new Set();
     leave();
-    again();
     find(root, key)?.focus({ preventScroll: true });
   }
 
@@ -1239,6 +1257,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     sheet = null;
     floating = null;
     sheetForms = new Set();
+    lifts.clear();
     const now = h("div", {}, bare(info.view) ?? one(info.view, "0"));
     const space = roomy(now);
     if (space && floating) {
@@ -1256,6 +1275,21 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       morphChildren(body, now);
       morphChildren(over, layers);
     }
+    root.classList.toggle("floats", !!floating);
+    if (floating) {
+      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+      soon();
+    }
+    // 大块的够多，宽屏上才分成两栏
+    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
+    ready(root);
+    talk.settle();
+    drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
+    first = false;
+  }
+
+  /** `box` 里刚放上的：面板升起来，图表、图片、计时开始。 */
+  function ready(box) {
     const shown = over.querySelector("dialog.ui-sheet:not([inert])");
     if (shown && shown !== dialog) {
       dialog = shown;
@@ -1266,26 +1300,16 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       shown.showModal();
       onsheet(told);
     }
-    root.classList.toggle("floats", !!floating);
-    if (floating) {
-      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-      soon();
-    }
-    // 大块的够多，宽屏上才分成两栏
-    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
-    root.querySelectorAll(".ui-plot").forEach((e) => {
+    box.querySelectorAll(".ui-plot").forEach((e) => {
       const { start, started } = noteOf(e);
       if (!start || started) return;
       note(e, { started: true });
       start(first && !calm() && !document.querySelector("#main[data-again]"));
     });
-    pics.settle(root);
-    talk.settle();
-    drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
-    const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
+    pics.settle(box);
+    const moving = box.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
     if (moving.length > 0) keepTicking();
-    first = false;
   }
 
   return {
