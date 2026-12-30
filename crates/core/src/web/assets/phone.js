@@ -66,15 +66,52 @@ export function settle() {
   shell("ready").catch((e) => e.code || console.error(e));
 }
 
-/** 按下马上变色，不等浏览器认出这不是在滚动；手指一滚就算了。批准这些按钮不变大小，只变色。 */
-function press() {
+/** 自己有圆角的，按下时照自己的形状变色；没有的：占满一行的由所在的卡片画，别的（一个词）变淡。 */
+const own = (e) => parseFloat(getComputedStyle(e).borderTopLeftRadius) > 0;
+/** 底色画在上面的那张卡片：最近的、有圆角的上一层。 */
+function cardOf(e) {
+  do e = e.parentElement; while (e && e !== document.body && !own(e));
+  return e === document.body ? undefined : e;
+}
+/** 离卡片的上下边这么近（像素），就是第一行、最后一行：一直画到边上。 */
+const NEAR = 8;
+let holding;
+function mark(e) {
+  if (own(e)) return e.setAttribute("data-press", "");
+  const card = cardOf(e);
+  const [r, c] = [e, card ?? document.getElementById("main")].map((x) => x.getBoundingClientRect());
+  if (getComputedStyle(e).display === "inline" || r.width < c.width * 0.6) return e.setAttribute("data-press", "word");
+  e.setAttribute("data-press", card ? "row" : "bare");
+  if (!card) return;
+  unhold();
+  const top = r.top - c.top < NEAR ? 0 : r.top - c.top;
+  const bottom = c.bottom - r.bottom < NEAR ? c.height : r.bottom - c.top;
+  card.style.setProperty("--press-top", `${top}px`);
+  card.style.setProperty("--press-height", `${bottom - top}px`);
+  card.setAttribute("data-pressed", "");
+  holding = { card, by: e };
+}
+function unhold() {
+  if (!holding) return;
+  const { card } = holding;
+  holding = undefined;
+  card.removeAttribute("data-pressed");
+  for (const v of ["--press-top", "--press-height"]) card.style.removeProperty(v);
+}
+
+/** 按下马上变色，不等浏览器认出这不是在滚动；手指一滚就算了。批准这些按钮不变大小，只变色。样子在 app.css。 */
+export function press() {
   let on;
   let from;
   const off = () => {
     const e = on;
     on = undefined;
     // 点得很快也看得见
-    if (e) setTimeout(() => e !== on && e.removeAttribute("data-press"), 90);
+    if (e) setTimeout(() => {
+      if (e === on) return;
+      e.removeAttribute("data-press");
+      if (holding?.by === e) unhold();
+    }, 90);
   };
   document.addEventListener("touchstart", (e) => {
     off();
@@ -83,7 +120,7 @@ function press() {
     if (!t || t.disabled || t.closest("[inert]")) return;
     from = e.touches[0];
     on = t;
-    t.setAttribute("data-press", "");
+    mark(t);
   }, { passive: true, capture: true });
   document.addEventListener("touchmove", (e) => {
     if (on && Math.hypot(e.touches[0].clientX - from.clientX, e.touches[0].clientY - from.clientY) > 8) off();

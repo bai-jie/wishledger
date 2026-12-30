@@ -82,7 +82,7 @@ const ITEMS: &[(&str, &str, &str)] = &[
     (
         "press",
         "按下时",
-        "按钮和卡片按下时：`shrink`（缩小一点）、`morph`（圆角变方，颜色变深）、`glow`（变大一点，亮起来）",
+        "按钮和卡片按下时：`shrink`（缩小一点）、`morph`（圆角变方，颜色变深）、`glow`（从里面亮起来）",
     ),
     (
         "motion",

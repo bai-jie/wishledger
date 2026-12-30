@@ -126,22 +126,31 @@ export function droplet(parent, look = LOOK) {
   define(svg("linearGradient", { id: "glass-light", x1: 0, y1: 0, x2: .35, y2: 1 },
     ...[[0, .95], [.45, .3], [.6, .3], [1, .85]].map(([offset, o]) => svg("stop", { offset, "stop-color": "#fff", "stop-opacity": o }))));
   const glass = lens("drop", { ...look, blur: 0 });
-  let size = [1, 1], row = [1, 1], bent = false, round = 1, bending, warm = false;
-  const lifted = (n) => { for (const e of [drop, shade, rim]) e.style.setProperty("--lift", n); };
+  let size = [1, 1], row = [1, 1], bent = false, round = 1, bending = false, warm = false, raised = 0;
+  /** 不许弯：正在换页。 */
+  let level = false;
+  const lifted = (n) => { for (const e of [drop, shade, rim, lit]) e.style.setProperty("--lift", n); };
+  let bentTill = -Infinity;
+  const flatten = () => {
+    if (drop.style.backdropFilter) bentTill = performance.now();
+    drop.style.backdropFilter = "";
+  };
   /** 第一次弯折、画边和影子要准备很久，慢的机器上半秒多，第一下点底栏时画面会停住。
-      所以先悄悄画两帧，淡得看不出来。 */
+      所以先悄悄画两帧，淡得看不出来。正在换页就过一会儿再来。 */
   function ready() {
     if (warm) return;
     warm = true;
     setTimeout(() => {
-      if (bending || !bent) return;
+      warm = !level;
+      if (level) return ready();
+      if (bending || raised > 0) return;
       glass.strength(.05);
       glass.on(drop);
       lifted(.01);
       requestAnimationFrame(() => requestAnimationFrame(() => {
         if (bending) return;
-        drop.style.backdropFilter = "";
-        lifted(0);
+        flatten();
+        lifted(raised);
       }));
     }, 300);
   }
@@ -153,17 +162,24 @@ export function droplet(parent, look = LOOK) {
       lit.replaceChildren(copy);
       parent.append(lit, shade, drop, rim);
     },
-    /** 水滴、整排图标本来多大：[宽, 高]；`curve`：角多圆；`bend`：碰着时弯不弯背景。 */
+    /** 水滴、整排图标本来多大：[宽, 高]；`curve`：角多圆；`bend`：以后会不会弯背景。 */
     size(own, whole, curve, bend) {
       size = own;
       row = whole;
-      bent = bend;
       round = curve;
       for (const [e, [w, h]] of [[drop, own], [shade, own], [lit, whole]]) { e.style.width = `${w}px`; e.style.height = `${h}px`; }
       if (bend) glass.size(...own).then(ready);
     },
-    /** 只换要不要弯折，大小不变；滚得快时先关掉。 */
-    bend(on) { bent = on; glass.on(drop, on); },
+    /** 要不要弯折，下一次 `draw` 时生效。 */
+    bend(on) { bent = on; },
+    /** 压平，不许弯。刚刚还弯着的话，等屏幕上画过一次不弯的；`flat(false)` 放开。 */
+    async flat(yes = true) {
+      level = yes;
+      if (!yes) return;
+      bending = false;
+      flatten();
+      if (performance.now() - bentTill < 100) await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    },
     /** 画一帧。x y：没拉长时的中心；w h：没拉长时多大；lag、lift 从 slider 来；
         rowX rowY rowScale：整排图标的中心和横向缩放。 */
     draw({ x, y, w, h, lag, lift, rowX, rowY, rowScale = 1 }) {
@@ -181,13 +197,14 @@ export function droplet(parent, look = LOOK) {
       const path = (by) => `M${outline(wide - by * 2, tall - by * 2, lean, round).map(([a, b]) => `${px(a)} ${px(b)}`).join("L")}Z`;
       dark.setAttribute("d", path(1.2));
       line.setAttribute("d", path(.9));
-      lifted(on.toFixed(3));
-      const now = bent && on > .02;
+      raised = +on.toFixed(3);
+      lifted(raised);
+      const now = bent && !level && on > .02;
       if (now) glass.strength(on);
       if (now !== bending) {
         bending = now;
         if (now) glass.on(drop);
-        else drop.style.backdropFilter = "";
+        else flatten();
       }
     },
   };
