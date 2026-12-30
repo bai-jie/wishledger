@@ -51,6 +51,8 @@ async function worker() {
     const { s, size, viewport } = job;
     const say = (t) => problems.push(`${s.id}（${size}）：${t}`);
     try {
+      // 只截几个时，上一个可能是同一个状态的另一种宽度：网址一样就不会重新打开，底栏还会从原来的位置滑过来
+      await page.goto("about:blank");
       await page.setViewport(viewport);
       if (FEATURES.length) await page.emulateMediaFeatures(FEATURES);
       await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${s.page}`, { waitUntil: "domcontentloaded" });

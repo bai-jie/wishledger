@@ -14,6 +14,7 @@ pub fn looks(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: true,
+        search: None,
     };
     e.sys().execute(c).map(|r| match r {
         Response::AppView(v) => *v,

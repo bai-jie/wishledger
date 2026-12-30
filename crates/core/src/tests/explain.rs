@@ -459,10 +459,13 @@ fn an_app_with_its_own_page() {
     let names: Vec<_> = i.permissions.iter().map(|p| p.name.as_str()).collect();
     assert_eq!(names, ["remind", "state"]);
     assert!(!i.permissions[0].lines.is_empty());
+    let source = include_str!("../../../../apps/todo/main.ts");
+    let line =
+        |what: &str| (source.lines().position(|l| l.contains(what)).unwrap() + 1).to_string();
     f.says(
         &json!({"summary": "记待办。", "sections": [{"title": "画出来", "text": "列出待办。", "lines": ["1-3"]}],
-            "permissions": [{"name": "state", "text": "记下待办", "lines": ["56"]},
-                {"name": "remind", "text": "到时提醒", "lines": ["61"]}]})
+            "permissions": [{"name": "state", "text": "记下待办", "lines": [line("state.set(")]},
+                {"name": "remind", "text": "到时提醒", "lines": [line("remind.set(")]}]})
         .to_string(),
     );
     let x = explain(&e, &id, ExplainAsk::Overview).unwrap();

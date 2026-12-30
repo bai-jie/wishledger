@@ -24,7 +24,7 @@ use super::{
 use crate::{
     builtin::{state::Memory, time},
     capability::{self, to_value},
-    examples::Tried,
+    examples::{Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind, Touch},
     runs::{Context, PastRun},
@@ -68,6 +68,8 @@ pub(crate) struct World {
     runs: Vec<PastRun>,
     /// 在画布上做过的
     played: Vec<Played>,
+    /// 在搜什么
+    search: Option<String>,
 }
 
 impl World {
@@ -79,6 +81,7 @@ impl World {
             random: 0,
             runs: vec![],
             played: vec![],
+            search: None,
         }
     }
 
@@ -193,23 +196,32 @@ impl Stage<'_> {
             return Err(e);
         }
         capability::check_request(capability, &args)?;
+        // 数据、时间、随机数自动回答；例子里还是列了的，对得上就算发过
+        let listed = |left: &mut Vec<ExampleRequest>| {
+            (left.iter())
+                .position(|r| r.asks(capability, &args))
+                .map(|i| left.remove(i))
+        };
         let mut w = self.world.lock().unwrap();
         if capability.starts_with("state.") && self.no_state {
             let m = format!("没有得到允许：{capability}（清单里没有写权限 state）");
             return Err(RequestError::new(ErrorCode::Denied, m));
         }
         if capability == "state.set" {
+            listed(&mut self.left.lock().unwrap());
             return w.set(&args);
         }
         if let Some(r) = w.read(capability, &args) {
             return r;
         }
         let mut left = self.left.lock().unwrap();
-        let found = (left.iter()).position(|r| r.asks(capability, &args));
-        if let Some(i) = found {
-            return left.remove(i).reply.into_result();
+        if let Some(r) = listed(&mut left) {
+            if let Some(p) = wrong_answer(capability, &args, &r.reply) {
+                self.problem(p);
+            }
+            return r.reply.into_result();
         }
-        let p = format!("多出的请求：{capability} {args}");
+        let p = unexpected(&left, capability, &args);
         self.problem(p.clone());
         Err(RequestError::new(ErrorCode::Unavailable, p))
     }
@@ -219,7 +231,7 @@ impl Stage<'_> {
     }
 
     fn problem(&self, p: String) {
-        self.problems.lock().unwrap().push(clip(&p, 300));
+        self.problems.lock().unwrap().push(clip(&p, 1000));
     }
 }
 
@@ -299,7 +311,10 @@ impl Walker<'_> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let s = self.stage(world, true, &[]);
-        let context = &world.seen(context);
+        let context = &Context {
+            search: world.search.clone(),
+            ..world.seen(context)
+        };
         let v = draw(self.helper, self.code, context, &s, time, self.limits);
         if self.time_left().is_none() {
             return Err(self.too_long());
@@ -308,7 +323,11 @@ impl Walker<'_> {
         if let Some(p) = s.problems.into_inner().unwrap().pop() {
             return Err(p);
         }
-        let view = self.pictures(v.map_err(|e| e.reason)?)?;
+        let view = v.map_err(|e| e.reason)?;
+        if let Some(p) = view.unusable() {
+            return Err(p);
+        }
+        let view = self.pictures(view)?;
         let mut canvases = vec![];
         for (name, _, data) in view.canvases() {
             canvases.push(self.canvas(world, name, data, &[])?);
@@ -463,6 +482,7 @@ impl Walker<'_> {
             settings,
             next_run: None,
             runs: vec![],
+            search: None,
         }
     }
 
@@ -523,6 +543,8 @@ impl Walker<'_> {
             let mut problems = vec![];
             let wrong = |p: String| vec![format!("{at}{p}")];
             let mut acts = vec![];
+            let mut stopped_early = false;
+            let mut said = String::new();
             if !s.canvas.is_empty() {
                 let sends = (self.touched(world, &view, &s.canvas)).map_err(wrong)?;
                 if let Some(want) = &s.act
@@ -546,14 +568,34 @@ impl Walker<'_> {
             } else if let Some(act) = &s.act {
                 let a = match pick(&view.view, act, &s.values) {
                     // 打完一局才发的这种，几下点不出来，当作是画布发出的
-                    Err(_) if !view.canvases.is_empty() && s.values.is_empty() => UiAction {
-                        name: act.name.clone(),
-                        data: act.data.clone(),
-                        values: BTreeMap::new(),
-                    },
-                    r => r.map_err(wrong)?,
+                    Err(NotDone::Impossible(_))
+                        if !view.canvases.is_empty() && s.values.is_empty() =>
+                    {
+                        Some(UiAction {
+                            name: act.name.clone(),
+                            data: act.data.clone(),
+                            values: BTreeMap::new(),
+                        })
+                    }
+                    // 例子要的就是填错了不收，网页已经不收了
+                    Err(NotDone::Stopped(_)) if s.input_error.is_some() => {
+                        stopped_early = true;
+                        None
+                    }
+                    Err(NotDone::Stopped(p) | NotDone::Impossible(p)) => return Err(wrong(p)),
+                    Ok(a) => Some(a),
                 };
-                acts.push(a);
+                acts.extend(a);
+            }
+            if let Some(words) = &s.search {
+                if s.act.is_some() || !s.canvas.is_empty() {
+                    return Err(wrong("写了 search，就不能再写 act、canvas".into()));
+                }
+                if !view.view.searches_all() {
+                    return Err(wrong("界面里没有写 search_all 的 column，不能搜".into()));
+                }
+                world.search = super::searched(words);
+                view = draw(world, &format!("{at}搜索时，"))?;
             }
             let many = acts.len();
             for (i, a) in acts.iter().enumerate() {
@@ -572,6 +614,9 @@ impl Walker<'_> {
                 let s = if last { s } else { &plain };
                 let done = self.act(world, context, a, &s.requests);
                 let end = done.result.as_ref().err().cloned();
+                said = (done.result.as_ref().ok())
+                    .and_then(|v| v.as_str().map(String::from))
+                    .unwrap_or_default();
                 *stopped = end.map(|e| (e, s.input_error.is_some()));
                 problems = check_act(s, done);
                 if !problems.is_empty() {
@@ -586,25 +631,38 @@ impl Walker<'_> {
             if many == 0 && !s.canvas.is_empty() {
                 view = draw(world, &format!("{at}做完之后，"))?;
             }
-            if many > 0 || !s.canvas.is_empty() {
+            if many > 0 || stopped_early || !s.canvas.is_empty() {
                 // 做过了，下面只核对界面
             } else if !s.values.is_empty() || !s.requests.is_empty() || s.input_error.is_some() {
                 problems.push("没有写 act，不能写 values、requests、input_error".into());
             }
             if problems.is_empty() {
-                let text = view.text();
-                for t in s.shows.iter().filter(|t| !text.contains(*t)) {
+                // 做完后说的那句也显示在界面上
+                let text = [view.text(), said].join("\n");
+                // 差几个空格看不出来，不算
+                let tight = |t: &str| t.split_whitespace().collect::<String>();
+                let all = tight(&text);
+                for t in s.shows.iter().filter(|t| !all.contains(&tight(t))) {
                     problems.push(format!("界面上应当有“{t}”，但没有"));
                 }
                 // 如记账时可选的类别：没有这一类的账，它也在下拉框里
                 let shown = view.text_without_options();
-                for t in s.hides.iter().filter(|t| shown.contains(*t)) {
+                // 提示里举例用的词（“如 午饭、门票”）刚好和删掉的那条同名，不算没删掉
+                let data = data_of(e);
+                let left = |t: &String| {
+                    let mut lines = shown.lines().filter(|l| l.contains(t.as_str()));
+                    match data.contains(t.as_str()) {
+                        true => lines.any(|l| l == t || !self.written(l)),
+                        false => lines.next().is_some() || shown.contains(t.as_str()),
+                    }
+                };
+                for t in s.hides.iter().filter(|t| left(t)) {
                     problems.push(format!("界面上不应当有“{t}”，但还有"));
                 }
                 if !problems.is_empty() {
                     problems.push(format!(
                         "这时界面上的文字：{}",
-                        clip(&text.replace('\n', " / "), 600)
+                        clip(text.trim_end().replace('\n', " / ").as_str(), 600)
                     ));
                 }
             }
@@ -613,6 +671,11 @@ impl Walker<'_> {
             }
         }
         Ok(view)
+    }
+
+    /// 界面上的这一行是代码里写好的，不是数据。
+    fn written(&self, line: &str) -> bool {
+        self.package.sources.values().any(|s| s.contains(line))
     }
 
     /// 从走完的样子开始，每个操作各在一份数据上试：不能出错，做完界面还画得出来。
@@ -764,44 +827,70 @@ fn check_act(s: &ExampleStep, done: Acted) -> Vec<String> {
         (Err(e), _) if (problems.iter()).any(|p| e.reason.starts_with(p.as_str())) => {}
         (Err(e), _) => problems.push(format!("操作失败：{}", e.reason)),
     }
-    for r in done.left {
-        let p = format!("没有发出请求：{} {}", r.capability, r.args);
-        problems.push(clip(&p, 300));
-    }
+    problems.extend(not_sent(&done.left, &problems));
     problems
 }
 
+/// 例子里给的数据：一开始保存着的、填的、别的能力回复的。
+fn data_of(e: &Example) -> String {
+    let steps = e.steps.iter().map(|s| json!([s.values, s.requests]));
+    json!([e.data, steps.collect::<Vec<_>>()]).to_string()
+}
+
+/// 例子里的这一步在界面上做不了。
+enum NotDone {
+    /// 填得不对，网页在提交前就拦下来了，不会交给应用
+    Stopped(String),
+    /// 界面上没有这样的操作
+    Impossible(String),
+}
+
 /// 在当时的界面里找到要做的操作，补齐没写的字段。
-fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<UiAction, String> {
+fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<UiAction, NotDone> {
     let all = view.actions();
     let name = |a: &Action| match a.data.is_null() {
         true => a.name.clone(),
         false => format!("{} {}", a.name, a.data),
     };
-    let Some(f) = all.iter().find(|f| f.action == act) else {
+    // 几个列表换先后用同一个操作时，看 key 是哪一个列表的
+    let fits = |f: &&Found| match &f.kind {
+        FoundKind::Order(keys) => moved(keys, values).is_some(),
+        _ => true,
+    };
+    let same = || all.iter().filter(|f| f.action == act);
+    let Some(f) = same().find(fits).or_else(|| same().next()) else {
         let mut have: Vec<_> = all.iter().map(|f| name(f.action)).collect();
         have.dedup();
-        return Err(format!(
+        return Err(NotDone::Impossible(format!(
             "界面上没有操作 {}；有的是：{}",
             name(act),
             clip(&have.join("、"), 500)
-        ));
+        )));
     };
     let mut filled = values_of(f);
-    match f.kind {
+    match &f.kind {
         FoundKind::Form(fields) => {
             for (k, v) in values {
                 let field = (fields.iter().find(|x| x.name == *k))
-                    .ok_or(format!("这个表单里没有字段 {k}"))?;
-                check_value(field, v)?;
+                    .ok_or_else(|| NotDone::Impossible(format!("这个表单里没有字段 {k}")))?;
+                check_value(field, v).map_err(|e| match field.kind {
+                    FieldKind::Number | FieldKind::Date | FieldKind::Time => NotDone::Stopped(e),
+                    _ => NotDone::Impossible(e),
+                })?;
                 filled.insert(k.clone(), v.clone());
             }
             if let Some(x) = (fields.iter()).find(|x| x.required && filled[&x.name].is_empty()) {
-                return Err(format!("必填的字段 {} 没有填，提交不了", x.name));
+                let p = format!("必填的字段 {} 没有填，提交不了", x.name);
+                return Err(NotDone::Stopped(p));
             }
         }
+        FoundKind::Order(keys) if !values.is_empty() => {
+            filled = moved(keys, values)
+                .ok_or_else(|| NotDone::Impossible("换先后的 values 里，order 要是原来那些 key 换了一条的位置，一行一个；key 是挪动的那一条".into()))?;
+        }
         _ if !values.is_empty() && *values != filled => {
-            return Err(format!("{} 不是表单，不用写 values", name(act)));
+            let p = format!("{} 不是表单，不用写 values", name(act));
+            return Err(NotDone::Impossible(p));
         }
         _ => {}
     }
@@ -812,10 +901,41 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
     })
 }
 
+/// 例子里写的新的先后。没写 `key` 就看出来是哪一条。
+fn moved(keys: &[&str], values: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    let order: Vec<&str> = values.get("order")?.split('\n').collect();
+    let without = |all: &[&str], k: &str| -> Vec<String> {
+        (all.iter().filter(|x| **x != k))
+            .map(|x| x.to_string())
+            .collect()
+    };
+    let one = |k: &&&str| order.contains(k) && without(keys, k) == without(&order, k);
+    let key = match values.get("key") {
+        Some(k) => keys.iter().filter(|x| *x == k).find(one)?,
+        None => keys.iter().find(one)?,
+    };
+    if order.len() != keys.len() || values.keys().any(|k| k != "order" && k != "key") {
+        return None;
+    }
+    Some(BTreeMap::from([
+        ("key".into(), key.to_string()),
+        ("order".into(), order.join("\n")),
+    ]))
+}
+
 /// 用户什么都不改时交出去的内容。
 fn values_of(f: &Found) -> BTreeMap<String, String> {
-    match f.kind {
+    match &f.kind {
         FoundKind::Button => BTreeMap::new(),
+        // 最后一条挪到最前面
+        FoundKind::Order(keys) => {
+            let (last, rest) = keys.split_last().expect("至少两条");
+            let order: Vec<_> = std::iter::once(last).chain(rest).copied().collect();
+            BTreeMap::from([
+                ("key".into(), last.to_string()),
+                ("order".into(), order.join("\n")),
+            ])
+        }
         FoundKind::Checkbox { checked } => {
             BTreeMap::from([("checked".into(), (!checked).to_string())])
         }

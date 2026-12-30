@@ -41,5 +41,20 @@
     "steps": [
       {"act": {"name": "add"}, "values": {"amount": "-5"}, "input_error": "金额要大于 0", "shows": ["这个月还没有记账"]}
     ]
+  },
+  {
+    "name": "搜很久以前记的",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "expense/2023-05-02/a": {"cents": 129900, "kind": "购物", "note": "洗衣机"},
+      "expense/2026-01-02/a": {"cents": 3000, "kind": "吃饭", "note": "早饭"}
+    },
+    "steps": [
+      {"shows": ["早饭"], "hides": ["洗衣机"]},
+      {"search": "洗衣", "shows": ["2023 年 5 月 2 日", "洗衣机", "¥1,299.00"], "hides": ["早饭"]},
+      {"search": "购物 1299", "shows": ["洗衣机"]},
+      {"act": {"name": "remove", "data": "expense/2023-05-02/a"}, "hides": ["洗衣机"]},
+      {"search": "", "shows": ["早饭"]}
+    ]
   }
 ]

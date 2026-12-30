@@ -77,6 +77,14 @@
       "page": "#/open/w"
     },
     {
+      "id": "canvas-narrow",
+      "title": "给字留的地方太窄",
+      "page": "#/open/w",
+      "answers": {
+        "app_canvas": "export const plan = {\n  data() {},\n  draw(stage, env) {\n    const t = env.theme;\n    stage.height(120);\n    stage.put(\"face\", { x: 0, y: 0, w: env.width, h: 120 }, (g) => {\n      g.fillStyle = t.ink;\n      [\"3\", \"12\", \"2026\", \"12345\", \"\\u5916\\u5a46\\u5bb6\"].forEach((x, i) => g.text(x, 40 + i * 60, 40, { size: 15, align: \"center\", width: 6 }));\n      g.text(\"\\u5ea7\\u4f4d\\u8868\\u5f88\\u957f\\u5f88\\u957f\", 40, 80, { size: 15, width: 60 });\n    });\n  },\n};\n"
+      }
+    },
+    {
       "id": "canvas-off",
       "title": "停用了，只能看",
       "page": "#/open/w",

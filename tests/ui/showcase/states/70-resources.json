@@ -34,6 +34,7 @@
       "models": { "$like": "models", "services": [{ "$like": "service", "problem": "密钥的值不见了，要重新填" }, { "$like": "service.local", "problem": "接口地址要用 https；只有这台电脑或本地网络里的可以用 http" }] },
       "secrets": [{ "$like": "secret", "missing": true }, { "$like": "secret", "id": "api-example-com", "title": "天气接口的密钥", "send_to": "api.example.com", "services": [], "used_by": ["keyed", "drink-water"] }] } },
     { "id": "resources-service", "title": "修改模型服务", "page": "#/resources/service/router-example-com" },
+    { "id": "resources-no-key", "title": "修改模型服务：不用密钥", "page": "#/resources/service/router-example-com", "steps": [{ "fill": "secret", "text": "none" }] },
     { "id": "resources-unit-change", "title": "换花费单位（对话框）", "page": "#/resources/service/router-example-com", "answers": { "models": { "$like": "models", "services": [{ "$like": "service", "prices": { "acme/quick-4": { "input": 0.05, "output": 0.24 } } }] } }, "steps": [{ "fill": "unit", "text": "人民币" }, { "fill": "daily_cost", "text": "5" }, { "click": "保存" }] },
     { "id": "resources-config", "title": "修改模型配置", "page": "#/resources/config/careful", "steps": [{ "click": "单价：" }, { "click": "更多参数" }] },
     { "id": "resources-config-list", "title": "添加模型配置：选模型", "page": "#/resources/config" },

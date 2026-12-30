@@ -1280,6 +1280,15 @@
             "type": "boolean",
             "description": "倒过来列。键以日期开头时，就是新的在前",
             "default": false
+          },
+          "contains": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多",
+            "maxLength": 200,
+            "default": null
           }
         }
       },
@@ -1896,7 +1905,7 @@
               },
               "args": true,
               "reply": {
-                "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                 "oneOf": [
                   {
                     "type": "object",
@@ -1973,14 +1982,16 @@
                     ],
                     "additionalProperties": false
                   }
-                ]
+                ],
+                "default": {
+                  "ok": {}
+                }
               }
             },
             "additionalProperties": false,
             "required": [
               "capability",
-              "args",
-              "reply"
+              "args"
             ]
           },
           "default": []
@@ -2029,6 +2040,13 @@
                 "additionalProperties": false,
                 "required": [
                   "name"
+                ]
+              },
+              "search": {
+                "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "canvas": {
@@ -2118,7 +2136,7 @@
                     },
                     "args": true,
                     "reply": {
-                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                       "oneOf": [
                         {
                           "type": "object",
@@ -2195,14 +2213,16 @@
                           ],
                           "additionalProperties": false
                         }
-                      ]
+                      ],
+                      "default": {
+                        "ok": {}
+                      }
                     }
                   },
                   "additionalProperties": false,
                   "required": [
                     "capability",
-                    "args",
-                    "reply"
+                    "args"
                   ]
                 }
               },
@@ -2706,7 +2726,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -2783,14 +2803,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -2839,6 +2861,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -2928,7 +2957,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -3005,14 +3034,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -3591,7 +3622,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -3668,14 +3699,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -3724,6 +3757,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -3813,7 +3853,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -3890,14 +3930,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -4745,6 +4787,14 @@
             "type": "boolean",
             "description": "看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的",
             "default": false
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "用户在写了 `search_all` 的地方搜的字，交给应用",
+            "default": null
           }
         },
         "required": [
@@ -11655,7 +11705,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -11732,14 +11782,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -11788,6 +11840,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -11877,7 +11936,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -11954,14 +12013,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -13783,7 +13844,7 @@
                         ],
                         "properties": {
                           "label": {
-                            "description": "最多 10 个字",
+                            "description": "最多 10 个字，超过会截短",
                             "type": "string"
                           },
                           "value": {
@@ -13791,7 +13852,7 @@
                             "type": "string"
                           },
                           "mini": {
-                            "description": "最多 31 个数",
+                            "description": "最多 31 个数，多了只画最后的",
                             "type": [
                               "object",
                               "null"
@@ -13827,7 +13888,7 @@
                             ]
                           },
                           "todos": {
-                            "description": "最前面的几件事，最多 3 件",
+                            "description": "最前面的几件事，只显示前 3 件",
                             "type": "array",
                             "items": {
                               "description": "要点里的一件事，只能看。",
@@ -13857,6 +13918,18 @@
                       "search": {
                         "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示",
                         "type": "boolean"
+                      },
+                      "search_all": {
+                        "description": "代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的\n`context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。\n里面还可以有写了 `search` 的，那里只剩按类别筛",
+                        "type": "boolean"
+                      },
+                      "redraw_at": {
+                        "description": "界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，\n只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
                       },
                       "children": {
                         "type": "array",
@@ -14276,6 +14349,7 @@
                         ],
                         "properties": {
                           "text": {
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "tone": {
@@ -14519,7 +14593,7 @@
                               ]
                             },
                             "category": {
-                              "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                              "description": "类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛",
                               "type": [
                                 "string",
                                 "null"
@@ -14557,6 +14631,7 @@
                                 "type": "object",
                                 "properties": {
                                   "text": {
+                                    "description": "最多 12 个字，超过会截短",
                                     "type": "string"
                                   },
                                   "tone": {
@@ -14588,7 +14663,7 @@
                               "format": "double"
                             },
                             "mini": {
-                              "description": "如每天有没有做到，最多 120 个数",
+                              "description": "如每天有没有做到，最多 120 个数，多了只画最后的",
                               "type": [
                                 "object",
                                 "null"
@@ -14665,7 +14740,7 @@
                                 "type": "object",
                                 "properties": {
                                   "label": {
-                                    "description": "最多 12 个字",
+                                    "description": "最多 12 个字，超过会截短",
                                     "type": "string"
                                   },
                                   "action": {
@@ -14815,6 +14890,26 @@
                       "empty": {
                         "description": "一条都没有时显示的话",
                         "type": "string"
+                      },
+                      "reorder": {
+                        "description": "写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；\n`values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "name": {
+                            "description": "操作名，由你自己起，如 \"add\"",
+                            "type": "string"
+                          },
+                          "data": {
+                            "description": "带给 `act` 的数据，如这一条的编号"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name"
+                        ]
                       }
                     },
                     "additionalProperties": false,
@@ -14971,7 +15066,7 @@
                     ]
                   },
                   {
-                    "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹",
+                    "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。\n里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children`",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -15773,7 +15868,7 @@
                     ]
                   },
                   {
-                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏",
+                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。\n不能放在 `popup` 和 `detail` 里",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -16019,7 +16114,7 @@
             ],
             "properties": {
               "label": {
-                "description": "最多 10 个字",
+                "description": "最多 10 个字，超过会截短",
                 "type": "string"
               },
               "value": {
@@ -16027,7 +16122,7 @@
                 "type": "string"
               },
               "mini": {
-                "description": "最多 31 个数",
+                "description": "最多 31 个数，多了只画最后的",
                 "type": [
                   "object",
                   "null"
@@ -16063,7 +16158,7 @@
                 ]
               },
               "todos": {
-                "description": "最前面的几件事，最多 3 件",
+                "description": "最前面的几件事，只显示前 3 件",
                 "type": "array",
                 "items": {
                   "description": "要点里的一件事，只能看。",
@@ -19976,7 +20071,7 @@
                                   },
                                   "args": true,
                                   "reply": {
-                                    "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                    "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                     "oneOf": [
                                       {
                                         "type": "object",
@@ -20053,14 +20148,16 @@
                                         ],
                                         "additionalProperties": false
                                       }
-                                    ]
+                                    ],
+                                    "default": {
+                                      "ok": {}
+                                    }
                                   }
                                 },
                                 "additionalProperties": false,
                                 "required": [
                                   "capability",
-                                  "args",
-                                  "reply"
+                                  "args"
                                 ]
                               },
                               "default": []
@@ -20109,6 +20206,13 @@
                                     "additionalProperties": false,
                                     "required": [
                                       "name"
+                                    ]
+                                  },
+                                  "search": {
+                                    "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                    "type": [
+                                      "string",
+                                      "null"
                                     ]
                                   },
                                   "canvas": {
@@ -20198,7 +20302,7 @@
                                         },
                                         "args": true,
                                         "reply": {
-                                          "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                           "oneOf": [
                                             {
                                               "type": "object",
@@ -20275,14 +20379,16 @@
                                               ],
                                               "additionalProperties": false
                                             }
-                                          ]
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
                                         }
                                       },
                                       "additionalProperties": false,
                                       "required": [
                                         "capability",
-                                        "args",
-                                        "reply"
+                                        "args"
                                       ]
                                     }
                                   },
@@ -20348,7 +20454,7 @@
                                   },
                                   "args": true,
                                   "reply": {
-                                    "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                    "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                     "oneOf": [
                                       {
                                         "type": "object",
@@ -20425,14 +20531,16 @@
                                         ],
                                         "additionalProperties": false
                                       }
-                                    ]
+                                    ],
+                                    "default": {
+                                      "ok": {}
+                                    }
                                   }
                                 },
                                 "additionalProperties": false,
                                 "required": [
                                   "capability",
-                                  "args",
-                                  "reply"
+                                  "args"
                                 ]
                               },
                               "default": []
@@ -20481,6 +20589,13 @@
                                     "additionalProperties": false,
                                     "required": [
                                       "name"
+                                    ]
+                                  },
+                                  "search": {
+                                    "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                    "type": [
+                                      "string",
+                                      "null"
                                     ]
                                   },
                                   "canvas": {
@@ -20570,7 +20685,7 @@
                                         },
                                         "args": true,
                                         "reply": {
-                                          "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                           "oneOf": [
                                             {
                                               "type": "object",
@@ -20647,14 +20762,16 @@
                                               ],
                                               "additionalProperties": false
                                             }
-                                          ]
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
                                         }
                                       },
                                       "additionalProperties": false,
                                       "required": [
                                         "capability",
-                                        "args",
-                                        "reply"
+                                        "args"
                                       ]
                                     }
                                   },
@@ -21230,7 +21347,7 @@
                                     },
                                     "args": true,
                                     "reply": {
-                                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                       "oneOf": [
                                         {
                                           "type": "object",
@@ -21307,14 +21424,16 @@
                                           ],
                                           "additionalProperties": false
                                         }
-                                      ]
+                                      ],
+                                      "default": {
+                                        "ok": {}
+                                      }
                                     }
                                   },
                                   "additionalProperties": false,
                                   "required": [
                                     "capability",
-                                    "args",
-                                    "reply"
+                                    "args"
                                   ]
                                 },
                                 "default": []
@@ -21363,6 +21482,13 @@
                                       "additionalProperties": false,
                                       "required": [
                                         "name"
+                                      ]
+                                    },
+                                    "search": {
+                                      "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                      "type": [
+                                        "string",
+                                        "null"
                                       ]
                                     },
                                     "canvas": {
@@ -21452,7 +21578,7 @@
                                           },
                                           "args": true,
                                           "reply": {
-                                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                             "oneOf": [
                                               {
                                                 "type": "object",
@@ -21529,14 +21655,16 @@
                                                 ],
                                                 "additionalProperties": false
                                               }
-                                            ]
+                                            ],
+                                            "default": {
+                                              "ok": {}
+                                            }
                                           }
                                         },
                                         "additionalProperties": false,
                                         "required": [
                                           "capability",
-                                          "args",
-                                          "reply"
+                                          "args"
                                         ]
                                       }
                                     },
@@ -21602,7 +21730,7 @@
                                     },
                                     "args": true,
                                     "reply": {
-                                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                       "oneOf": [
                                         {
                                           "type": "object",
@@ -21679,14 +21807,16 @@
                                           ],
                                           "additionalProperties": false
                                         }
-                                      ]
+                                      ],
+                                      "default": {
+                                        "ok": {}
+                                      }
                                     }
                                   },
                                   "additionalProperties": false,
                                   "required": [
                                     "capability",
-                                    "args",
-                                    "reply"
+                                    "args"
                                   ]
                                 },
                                 "default": []
@@ -21735,6 +21865,13 @@
                                       "additionalProperties": false,
                                       "required": [
                                         "name"
+                                      ]
+                                    },
+                                    "search": {
+                                      "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                      "type": [
+                                        "string",
+                                        "null"
                                       ]
                                     },
                                     "canvas": {
@@ -21824,7 +21961,7 @@
                                           },
                                           "args": true,
                                           "reply": {
-                                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                             "oneOf": [
                                               {
                                                 "type": "object",
@@ -21901,14 +22038,16 @@
                                                 ],
                                                 "additionalProperties": false
                                               }
-                                            ]
+                                            ],
+                                            "default": {
+                                              "ok": {}
+                                            }
                                           }
                                         },
                                         "additionalProperties": false,
                                         "required": [
                                           "capability",
-                                          "args",
-                                          "reply"
+                                          "args"
                                         ]
                                       }
                                     },
@@ -24285,7 +24424,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -24362,14 +24501,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -24418,6 +24559,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -24507,7 +24655,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -24584,14 +24732,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -25411,7 +25561,7 @@
                   ],
                   "properties": {
                     "label": {
-                      "description": "最多 10 个字",
+                      "description": "最多 10 个字，超过会截短",
                       "type": "string"
                     },
                     "value": {
@@ -25419,7 +25569,7 @@
                       "type": "string"
                     },
                     "mini": {
-                      "description": "最多 31 个数",
+                      "description": "最多 31 个数，多了只画最后的",
                       "type": [
                         "object",
                         "null"
@@ -25455,7 +25605,7 @@
                       ]
                     },
                     "todos": {
-                      "description": "最前面的几件事，最多 3 件",
+                      "description": "最前面的几件事，只显示前 3 件",
                       "type": "array",
                       "items": {
                         "description": "要点里的一件事，只能看。",
@@ -25997,7 +26147,7 @@
                 ],
                 "properties": {
                   "label": {
-                    "description": "最多 10 个字",
+                    "description": "最多 10 个字，超过会截短",
                     "type": "string"
                   },
                   "value": {
@@ -26005,7 +26155,7 @@
                     "type": "string"
                   },
                   "mini": {
-                    "description": "最多 31 个数",
+                    "description": "最多 31 个数，多了只画最后的",
                     "type": [
                       "object",
                       "null"
@@ -26041,7 +26191,7 @@
                     ]
                   },
                   "todos": {
-                    "description": "最前面的几件事，最多 3 件",
+                    "description": "最前面的几件事，只显示前 3 件",
                     "type": "array",
                     "items": {
                       "description": "要点里的一件事，只能看。",
@@ -26594,7 +26744,7 @@
                     ],
                     "properties": {
                       "label": {
-                        "description": "最多 10 个字",
+                        "description": "最多 10 个字，超过会截短",
                         "type": "string"
                       },
                       "value": {
@@ -26602,7 +26752,7 @@
                         "type": "string"
                       },
                       "mini": {
-                        "description": "最多 31 个数",
+                        "description": "最多 31 个数，多了只画最后的",
                         "type": [
                           "object",
                           "null"
@@ -26638,7 +26788,7 @@
                         ]
                       },
                       "todos": {
-                        "description": "最前面的几件事，最多 3 件",
+                        "description": "最前面的几件事，只显示前 3 件",
                         "type": "array",
                         "items": {
                           "description": "要点里的一件事，只能看。",
@@ -34272,7 +34422,7 @@
                 "properties": {
                   "label": {
                     "type": "string",
-                    "description": "最多 10 个字"
+                    "description": "最多 10 个字，超过会截短"
                   },
                   "value": {
                     "type": "string",
@@ -34312,7 +34462,7 @@
                       "kind",
                       "values"
                     ],
-                    "description": "最多 31 个数"
+                    "description": "最多 31 个数，多了只画最后的"
                   },
                   "todos": {
                     "type": "array",
@@ -34333,7 +34483,7 @@
                         "text"
                       ]
                     },
-                    "description": "最前面的几件事，最多 3 件"
+                    "description": "最前面的几件事，只显示前 3 件"
                   }
                 },
                 "required": [
@@ -34345,6 +34495,18 @@
               "search": {
                 "type": "boolean",
                 "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示"
+              },
+              "search_all": {
+                "type": "boolean",
+                "description": "代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的\n`context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。\n里面还可以有写了 `search` 的，那里只剩按类别筛"
+              },
+              "redraw_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，\n只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒"
               },
               "children": {
                 "type": "array",
@@ -34763,7 +34925,8 @@
                 "additionalProperties": false,
                 "properties": {
                   "text": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "最多 12 个字，超过会截短"
                   },
                   "tone": {
                     "type": [
@@ -35007,7 +35170,7 @@
                       ]
                     },
                     "category": {
-                      "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                      "description": "类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛",
                       "type": [
                         "string",
                         "null"
@@ -35045,6 +35208,7 @@
                         "type": "object",
                         "properties": {
                           "text": {
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "tone": {
@@ -35076,7 +35240,7 @@
                       "format": "double"
                     },
                     "mini": {
-                      "description": "如每天有没有做到，最多 120 个数",
+                      "description": "如每天有没有做到，最多 120 个数，多了只画最后的",
                       "type": [
                         "object",
                         "null"
@@ -35153,7 +35317,7 @@
                         "type": "object",
                         "properties": {
                           "label": {
-                            "description": "最多 12 个字",
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "action": {
@@ -35303,6 +35467,26 @@
               "empty": {
                 "type": "string",
                 "description": "一条都没有时显示的话"
+              },
+              "reorder": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "操作名，由你自己起，如 \"add\""
+                  },
+                  "data": {
+                    "description": "带给 `act` 的数据，如这一条的编号"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "description": "写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；\n`values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够"
               }
             },
             "required": [
@@ -35591,7 +35775,7 @@
               "label",
               "children"
             ],
-            "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹"
+            "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。\n里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children`"
           },
           {
             "type": "object",
@@ -36285,7 +36469,7 @@
               "name",
               "label"
             ],
-            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏"
+            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。\n不能放在 `popup` 和 `detail` 里"
           },
           {
             "type": "object",

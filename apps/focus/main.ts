@@ -41,6 +41,8 @@ export async function view(): Promise<View> {
     glance: week > 0 || current
       ? { label: current ? "正在专注" : "今天", value: current ? current.what : long(minutes), mini: { kind: "trend", values: days.map((d) => total(d.all, now)) } }
       : undefined,
+    // 到点就换成做完的样子
+    redraw_at: current?.to,
     children: current
       ? [
           // 正在做的时候只留要紧的，免得分心

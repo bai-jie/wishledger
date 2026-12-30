@@ -449,6 +449,7 @@ impl Walk<'_> {
             used: self.used,
             dynamic: self.dynamic,
             pictures: self.pictures,
+            crashed: None,
         }
     }
     fn diagnostic(&mut self, d: P<Diagnostic>, hint: Option<String>) {
@@ -603,6 +604,7 @@ impl Walk<'_> {
                 };
                 self.pictures |= named("image")
                     || (named("type")
+                        && node.kind() == Kind::PropertyAssignment
                         && node.initializer().is_some_and(|v| {
                             let v = unwrap(v);
                             ast::is_string_literal_like(v) && v.text() == "image"

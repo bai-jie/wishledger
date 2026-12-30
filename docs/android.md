@@ -2,7 +2,7 @@
 
 ## 安卓版怎么做
 
-代码在 `android/`（Kotlin 外壳，不用 Gradle，编译见那里的 `build.sh`）和 `crates/cli/src/android.rs`。2026-12-29 在模拟器（Android 17，x86_64）里走过一遍主要流程，结果见后面；**还没有在真手机上试过**。
+代码在 `android/`（Kotlin 外壳，不用 Gradle，编译见那里的 `build.sh`）和 `crates/cli/src/android.rs`。2026-12-29 在模拟器（Android 17，x86_64）里走过一遍主要流程，结果见后面；真手机上只有用户随手试过几版，没有系统地走过。
 
 ```
 界面（WebView）◄──消息通道──► 外壳（Kotlin）◄──标准输入输出──► libwishledger.so __android
@@ -131,4 +131,4 @@ Rust 里 Android 不算 `linux`。写 `cfg(target_os = "linux")` 时要想 Andro
 
 ## 没有试过
 
-真手机，尤其是各厂家的省电限制和换机工具；ARM 上运行；Android 13～16；别的 app 的悬浮窗是否真的盖不住；很大的历史的导出；把应用沙箱再放进系统的隔离进程（用户号不同，也不能联网，会更强）。
+各厂家的省电限制和换机工具；Android 13～16；别的 app 的悬浮窗是否真的盖不住；很大的历史的导出；把应用沙箱再放进系统的隔离进程（用户号不同，也不能联网，会更强）。

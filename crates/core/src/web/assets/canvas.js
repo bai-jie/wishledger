@@ -71,7 +71,9 @@ function lines(g, text, width, max) {
     if (out.length === max - 1) {
       let rest = [...line, ...parts.slice(i).join("")].slice(0, 200);
       while (rest.length > 0 && g.measureText(`${rest.join("")}…`).width > width) rest = rest.slice(0, -1);
-      line = `${rest.join("")}…`;
+      // 一个字都放不下时（多半是钟面上的 12 这种），宁可超出一点也不能只剩省略号；长的仍要看得出没有写完
+      const all = [...line, ...parts.slice(i).join("")];
+      line = rest.length > 0 ? `${rest.join("")}…` : all.length > 4 ? `${all.slice(0, 4).join("")}…` : all.join("");
       break;
     }
     if (line) out.push(line.trimEnd());

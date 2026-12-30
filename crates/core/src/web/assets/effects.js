@@ -14,15 +14,31 @@ export function at(page, lit, tab = false) {
   // 底栏只在四个第一页有（shell.css）
   document.body.toggleAttribute("data-tab", tab);
   document.body.toggleAttribute("data-lit", lit);
+  aside = undefined;
   if (page !== "open") light.className = "";
 }
 /** 打开着的应用是什么颜色，背后就是什么颜色的光。 */
-export const colored = (look) => { light.className = hue(look.color); };
+export const colored = (look) => {
+  aside = undefined;
+  light.className = hue(look.color);
+};
+/** 返回手势拖着打开的应用时，先收起来的它的颜色。 */
+let aside;
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);
 
-/** 返回手势里正被拖走的那一页，自己带着一份背后的光。 */
-export const glow = () => h("div", { class: "held-light", "aria-hidden": "true" }, document.body.hasAttribute("data-lit") && !tired() && light.cloneNode(true));
+/** 返回手势里正被拖走的那一页，自己带着一份背后的光；下面露出来的那一页这时就换成它自己的颜色，不等松手后突然变。 */
+export function glow() {
+  const held = h("div", { class: "held-light", "aria-hidden": "true" }, document.body.hasAttribute("data-lit") && !tired() && light.cloneNode(true));
+  aside = [...light.classList].find((c) => c.startsWith("hue-"));
+  if (aside) light.classList.remove(aside);
+  return held;
+}
+/** 没有返回，还在这个应用里：颜色放回来。 */
+export function unglow() {
+  if (aside) light.classList.add(aside);
+  aside = undefined;
+}
 
 // 滚动时光先停住：一边漂一边滚，没有显卡的电脑画不过来
 let settled;

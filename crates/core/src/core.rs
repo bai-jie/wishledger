@@ -205,6 +205,8 @@ pub struct SystemOptions {
     pub can_answer: bool,
     /// 由外壳判断：现在问，用户能不能看到。不能就不等，存下来以后再答复。默认能
     pub reachable: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// 由外壳判断：系统现在让不让弹出通知。不让时到点的提醒照实记成没有弹出来。默认让
+    pub may_pop: Arc<dyn Fn() -> bool + Send + Sync>,
     /// 沙箱的帮手程序：main 开头认得 `sandbox::HELPER` 和 `os_sandbox::HELPER` 的可执行文件，
     /// 一般就是自己（`Helper::current`）。没有它就不能运行应用、检查例子和执行命令
     pub helper: Option<Helper>,
@@ -260,6 +262,7 @@ impl SystemOptions {
             net: NetPolicy::default(),
             can_answer: false,
             reachable: Arc::new(|| true),
+            may_pop: Arc::new(|| true),
             helper: None,
             check_types: true,
             contracts: Catalog::bundled().clone(),
@@ -550,7 +553,13 @@ impl Core {
     /// `page`：系统自己发的，点了打开网页界面的哪一页。
     pub fn notify(&self, app: &str, title: &str, body: &str, page: &str) -> bool {
         // 两边都要给
-        self.news_of_notice(app, title, body, page) | self.notify_here(app, title, body)
+        let told = self.news_of_notice(app, title, body, page) | self.notify_here(app, title, body);
+        told && self.may_pop()
+    }
+
+    /// 系统让不让弹出通知。
+    pub(crate) fn may_pop(&self) -> bool {
+        (self.options.may_pop)()
     }
 
     /// 只在常驻进程所在的地方通知，不推给桌面版。
