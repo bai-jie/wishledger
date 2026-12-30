@@ -1,5 +1,5 @@
 // 在容器里运行，由 showcase.py --cost 启动：滚动、换页、拖面板时，浏览器为每一帧做了多少事。
-// 时间是处理器真正花在它上面的，被别的程序抢走的不算；但机器忙时画出来的帧会少，仍要在同一台、空着的机器上比改之前和改之后，不算进测试过没过。
+// 时间是处理器真正花在它上面的，被别的程序抢走的不算；但机器忙时，同一个动作两次仍能差两三倍：要在同一台、空着的机器上，改前改后交替着各量三遍。不算进测试过没过。
 // 放慢的只有页面的主线程（脚本、样式、排版、绘制、提交）；合成、栅格、上屏在别的线程，没有显卡时由处理器做，手机上由显卡做。
 import fs from "node:fs";
 import { launch } from "/ui/browsers.mjs";
@@ -68,9 +68,11 @@ const ACTIONS = {
   点开一条和拖面板: { page: "#/open/longs", done: [() => [document.querySelectorAll("dialog[open]").length, window.showcase.opened], ([n, was]) => n === 0 && was], act: async ({ tap, finger, page }) => {
     await tap(`document.querySelectorAll(".ui-list .ui-hit")[4]`);
     await sleep(600);
-    const top = await page.evaluate(() => {
+    const top = await page.evaluate(async () => {
       const d = document.querySelector("dialog[open]");
       window.showcase.opened = !!d;
+      // 还在升起来时，量到的不是它停下的地方
+      await Promise.allSettled((d ?? document.body).getAnimations().map((a) => a.finished));
       return (d ?? document.body).getBoundingClientRect().top + 30;
     });
     await finger([[0, 195, top], [250, 195, top + 150], [500, 195, top + 10], [700, 195, top + 290]]);
@@ -273,6 +275,8 @@ async function measure(look, results) {
   const some = chosen(Object.keys(ACTIONS));
   for (const [name, { page: first, then, before, writes, act, done: [look_, right] }] of Object.entries(ACTIONS).filter(([n]) => some.length === 0 || some.includes(n))) {
     for (const rate of RATES) {
+      // 画不过来时页面会自己关掉光和模糊（effects.js），那样慢的一边反而画得少，没法比：每次都重新打开
+      await page.evaluate(async () => (await import("/effects.js")).dim(false));
       // 先去别处再来，每次都从头开始
       await go("#/help");
       await page.evaluate((on) => { window.showcase.writing = on ? performance.now() : undefined; }, !!writes);
@@ -293,6 +297,7 @@ async function measure(look, results) {
       cdp.off("Tracing.dataCollected", more);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate: 1 });
       const got = await page.evaluate(look_);
+      if (await page.evaluate(() => document.documentElement.hasAttribute("data-tired"))) console.log(`${look}，${name}，放慢 ${rate} 倍：途中画不过来，页面自己关掉了光和模糊`);
       if (!right(got)) console.log(`${look}，${name}，放慢 ${rate} 倍：没有做成（${JSON.stringify(got)}），数字不算数`);
       if (process.env.TRACE) fs.writeFileSync(`/out/${name}-${look}-${rate}.json`, JSON.stringify(events));
       ((results[look] ??= {})[name] ??= {})[rate] = [...(results[look][name][rate] ?? []), read(events)];
