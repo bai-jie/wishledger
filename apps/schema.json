@@ -1280,6 +1280,15 @@
             "type": "boolean",
             "description": "倒过来列。键以日期开头时，就是新的在前",
             "default": false
+          },
+          "contains": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多",
+            "maxLength": 200,
+            "default": null
           }
         }
       },
@@ -2029,6 +2038,13 @@
                 "additionalProperties": false,
                 "required": [
                   "name"
+                ]
+              },
+              "search": {
+                "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                "type": [
+                  "string",
+                  "null"
                 ]
               },
               "canvas": {
@@ -2839,6 +2855,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -3724,6 +3747,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -4745,6 +4775,14 @@
             "type": "boolean",
             "description": "看待启用的版本（要预演的应用，权限要确认过）；默认看正在用的",
             "default": false
+          },
+          "search": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "用户在写了 `search_all` 的地方搜的字，交给应用",
+            "default": null
           }
         },
         "required": [
@@ -11790,6 +11828,13 @@
                               "name"
                             ]
                           },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "canvas": {
                             "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                             "type": "array",
@@ -13858,6 +13903,18 @@
                         "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示",
                         "type": "boolean"
                       },
+                      "search_all": {
+                        "description": "代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的\n`context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。\n里面还可以有写了 `search` 的，那里只剩按类别筛",
+                        "type": "boolean"
+                      },
+                      "redraw_at": {
+                        "description": "界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，\n只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "int64"
+                      },
                       "children": {
                         "type": "array",
                         "items": {
@@ -14815,6 +14872,26 @@
                       "empty": {
                         "description": "一条都没有时显示的话",
                         "type": "string"
+                      },
+                      "reorder": {
+                        "description": "写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；\n`values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "name": {
+                            "description": "操作名，由你自己起，如 \"add\"",
+                            "type": "string"
+                          },
+                          "data": {
+                            "description": "带给 `act` 的数据，如这一条的编号"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name"
+                        ]
                       }
                     },
                     "additionalProperties": false,
@@ -20111,6 +20188,13 @@
                                       "name"
                                     ]
                                   },
+                                  "search": {
+                                    "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
                                   "canvas": {
                                     "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                     "type": "array",
@@ -20481,6 +20565,13 @@
                                     "additionalProperties": false,
                                     "required": [
                                       "name"
+                                    ]
+                                  },
+                                  "search": {
+                                    "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                    "type": [
+                                      "string",
+                                      "null"
                                     ]
                                   },
                                   "canvas": {
@@ -21365,6 +21456,13 @@
                                         "name"
                                       ]
                                     },
+                                    "search": {
+                                      "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
                                     "canvas": {
                                       "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
                                       "type": "array",
@@ -21735,6 +21833,13 @@
                                       "additionalProperties": false,
                                       "required": [
                                         "name"
+                                      ]
+                                    },
+                                    "search": {
+                                      "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                      "type": [
+                                        "string",
+                                        "null"
                                       ]
                                     },
                                     "canvas": {
@@ -24418,6 +24523,13 @@
                             "additionalProperties": false,
                             "required": [
                               "name"
+                            ]
+                          },
+                          "search": {
+                            "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                            "type": [
+                              "string",
+                              "null"
                             ]
                           },
                           "canvas": {
@@ -34346,6 +34458,18 @@
                 "type": "boolean",
                 "description": "能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。\n只包住要搜的那几个列表，条目少时不显示"
               },
+              "search_all": {
+                "type": "boolean",
+                "description": "代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的\n`context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。\n里面还可以有写了 `search` 的，那里只剩按类别筛"
+              },
+              "redraw_at": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "int64",
+                "description": "界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，\n只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒"
+              },
               "children": {
                 "type": "array",
                 "items": {
@@ -35303,6 +35427,26 @@
               "empty": {
                 "type": "string",
                 "description": "一条都没有时显示的话"
+              },
+              "reorder": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "操作名，由你自己起，如 \"add\""
+                  },
+                  "data": {
+                    "description": "带给 `act` 的数据，如这一条的编号"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "description": "写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；\n`values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够"
               }
             },
             "required": [

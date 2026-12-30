@@ -199,6 +199,7 @@ fn stopping_keeps_them_silent_and_starting_tells_what_was_missed() {
         let c = Command::AppView {
             app: "a".into(),
             preview: false,
+            search: None,
         };
         let Response::AppView(v) = e.run(c) else {
             panic!()

@@ -280,6 +280,9 @@ pub struct ExampleStep {
     /// 点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<Action>,
+    /// 在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 "" 就是不搜了
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub search: Option<String>,
     /// 在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub canvas: Vec<Touch>,

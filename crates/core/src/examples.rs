@@ -268,6 +268,7 @@ fn run_example(
                 settings,
                 next_run: None,
                 runs: vec![],
+                search: None,
             }),
         ],
         &mock,

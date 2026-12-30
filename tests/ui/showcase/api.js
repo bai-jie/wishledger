@@ -136,6 +136,20 @@ async function steps() {
       e.dispatchEvent(new Event("input", { bubbles: true }));
       e.dispatchEvent(new Event("change", { bubbles: true }));
     }
+    if (s.carry) {
+      // 按久了拿起来，往下拖，不松手
+      const e = await until(`拿起“${s.carry}”`, () => [...document.querySelectorAll(".ui-item.moves")].find((x) => visible(x) && x.textContent.includes(s.carry)));
+      const on = e.querySelector(".names") ?? e;
+      const { left, top, height } = e.getBoundingClientRect();
+      const touch = (type, y) => {
+        const touches = [new Touch({ identifier: 1, target: on, clientX: left + 90, clientY: y })];
+        on.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, changedTouches: touches, touches }));
+      };
+      touch("touchstart", top + height / 2);
+      await sleep(500);
+      touch("touchmove", top + height * 1.9);
+      await sleep(300);
+    }
     if (s.slide) {
       const e = await until(`往左滑“${s.slide}”`, () => [...document.querySelectorAll(".ui-item.slides")].find((x) => visible(x) && x.textContent.includes(s.slide)));
       const line = e.querySelector(".ui-line");

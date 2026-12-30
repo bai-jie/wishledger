@@ -158,7 +158,7 @@ impl Core {
         if !stale {
             return Ok(g);
         }
-        match self.app_view(app, false) {
+        match self.app_view(app, false, None) {
             Err(e) if e.code != CommandErrorCode::CannotDraw => return Err(e),
             _ => {}
         }

@@ -1923,6 +1923,7 @@ async function appUi() {
   await cli("discard", "panel");
   await go("#/open/todo");
   await see("还有 3 件");
+  await reordering();
   // 在同一个位置接着勾：勾完的移走，下一件移上来，每一下都算
   const box = await (await page.$(".app-ui .ui-list .ui-check input")).boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -1932,6 +1933,74 @@ async function appUi() {
     await Promise.all([see(left > 0 ? `还有 ${left} 件` : "没有要做的事，都做完了"), sleep(400)]);
   }
   assert.equal(await page.$("#too-fast"), null);
+}
+
+/** 换先后：鼠标拖、键盘、手指按久了拖。拖完跟来的点击不算；应用存下了才算数。 */
+async function reordering() {
+  const rows = ".app-ui .ui-item.moves .t";
+  const titles = () => page.$$eval(rows, (all) => all.map((e) => e.textContent));
+  const began = await titles();
+  assert.equal(began.length, 3);
+  const middle = async (i) => {
+    const b = await (await page.$$(rows))[i].boundingBox();
+    return [b.x + Math.min(20, b.width / 2), b.y + b.height / 2];
+  };
+  const stored = () => page.evaluate(async () => {
+    const [{ run }, { escape }] = await Promise.all([import("/api.js"), import("/dom.js")]);
+    return (await run("app_view", { app: "todo" })).view.children.at(-1).children[0].items.map((i) => escape(i.title));
+  });
+  const order = async (...want) => {
+    const names = String(want.map((i) => began[i]));
+    await until(`排成 ${names}`, async () => String(await titles()) === names && String(await stored()) === names);
+    await until("放下了", async () => !(await page.$(".carried")));
+  };
+  let [x, y] = await middle(0);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 20);
+  await page.mouse.move(x, (await middle(2))[1] + 10, { steps: 6 });
+  await sleep(300);
+  await shot("界面-换先后", { only: [""] });
+  await page.mouse.up();
+  await order(1, 2, 0);
+  assert.equal(await page.$("dialog[open]"), null, "拖完不能当成点开");
+  // 拖到一半按 Esc 放回去
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y + 90, { steps: 4 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await sleep(300);
+  await order(1, 2, 0);
+  await page.focus(".app-ui .ui-item:nth-child(3) .ui-grip");
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("ArrowUp");
+  assert.match(await page.$eval(".app-ui > [role=status]", (e) => e.textContent), /第 1 个，共 3 个/);
+  assert.ok(await page.evaluate(() => document.activeElement.matches(".ui-grip")), "挪了以后焦点还在");
+  await order(0, 1, 2);
+  await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true });
+  // 换成手机会重新打开网页
+  await sleep(500);
+  await until("又画好了", async () => (await titles()).length === 3);
+  [x, y] = await middle(2);
+  await page.touchscreen.touchStart(x, y);
+  await sleep(600);
+  for (const by of [10, 40, 70, 100]) await page.touchscreen.touchMove(x, y - by);
+  await sleep(200);
+  await page.touchscreen.touchEnd();
+  await until("手指也能拖", async () => (await titles())[2] !== began[2] && String(await stored()) === String(await titles()));
+  assert.equal(await page.$("dialog[open]"), null);
+  // 没有按久就动的是滚动，不会拿起来
+  const now = String(await titles());
+  [x, y] = await middle(1);
+  await page.touchscreen.touchStart(x, y);
+  for (const by of [15, 40, 80]) await page.touchscreen.touchMove(x, y - by);
+  assert.equal(await page.$(".carried"), null);
+  await page.touchscreen.touchEnd();
+  assert.equal(String(await titles()), now);
+  await page.setViewport({ width: 1200, height: 860 });
+  await sleep(500);
+  await until("又画好了", async () => (await titles()).length === 3);
 }
 
 const told = () => page.$eval(".ui-result", (e) => e.innerText.replace(/\s+/g, " ").trim());

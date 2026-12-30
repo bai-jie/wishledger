@@ -69,5 +69,19 @@
       {"act": {"name": "add"}, "values": {"title": "21:30 关窗"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1768478401000-42248148254", "at": "2026-01-15 21:30", "title": "关窗"}, "reply": {"ok": {}}}], "shows": ["关窗", "21:30"]},
       {"act": {"name": "add"}, "values": {"title": "晚上9点半 倒垃圾"}, "requests": [{"capability": "remind.set", "args": {"id": "todo/1768478402000-63116223125", "at": "2026-01-15 21:30", "title": "倒垃圾"}, "reply": {"error": {"code": "denied", "message": "不允许"}}}], "shows": ["倒垃圾"]}
     ]
+  },
+  {
+    "name": "拖着换先后",
+    "now": "2026-01-15T20:00:00+08:00",
+    "data": {
+      "todo/1": {"title": "买猫粮", "done": false},
+      "todo/2": {"title": "约牙医", "done": false},
+      "todo/3": {"title": "收衣服", "done": false}
+    },
+    "steps": [
+      {"act": {"name": "move"}, "values": {"key": "todo/3", "order": "todo/3\ntodo/1\ntodo/2"}, "shows": ["收衣服"]},
+      {"act": {"name": "move"}, "values": {"key": "todo/1", "order": "todo/3\ntodo/2\ntodo/1"}},
+      {"act": {"name": "remove", "data": "todo/2"}, "hides": ["约牙医"]}
+    ]
   }
 ]

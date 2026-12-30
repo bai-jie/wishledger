@@ -88,6 +88,33 @@ fn state_list_is_limited_in_size_and_to_the_app() {
     assert_eq!(says(&d), "on");
 }
 
+/// 只看值里的文字和数，预演里改过的以改过的为准。
+#[test]
+fn state_list_finds_words_in_values() {
+    let e = Env::new();
+    let code = r#"
+      const find = async (contains: string, more = {}) => {
+        const r = await state.list({ prefix: "a/", contains, ...more });
+        return r.items.map((i) => i.key.slice(2)).join("") + (r.next ? ">" : "");
+      };
+      await state.set({ key: "a/1", value: { title: "Milk 牛奶", cents: 1250 } });
+      await state.set({ key: "a/2", value: ["牛肉", { deep: "周五" }] });
+      await state.set({ key: "a/3", value: { title: "%_" , done: true } });
+      await state.set({ key: "b/1", value: "牛" });
+      return [await find("牛"), await find(" 牛  milk "), await find("周五 牛"), await find("125"), await find("title"),
+        await find("%"), await find("true"), await find("", { limit: 2 }), await find("牛", { limit: 1, descending: true }), await find("没有")].join();"#;
+    let want = "12,1,2,1,,3,,12>,2>,";
+    assert_eq!(says(&run_code(&e, json!({}), code)), want);
+    e.install(package(
+        "items",
+        1,
+        json!({"permissions": {"state": true}}),
+        &actor(code),
+    ));
+    e.confirm_permissions("items");
+    assert_eq!(e.preview("items").app_says.as_deref(), Some(want));
+}
+
 // ---------- 应用界面 ----------
 
 use crate::ui::view::{Glance, View};
@@ -147,6 +174,7 @@ pub(super) fn see(e: &Env, app: &str) -> CommandResult<AppView> {
     let c = Command::AppView {
         app: app.into(),
         preview: false,
+        search: None,
     };
     match e.sys().execute(c)? {
         Response::AppView(v) => Ok(*v),
@@ -516,6 +544,7 @@ fn actions_need_the_version_that_was_seen() {
     let c = Command::AppView {
         app: "notes".into(),
         preview: true,
+        search: None,
     };
     let Response::AppView(v) = e.run(c) else {
         panic!()
@@ -1277,4 +1306,89 @@ fn the_canvas_in_the_prompt_works() {
         problems_of(&Env::new(), &source, vec![example]),
         Vec::<String>::new()
     );
+}
+
+const FIND: &str = r#"
+export async function view(context: Context): Promise<View> {
+  const { items } = await state.list({ prefix: "n/", limit: 2, contains: context.search });
+  return { type: "column", glance: { label: "有", value: context.search ?? "全部" }, children: [
+    { type: "column", search_all: true, children: [
+      { type: "list", empty: "空的", reorder: { name: "move" }, items: items.map((i) => ({ key: i.key, title: String(i.value) })) },
+    ] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string | void> {
+  if (a.name === "fill") for (const [i, x] of ["一", "二", "三", "三十"].entries()) await state.set({ key: `n/${i}`, value: x });
+  else return `${a.values.key}：${a.values.order.split("\n").join()}`;
+}"#;
+
+/// 搜的字交给 `view`；首页的要点不跟着变。
+#[test]
+fn searching_reaches_what_is_not_shown() {
+    let e = Env::new();
+    e.enable(ui_package("find", json!({"state": true}), FIND));
+    act(&e, "find", "fill", Value::Null, json!({})).unwrap();
+    let look = |search: Option<&str>| {
+        let c = Command::AppView {
+            app: "find".into(),
+            preview: false,
+            search: search.map(String::from),
+        };
+        match e.run(c) {
+            Response::AppView(v) => v.view.text(),
+            r => panic!("{r:?}"),
+        }
+    };
+    assert_eq!(look(None), "有 全部\n一\n二");
+    assert_eq!(look(Some("  三 ")), "有 三\n三\n三十");
+    assert_eq!(look(Some(" ")), "有 全部\n一\n二");
+    look(Some("三"));
+    assert_eq!(glance(&e, "find").unwrap().value, "全部");
+}
+
+/// 例子里能搜、能换先后；写得不对的说清楚。
+#[test]
+fn examples_search_and_reorder() {
+    let e = Env::new();
+    let mut good = walk(
+        "搜和排",
+        json!([
+            {"hides": ["三"]},
+            {"search": "三", "shows": ["三十"], "hides": ["二"]},
+            {"act": {"name": "move"}, "values": {"order": "n/3\nn/2"}},
+            {"search": "", "shows": ["二"]},
+            {"act": {"name": "move"}, "values": {"key": "n/0", "order": "n/1\nn/0"}},
+        ]),
+    );
+    good.data = json!({"n/0": "一", "n/1": "二", "n/2": "三", "n/3": "三十"})
+        .as_object()
+        .unwrap()
+        .clone()
+        .into_iter()
+        .collect();
+    assert_eq!(
+        problems_of(&e, FIND, vec![good.clone()]),
+        Vec::<String>::new()
+    );
+    for (step, why) in [
+        (
+            json!({"act": {"name": "move"}, "values": {"order": "n/1\nn/9"}}),
+            "一行一个",
+        ),
+        (
+            json!({"act": {"name": "move"}, "values": {"key": "x", "order": "n/1\nn/0"}}),
+            "一行一个",
+        ),
+        (
+            json!({"search": "三", "act": {"name": "move"}}),
+            "不能再写 act",
+        ),
+    ] {
+        let mut bad = good.clone();
+        bad.steps = walk("坏", json!([step])).steps;
+        let p = problems_of(&e, FIND, vec![bad]).join("");
+        assert!(p.contains(why), "{p}");
+    }
+    let p = problems_of(&e, NOTES, vec![walk("没处搜", json!([{"search": "三"}]))]).join("");
+    assert!(p.contains("不能搜"), "{p}");
 }

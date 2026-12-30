@@ -287,6 +287,8 @@ declare namespace state {
     limit?: number | null;
     /** 倒过来列。键以日期开头时，就是新的在前 */
     descending?: boolean;
+    /** 只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多 */
+    contains?: string | null;
   }, options?: RequestOptions): Promise<{
     /** 按键的顺序排好；一次最多 1 MB */
     items: {
@@ -385,6 +387,8 @@ type Context = {
   next_run?: string | null;
   /** 最近 10 次有结果的运行，新的在前，不含正在进行的。只有 view 和 act 里有 */
   runs?: PastRun[];
+  /** 用户正在写了 `search_all` 的地方搜的字，几个词用空格隔开。只有 view 里有，没有在搜就没有 */
+  search?: string | null;
 };
 
 /** 用户填的内容不对时在 act 里抛出，如 throw new InputError("金额要大于 0")：只提示用户，填的内容还在，不算运行失败。先检查，再开始做：已经做了的不会退回 */
@@ -397,6 +401,10 @@ type View = {
   glance?: Glance | null;
   /** 能搜索里面全部 `list` 的条目，条目写了 `category` 的还能按类别筛；在网页里筛，不运行应用。 只包住要搜的那几个列表，条目少时不显示 */
   search?: boolean;
+  /** 代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的 `context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。 里面还可以有写了 `search` 的，那里只剩按类别筛 */
+  search_all?: boolean;
+  /** 界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数， 只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒 */
+  redraw_at?: number | null;
   children: View[];
 } | {
   type: "row";
@@ -453,6 +461,8 @@ type View = {
   items: ListItem[];
   /** 一条都没有时显示的话 */
   empty: string;
+  /** 写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`； `values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够 */
+  reorder?: Action | null;
 } | {
   type: "button";
   label: string;
@@ -713,7 +723,7 @@ type UiAction = {
   name: string;
   /** 部件里写的 `data`，没写是 null */
   data: any;
-  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子 */
+  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder` */
   values: Record<string, string>;
 };
 

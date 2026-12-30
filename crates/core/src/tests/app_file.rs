@@ -230,6 +230,7 @@ fn brought_data_is_seen_before_agreeing_and_put_back_after() {
         let c = Command::AppView {
             app: "notes".into(),
             preview: true,
+            search: None,
         };
         match e.run(c) {
             Response::AppView(v) => v.view.text(),
@@ -282,6 +283,7 @@ fn data_that_does_not_fit_is_noticed_before_enabling() {
     let c = || Command::AppView {
         app: "strict".into(),
         preview: true,
+        search: None,
     };
     assert_eq!(e.fail(c()).code, CommandErrorCode::CannotDraw);
     let seen = e.permissions("strict").one_step.unwrap();
