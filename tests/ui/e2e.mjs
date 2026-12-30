@@ -2348,6 +2348,52 @@ async function bringBack(file, before) {
   await see(`放回了应用文件里的 ${before.items} 条数据`);
 }
 
+/** 代码上色：字一个也不变，会执行的不标成注释，写坏的、很长的也不出错。 */
+async function codeColors() {
+  const found = await page.evaluate(async () => {
+    const [{ block }, { colors }] = await Promise.all([import("/dom.js"), import("/code-colors.js")]);
+    const out = { wrong: [], slow: [] };
+    const bare = (box) => {
+      for (const e of box.querySelectorAll("[class^=code-]")) e.replaceWith(...e.childNodes);
+      box.normalize();
+      return box.innerHTML;
+    };
+    const same = (t, diff) => {
+      const lang = diff ? () => t.split("\n").map((l) => colors(l)[0]) : "ts";
+      if (bare(block(t, { lang, diff })) !== bare(block(t, { diff }))) out.wrong.push(t);
+    };
+    // 每次一样的“随机”，出错了能重来
+    let seed = 7;
+    const pick = (n) => (seed = (seed * 48271) % 2147483647) % n;
+    const parts = ["/", "*", "'", '"', "`", "${", "}", "{", "(", ")", "[", "]", "\\", "\n", "\r", "\u202e", "\u2028", "\u200b", " ", "      ", "a", "if", "1", "😀", "\ud800", ".", "!", "//", "/*", "*/", "\t", ":", "=>", "\0", "e\u0301", "const ", "'x'", "return "];
+    for (let i = 0; i < 6000; i++) same(Array.from({ length: pick(24) }, () => parts[pick(parts.length)]).join(""), i % 3 === 0);
+    // 都是能运行的：evil() 会执行，不能标成注释或文字
+    for (const t of [
+      "x\n/[/*]/.test(1); evil() /* */", "if (1) {} /[/*]/.test(1); evil() /* */", "if (1) {} !/[/*]/.test(1); evil() /* */",
+      "x\n++/[/*]/.lastIndex; evil() /* */", "`${1}/*`; evil() /* */", "// x\u2028evil()", "// x\revil()", "'\\\r\n/*'; evil() /* */",
+      "o.if (1) / 2; evil() / 3", "of / 2; evil() / g", "for (x of y) /[/*]/.test(x); evil() /* */", "export default /[/*]/; evil() /* */",
+      "`${`${'}'}/*`}//`; evil() // `",
+    ]) {
+      same(t);
+      const at = t.split("\n").findIndex((l) => l.includes("evil()"));
+      const p = t.split("\n")[at].indexOf("evil()");
+      if ((colors(t)[at] ?? []).some(([a, b, kind]) => a < p + 6 && b > p && kind !== "name")) out.wrong.push(`标错了：${t}`);
+    }
+    for (const t of ["`", "${", "`${", "(", "/", "\\", "/a", "a ", "/*", "'\\\n"].map((x) => x.repeat(200_000 / x.length))) {
+      const began = performance.now();
+      colors(t);
+      if (performance.now() - began > 3000) out.slow.push(t.slice(0, 4));
+    }
+    if (colors("x = 1;\n".repeat(60_000)).length > 0 || colors(`${"a = 1; ".repeat(9000)}\nb = 1`)[0] || !colors(`${"a = 1; ".repeat(9000)}\nb = 1`)[1]) out.wrong.push("上限");
+    if (block("const a = 1;").querySelector("[class^=code-]")) out.wrong.push("没说是代码的不上色");
+    const box = block("/* 一\n二 */ const a = `x\n${1 / 2}`; // '", { lang: "ts" });
+    out.kinds = [...box.children].map((l) => [...l.querySelectorAll("[class^=code-]")].map((e) => `${e.className.slice(5)}:${e.textContent}`).join("|"));
+    return out;
+  });
+  assert.deepEqual([found.wrong, found.slow], [[], []]);
+  assert.deepEqual(found.kinds, ["comment:/* 一", "comment:二 */|keyword:const|string:`x", "string:${|number:1|number:2|string:}`|comment:// '"]);
+}
+
 /** 分享“记账”：看到的就是发出去的，里面没有数据；拖回来只到“看一看”，装着同一个就不能装。 */
 async function shareApp() {
   await go("#/app/expense");
@@ -2355,6 +2401,7 @@ async function shareApp() {
   await see("发出去之前看一遍");
   await click("看文件的全文");
   await click("全部显示", ".shared", false);
+  await codeColors();
   await until("看到最后一行", () => page.$eval(".shared .verbatim", (e) => e.lastElementChild.innerText.trim() === "}"));
   const shown = await page.$$eval(".shared .verbatim li", (all) => all.map((e) => e.innerText).join("\n"));
   await shot("分享", { only: ["", "-手机", "-深色"] });
