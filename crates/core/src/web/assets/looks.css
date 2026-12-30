@@ -26,9 +26,10 @@ body[data-titles="large"] :is(h1, h2):not(.guard *, dialog *, .app-bar *) { font
 /* 列表：一行一块，外角大、里角小 */
 body[data-lists="apart"] .rows:not(:is(.steps, .result, .card, .rows, .trial-form, .materials, .folds, .guard, dialog) .rows) {
   display: grid; gap: 3px; padding: 0; background: none !important; box-shadow: none !important; border-radius: 0;
-  & > li { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); min-width: 0; }
-  & > li:first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
-  & > li:last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
+  & > :is(li, details) { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); min-width: 0; }
+  & > details[open] > summary { margin-left: 0; }
+  & > :is(li, details):first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+  & > :is(li, details):last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
 }
 @media (min-width: 1160px) { body[data-lists="apart"] .app-rows.app-rows > li { border-radius: var(--radius-m) !important; } }
 
