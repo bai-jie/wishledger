@@ -133,12 +133,13 @@ function blocks(box) {
   }));
 }
 /**
- * 重画 `box` 里的一页，位置不突然变：正在看中间时，看着的那块留在原处；在顶上时，变了位置的滑过去，新来的淡入。
+ * 把 `old` 里的一页换成重画过的，放在 `box` 里（多半就是同一个），位置不突然变：正在看中间时，看着的那块留在原处；
+ * 在顶上时，变了位置的滑过去，新来的淡入。
  */
-export function ease(box, change) {
-  if (!box.isConnected || !on() || document.hidden) return change();
+export function ease(old, box, change) {
+  if (!old.isConnected || !on() || document.hidden) return change();
   const seen = (r) => r.height > 0 && r.bottom > 0 && r.top < innerHeight;
-  const before = new Map([...blocks(box)].map(([k, e]) => [k, e.getBoundingClientRect()]).filter(([, r]) => seen(r)));
+  const before = new Map([...blocks(old)].map(([k, e]) => [k, e.getBoundingClientRect()]).filter(([, r]) => seen(r)));
   change();
   const now = blocks(box);
   if (scrollY > 0) {

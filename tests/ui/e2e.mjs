@@ -2167,11 +2167,12 @@ async function phoneShell(at = "") {
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
   await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
-  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。 */
-  const shell = { on: false, left: 0 };
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面；`wait`：核心等它好了才回答。 */
+  const shell = { on: false, left: 0, wait: undefined };
   await p.exposeFunction("toShell", async (said) => {
     const { id, path, body } = JSON.parse(said);
     if (!path.startsWith("/shell/")) {
+      await shell.wait;
       const r = await page.evaluate(async (path, body) => {
         const headers = { "Content-Type": "application/json", "X-Wishledger-Token": localStorage.getItem("wishledger-token") };
         const r = await fetch(path, { method: "POST", headers, body });
@@ -2453,19 +2454,63 @@ async function phoneBack() {
   await back(APPS, ME);
   await backLooks(p, { says, to, tap, on });
   // 每一页的返回手势都一样：拖到一半时缩到同样大
-  const sizes = [];
+  const drag = async (progress) => {
+    await says({ back: "start", left: true });
+    await says({ back: "move", progress, left: true });
+  };
+  const size = () => p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).a);
+  const half = 1 - (1 - 0.5 ** 2.5) * 0.1;
   for (const h of ["#/help", "#/approvals", "#/settings", "#/rules"]) {
     await to(h);
     await on(APPS, ME, h);
-    await says({ back: "start", left: true });
-    await says({ back: "move", progress: 0.5, left: true });
-    await sleep(100);
-    sizes.push(await p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).toString()));
+    await drag(0.5);
+    // 画准备好时手指已经走了一段，它追上来
+    await until(`${h} 跟上手指`, async () => Math.abs(await size() - half) < 0.0005);
     await says({ back: "cancel" });
     await until("弹回去", () => p.evaluate(() => !document.querySelector("#main.held")));
     await back(APPS, ME);
   }
-  assert.deepEqual([sizes[0] === "matrix(1, 0, 0, 1, 0, 0)", new Set(sizes).size], [false, 1], sizes.join("\n"));
+  // 上一次还在移走就又划一次：接着做，两次都算
+  await tap("apps");
+  await on(APPS);
+  for (const h of ["#/explain/expense", "#/help"]) {
+    const mine = h === "#/help" ? [APPS, ME, h] : [APPS, "#/app/expense", h];
+    for (const x of mine.slice(1)) {
+      await to(x);
+      await on(...mine.slice(0, mine.indexOf(x) + 1));
+    }
+    for (let i = 0; i < 2; i++) {
+      await drag(0.3);
+      await says({ back: "move", progress: 0.6, left: true });
+      await says({ back: "go" });
+      await sleep(60);
+    }
+    await on(APPS);
+  }
+  await tap("me");
+  await on(APPS, ME);
+  // 内容还没来就往回拖：手指放下以前不换掉它
+  let come;
+  shell.wait = new Promise((done) => { come = done; });
+  await to("#/rules");
+  await until("还在等", () => p.evaluate(() => !!document.querySelector("#main .waiting") && !document.documentElement.dataset.go));
+  await drag(0.4);
+  await until("露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+  shell.wait = undefined;
+  come();
+  await sleep(400);
+  assert.ok(await p.evaluate(() => !!document.querySelector("#behind") && !!document.querySelector("#main .waiting")), "还拖着");
+  await says({ back: "cancel" });
+  await on(APPS, ME, "#/rules");
+  // 拖着的时候弹出了要答的：返回只关掉它，页面放回来
+  await drag(0.4);
+  await until("又露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+  await p.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await says({ back: "go" });
+  await until("对话框关了", () => p.evaluate(() => !document.querySelector("dialog[open]")));
+  await on(APPS, ME, "#/rules");
+  assert.equal(await p.$eval("#main", (e) => getComputedStyle(e).opacity), "1");
+  await back(APPS, ME);
   await says({ open: "javascript:alert(1)" });
   await back(APPS);
   assert.equal(shell.left, 0);

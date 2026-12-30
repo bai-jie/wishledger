@@ -106,33 +106,39 @@ async function show(focus = true) {
   /** 放上去，滚到 `y`；第一次放时才动。 */
   const put = async (y, ...content) => {
     await go.out;
+    await moves.free(go.out);
     if (current !== here) return;
     const first = how;
     how = "none";
     await effects.swap({ how: first, was, now: name, app: id }, () => {
       if (current !== here) return;
-      moves.drop();
-      enter(name, id);
-      effects.at(name, dressed(name, id), tab);
-      // 换掉离开时的样子：变了的平滑让开，不跳
+      // 离开时的样子，手势露出来时在后面，不然已经放上来了
+      const old = document.getElementById("behind") ?? main;
       const change = () => {
+        moves.drop(y !== undefined);
+        enter(name, id);
+        effects.at(name, dressed(name, id), tab);
         fill(main, content);
         if (y !== undefined) window.scrollTo(0, y);
       };
-      if (go.nodes && first === "none" && here.early) effects.ease(main, change);
+      // 换掉它：变了的平滑让开，不跳
+      if (go.nodes && first === "none" && content[0] !== go.nodes) effects.ease(old, main, change);
       else change();
     });
   };
   try {
     // 有的页面不用等
     const drawing = Promise.resolve(f(root, { id, query, shared, reload: () => current === here && show(false) }));
-    drawing.catch(() => {});
+    let drawn = false;
+    drawing.then(() => { drawn = true; }, () => {});
     let early = go.nodes;
     if (!early && focus && await Promise.race([drawing.then(() => false), new Promise((r) => setTimeout(r, small() ? 100 : 250, true))])) {
       early = [up(), waiting()];
     }
+    // 手势还在把旧的移走：等它的时候多半已经画好了，那就只换一次
+    await go.out;
+    if (drawn) early = undefined;
     if (early) await put(go.y ?? 0, early);
-    here.early = true;
     const page = await drawing;
     if (current !== here) {
       page?.stop?.();
@@ -141,7 +147,7 @@ async function show(focus = true) {
     Object.assign(here, page);
     drawNav();
     // 先放的那一份可能已经滚过
-    await put(!focus ? undefined : go.nodes ? window.scrollY : go.y ?? 0, up(), root);
+    await put(!focus ? undefined : early && go.nodes ? window.scrollY : go.y ?? 0, up(), root);
     if (current !== here) return;
     here.done = true;
   } catch (e) {
