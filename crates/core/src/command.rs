@@ -30,7 +30,7 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
-    manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
+    manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
@@ -891,6 +891,9 @@ pub struct AppInfo {
     pub triggers: Vec<String>,
     /// 有自己的界面：同一个版本
     pub ui: bool,
+    /// 它的界面能收别的 app 分享来的什么：同一个版本
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receives: Vec<Receive>,
     /// 应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glance: Option<Glance>,

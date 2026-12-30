@@ -75,7 +75,7 @@ function above(to) {
   const [path, query] = to.slice(2).split("?");
   const [name, ...rest] = path.split("/");
   const id = rest.join("/");
-  if (name === "app" || name === "open" || name === "received") return "#/apps";
+  if (name === "app" || name === "open" || name === "received" || name === "give") return "#/apps";
   if (["explain", "data", "share"].includes(name)) return `#/app/${id}`;
   if (name === "fix") return "#/timeline";
   if (["resources/secrets", "resources/costs"].includes(path)) return "#/me";
@@ -105,8 +105,8 @@ function wayTo(to) {
 /** 手机上：从现在这页到 `to`，新的一条路和往哪边动；`up`：退回到路上已有的一页。 */
 function step(to, tab, link, was) {
   const known = trail.lastIndexOf(to);
-  // 收到的文件都是外面交来的
-  if (direct || to === "#/received") return { how: "forward", way: wayTo(to) };
+  // 收到的都是外面交来的
+  if (direct || to === "#/received" || to === "#/give") return { how: "forward", way: wayTo(to) };
   if (link === "side") return { how: "side", way: wayTo(to) };
   // 底栏四页平级，回“应用”也是到旁边的一页
   if (known >= 0) return { how: tab && was.tab ? "side" : "back", way: trail.slice(0, known + 1), up: true };

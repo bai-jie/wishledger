@@ -83,6 +83,63 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct UiSpec {
     pub actor: String,
+    /// 手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，
+    /// 系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receives: Vec<Receive>,
+}
+
+/// 一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Receive {
+    /// 哪张表单：它的 `action` 的 `name`
+    pub action: String,
+    /// 分享来的文字；也写了 `link` 时，是去掉那个网址以后的
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    /// 文字里的第一个网址
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// 标题，如网页的名字；有的 app 不给
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    /// 一张图片，放进 `kind: "file"` 的字段
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
+/// 最多几张表单能收分享来的。
+const MAX_RECEIVES: usize = 5;
+
+impl Receive {
+    /// 要放进去的文字和字段。
+    pub fn words(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("text", &self.text),
+            ("link", &self.link),
+            ("title", &self.title),
+        ]
+        .into_iter()
+        .filter_map(|(what, f)| Some((what, f.as_deref()?)))
+    }
+
+    /// 格式；字段对不对得上，等界面画出来再看（`ui/walk.rs`）。
+    fn check(&self) -> Result<(), String> {
+        let all: Vec<_> = (self.words().map(|(_, f)| f))
+            .chain(self.image.as_deref())
+            .collect();
+        if self.action.trim().is_empty() || all.iter().any(|f| f.trim().is_empty()) {
+            return Err("ui.receives 里不能有空的名字".into());
+        }
+        if self.text.is_none() && self.link.is_none() && self.image.is_none() {
+            return Err("ui.receives 的一项要写 text、link、image 里的至少一样".into());
+        }
+        match (1..all.len()).find(|i| all[..*i].contains(&all[*i])) {
+            Some(i) => Err(format!("ui.receives 里，字段 {} 写了两次", all[i])),
+            None => Ok(()),
+        }
+    }
 }
 
 /// 用模型做的一种事。
@@ -827,6 +884,7 @@ impl Manifest {
             }
         }
         self.check_addresses()?;
+        self.check_receives()?;
         if self.llm_uses.len() > 20 {
             return Err("llm_uses 超过 20 项".into());
         }
@@ -965,6 +1023,34 @@ impl Manifest {
         optional::check(self)?;
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
+        Ok(())
+    }
+
+    /// 能收分享来的什么。
+    fn check_receives(&self) -> Result<(), String> {
+        let all = self.ui.as_ref().map_or(&[][..], |u| &u.receives);
+        if all.len() > MAX_RECEIVES {
+            return Err(format!("ui.receives 最多 {MAX_RECEIVES} 项"));
+        }
+        for (i, r) in all.iter().enumerate() {
+            r.check()?;
+            if all[..i].iter().any(|o| o.action == r.action) {
+                return Err(format!("ui.receives 里，表单 {} 写了两项", r.action));
+            }
+            let read = |k: &str| {
+                matches!(self.permissions.get(k), Some(PermissionSpec::Scope(items))
+                    if items.iter().any(|i| matches!(i, ScopeItem::Picked { .. })))
+            };
+            if r.image.is_some()
+                && !read(capability::IMAGE_CONTENT)
+                && !read(capability::RAW_CONTENT)
+            {
+                return Err(format!(
+                    "ui.receives 要收图片，权限里要写能看它：\"{}\": [{{\"picked\": \"file\"}}]",
+                    capability::IMAGE_CONTENT
+                ));
+            }
+        }
         Ok(())
     }
 

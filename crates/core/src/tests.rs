@@ -79,6 +79,8 @@ mod pictures;
 mod updates;
 
 mod providers;
+/// 手机上别的 app 分享来的，能放进哪张表单。
+mod receives;
 mod remind;
 /// 密钥库和带密钥的请求。
 mod secrets;

@@ -25,7 +25,8 @@
         <action android:name="android.intent.action.MAIN"/>
         <category android:name="android.intent.category.LAUNCHER"/>
       </intent-filter>
-      <!-- 打开、收到别人分享的应用文件。系统不认识它的扩展名，多半说成 octet-stream，所以只能按这几种类型收 -->
+      <!-- 打开、收到别人分享的应用文件。系统不认识它的扩展名，多半说成 octet-stream，所以只能按这几种类型收。
+           文字、网址、图片是分享给应用收的，见 Received -->
       <intent-filter>
         <action android:name="android.intent.action.VIEW"/>
         <category android:name="android.intent.category.DEFAULT"/>
@@ -37,6 +38,8 @@
       <intent-filter>
         <action android:name="android.intent.action.SEND"/>
         <category android:name="android.intent.category.DEFAULT"/>
+        <data android:mimeType="text/plain"/>
+        <data android:mimeType="image/*"/>
         <data android:mimeType="application/x-wishledger-app"/>
         <data android:mimeType="application/octet-stream"/>
         <data android:mimeType="application/json"/>

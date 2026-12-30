@@ -11,6 +11,7 @@ import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
+import * as give from "/give.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
 import * as looks from "/looks.js";
@@ -37,6 +38,7 @@ const pages = [
   ["data", null, saved.show],
   ["share", null, share.show],
   ["received", "收到的应用", share.received],
+  ["give", "交给哪个应用", give.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
   ["fix", null, fix.one],
@@ -257,7 +259,7 @@ watch(async () => {
   drawNav();
 });
 
-/** 外面交来的文件。还没登录完时先留着，登录完就看它。 */
+/** 外面交来的：应用文件，或分享来的 `{ shared }`。还没登录完时先留着，登录完就看它。 */
 let early;
 async function start() {
   // 返回手势露出的上一页，照它自己的样子
@@ -268,10 +270,11 @@ async function start() {
     effects.under({ page: name, lit: dressed(name, id), tab, color });
   });
   let ready = false;
-  const got = (file) => {
+  const got = (it) => {
     if (ended) return;
-    if (ready) share.take(file);
-    else early = file;
+    if (!ready) early = it;
+    else if (it.shared) give.take(it.shared);
+    else share.take(it);
   };
   // 桌面版的外壳给的：{name, text} 或 {name, error}。用 `preventDefault` 告诉它接到了，没接到的它会再给
   window.addEventListener("wishledger-file", (e) => {
@@ -280,8 +283,8 @@ async function start() {
     got(error === undefined ? { name, file: new Blob([text]) } : { name, error });
   });
   const ask = async () => {
-    const file = await phone.received().catch((e) => void (e.code || console.error(e)));
-    if (file) got(file);
+    const it = await phone.received().catch((e) => void (e.code || console.error(e)));
+    if (it) got(it);
   };
   window.addEventListener("wishledger-received", ask);
   share.dropping(() => ready && !ended);
@@ -308,7 +311,8 @@ async function start() {
     // 别的 app 刚交来的先看
     if (location.hash !== at && !early) location.hash = at;
   }).catch((e) => void (e.code || console.error(e)));
-  if (early) {
+  if (early?.shared) history.replaceState(null, "", await give.hold(early.shared));
+  else if (early) {
     share.hold(early);
     history.replaceState(null, "", "#/received");
   }

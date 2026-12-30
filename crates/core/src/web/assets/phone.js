@@ -314,9 +314,13 @@ export async function photoBack() {
   return back;
 }
 
-/** 别的 app 交来、还没有看的文件；没有就是 undefined。 */
+/** 别的 app 交来、还没有看的：应用文件，或给应用收的 `{ shared }`（见 give.js 的 `read`）；没有就是 undefined。 */
 export async function received() {
-  const { name, text, error } = await shell("received");
+  const { name, text, error, shared } = await shell("received");
+  if (shared) {
+    if (shared.id === undefined) return { shared };
+    return { shared: await held(shared).then((file) => ({ ...shared, file }), (e) => ({ error: message(e) })) };
+  }
   if (name === undefined) return undefined;
   return error === undefined ? { name, file: new Blob([text]) } : { name, error };
 }

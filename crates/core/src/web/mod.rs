@@ -183,6 +183,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/saved.js" => js(file!("saved.js")),
         "/share.js" => js(file!("share.js")),
         "/prefill.js" => js(file!("prefill.js")),
+        "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),

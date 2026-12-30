@@ -27,6 +27,10 @@ export function escape(text) {
   return out;
 }
 
+/** 外来的文字，替用户放进输入框：换行统一，去掉控制字符、双向控制符这些看不见的。 */
+export const plain = (text) => [...text.replace(/\r\n?|[\u2028\u2029]/g, "\n")]
+  .filter((c) => c === "\n" || c === "\t" || !within(deceptive, c.codePointAt(0))).join("");
+
 /** 给人逐字核对的文字，和 text.rs 的 exact 相同：每行一项，以及有没有看不见的字符。 */
 export function exactLines(text) {
   const special = [...text].some((c) => c !== "\n" && within(invisible, c.codePointAt(0)));

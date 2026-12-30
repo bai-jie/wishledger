@@ -521,13 +521,49 @@ impl Walker<'_> {
         }
     }
 
-    /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。
+    /// 分享来的放得进去：清单里写的表单现在就在，字段也对得上。
+    fn receives(&self, v: &View) -> Result<(), String> {
+        let ui = self.package.manifest.ui.as_ref();
+        for r in ui.iter().flat_map(|u| &u.receives) {
+            let form = v.actions().iter().find_map(|f| match f.kind {
+                FoundKind::Form(all) if f.action.name == r.action => Some(all),
+                _ => None,
+            });
+            let fields = form.ok_or_else(|| {
+                format!(
+                    "ui.receives 写了表单 {}，但界面里没有 action 是它的表单；没有数据时也要有，才能随时往里分享",
+                    r.action
+                )
+            })?;
+            let has = |name: &str, kinds: &[FieldKind]| {
+                fields
+                    .iter()
+                    .any(|f| f.name == name && kinds.contains(&f.kind))
+            };
+            let words = (r.words())
+                .find(|(_, name)| !has(name, &[FieldKind::Text, FieldKind::Multiline]))
+                .map(|(what, name)| (what, name, "text 或 multiline"));
+            let image = (r.image.iter())
+                .find(|name| !has(name, &[FieldKind::File]))
+                .map(|name| ("image", name.as_str(), "file"));
+            if let Some((what, name, kind)) = words.or(image) {
+                return Err(format!(
+                    "ui.receives 的 {what} 写了字段 {name}，但表单 {} 里没有叫这个、kind 是 {kind} 的字段",
+                    r.action
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 刚装好、什么数据都没有时，界面要画得出来，分享来的也放得进去。没有问题时返回空。
     pub fn first_open(&self) -> Option<Tried> {
         let e = self.package.examples.iter().find(|e| !e.steps.is_empty());
         let context = self.context(e);
         let mut world = World::new(e);
         world.data = Memory::default();
-        let p = self.view(&world, &context).err()?;
+        let drawn = self.view(&world, &context);
+        let p = drawn.and_then(|d| self.receives(&d.view)).err()?;
         let name = "自动检查：刚装好、没有数据时打开界面";
         Some(Tried::new(name, vec![clip(&p, 1000)]))
     }

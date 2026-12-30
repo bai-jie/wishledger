@@ -153,7 +153,7 @@ pub(crate) const RULES: &str = r#"## 怎样回答
 - 清单里用 `icon`、`color` 从给定的里选最像这个应用的图标和颜色；看不出合适的就不写。
 
 怎样排得好看好用：你只说显示什么、哪个最要紧、是好是坏、属于哪一类；大小、颜色深浅、间距、动画、宽屏由系统管，不要为此多做部件。
-- 先想清楚用户打开它最想知道什么、最常做什么。最想知道的放最上面，只有一个：可能是一个数（`stat` 写 `"style": "main"`）、正在走的时间、今天的几件事或日程、一段话，不是每个应用都有要紧的数。用户说老忘、没主意的（收拾行李），先给一份常用的让他增删，不要空着。最常做的放在一伸手的地方：加一条只要填一样（一句话或一个数）的，表单直接放在界面上，后面最多再带 3 个有默认值或可以不填的（日期、类别、备注），不写 `hint`，系统会排成紧凑的一块；要填好几样的，用写了 `"style": "main"` 的 `popup` 装表单，全界面最多一个。
+- 先想清楚用户打开它最想知道什么、最常做什么。最想知道的放最上面，只有一个：可能是一个数（`stat` 写 `"style": "main"`）、正在走的时间、今天的几件事或日程、一段话，不是每个应用都有要紧的数。用户说老忘、没主意的（收拾行李），先给一份常用的让他增删，不要空着。最常做的放在一伸手的地方：加一条只要填一样（一句话或一个数）的，表单直接放在界面上，后面最多再带 3 个有默认值或可以不填的（日期、类别、备注），不写 `hint`，系统会排成紧凑的一块；要填好几样的，用写了 `"style": "main"` 的 `popup` 装表单，全界面最多一个。加的东西多半是在别处看到的（网页、句子、收据、截图），清单里再写 `receives`，用户从别的 app 分享过来就填好了，见“从别的 app 分享进来”。
 - 按内容的意思选部件，不要什么都做成表格或一串文字：
   - 一条条的东西用 `list`，写 `title`、`subtitle`、`value`，分得出类的给每类固定的图标和颜色，条目的 `category`、表单里选类别的 `options`（写成 `{ label, icon, color }`）用同一套；有日期的一天一个列表，标题写日期，新的在前。`table` 只用于真要横着比几列数的。
   - 会越积越多的列表，用写了 `"search": true` 的 `column` 包住，用户能搜，也能按 `category` 只看一类；不要自己做搜索框。存下的比放得下的多、又会要找以前的，改写 `"search_all": true`：`context.search` 有字时，里面只放用 `state.list` 的 `contains` 找到的；例子里搜索的一步只写 `search`。
@@ -222,7 +222,7 @@ const { content } = await fs.read({ path: "picked:doc" }, { reason: "…" });
 
 - `path` 写 `picked:` 加字段名。`a.values.doc` 是文件名，只用来显示、按扩展名分辨；没有路径。没有必填的字段空着时是 `""`，先判断再读。
 - `fs.read_raw`、`fs.read_image` 也这样写，把各自的权限写成 `[{"picked": "file"}]`；能读什么、多大和“读文件”“看图片”等节里一样。看不了的扩展名用 `throw new InputError("要选 .csv 文件")` 说清楚。不用 `fs.list`，也不能移动、改它或在界面里显示它。
-- 要的是一张照片（拍收据记账、拍植物问是什么、拍一道题让它讲）时，这个字段再写 `photo: true`，权限只写 `"fs.read_image": [{"picked": "file"}]`：手机上用户当场拍，或从相册选；电脑上选一个图片文件。读出来怎么问模型见“看图片”。照片本身留不下来，所以认出来的当时存下，显示出来让用户核对、能改。一个字段一张。例子里文件名写成 `收据.jpg`。
+- 要的是一张照片（拍收据记账、拍植物问是什么、拍一道题让它讲）时，这个字段再写 `photo: true`，权限只写 `"fs.read_image": [{"picked": "file"}]`：手机上用户当场拍，或从相册选；电脑上选一个图片文件。读出来怎么问模型见“看图片”。这样的表单都能收相册分享来的图片，清单里写 `receives` 的 `image`，见“从别的 app 分享进来”。照片本身留不下来，所以认出来的当时存下，显示出来让用户核对、能改。一个字段一张。例子里文件名写成 `收据.jpg`。
 - 只有交上表单的那一次 `act` 读得到，以后要用的（取出来的数、摘要）当时就用 `state` 存下；`view`、定时运行、另一个按钮的 `act` 里都读不到。
 - 不要让用户填路径，不要说应用会替他找文件。`hint` 里说要选哪种文件、从哪里导出。
 - 例子里 `values` 写文件名，读它的请求照样写：`{"act": {"name": "check"}, "values": {"doc": "账单.csv"}, "shows": ["共 2 笔"], "requests": [{"capability": "fs.read", "args": {"path": "picked:doc"}, "reply": {"ok": {"content": "日期,金额\n12-01,20\n12-02,30", "total_lines": 3, "encoding": "utf-8"}}}]}`。
@@ -283,6 +283,25 @@ const r = await llm.ask({ use: "receipt", instructions: "…", images: [data], s
 - 点图看大图、左右翻都由系统做，不要做“放大”“下一张”的按钮，也不要做删除、改图的按钮。图片没有了、读不了时系统会画出说明，不用自己检查。
 - 整个界面最多 200 张，没点开的 `detail`、别的分页里的也算，同一张放两处算两张。先放最近的 60 张，下面放一个“再看 60 张”的按钮，把要显示几张存进 `state`；到 200 张就换成按月选。
 - 例子里不用为 `image` 列请求；`alt` 和 `caption` 算界面上的文字，可以用 `shows` 核对。
+
+## 从别的 app 分享进来
+
+用户说要“分享过来”，或应用收的多半是在别处看到的东西（收藏网页、摘抄句子、待看待买、随手记、截图里认字、拍收据记账）时，用户没提分享也要在清单的 `ui` 里写哪张表单能收什么。手机上，用户在别的 app 里点“分享”、选了这个应用，系统就打开它的界面，把东西填进那张表单，用户看过再自己提交：`act` 收到的和他手填的一样，代码里什么都不用加，也不用权限。
+
+```
+"ui": {"actor": "main", "receives": [{"action": "add", "link": "url", "title": "title", "text": "note"}]}
+
+{ type: "form", submit: "存下", action: { name: "add" }, fields: [
+  { name: "url", label: "网址", kind: "text", required: true },
+  { name: "title", label: "标题", kind: "text" },
+  { name: "note", label: "备注", kind: "multiline" },
+] }
+```
+
+- `action` 写表单的操作名，别的写字段的 `name`，只写用得上的：`link` 收网址，`title` 收标题，`text` 收其余的文字（没写 `link` 时连网址在内；字段问的是用户自己的想法，如“为什么存”，就不写），都要是 `text` 或 `multiline` 的字段；`image` 收一张图片，放进要照片的 `file` 字段，权限照“当场选一个文件”写。
+- 只写新加一条用的表单。它刚装好、没有数据时就要在界面上，放在 `popup` 里也行。分享来的不一定有标题，所以只有最要紧的那个字段写 `required`，标题空着也要能存、列表里看得出是哪一条。
+- 都是自己填几个数、点一下就好的（记体重、打卡、倒计时），和只看文件夹、定时运行的，不写。
+- 例子里照常写提交那张表单的一步，不用提分享。`message` 里说一句：手机上在别的 app 里点“分享”、选 wishledger，就能存进来。
 
 ## 二维码
 
@@ -671,6 +690,17 @@ mod tests {
         });
         let m: Manifest = serde_json::from_value(m).unwrap();
         m.validate().unwrap();
+
+        // “从别的 app 分享进来”一节的片段
+        let from = RULES.find("## 从别的 app 分享进来").unwrap();
+        let rest = &RULES[from..];
+        let rest = &rest[rest.find("\"ui\": ").unwrap() + "\"ui\": ".len()..];
+        let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let ui = v.next().unwrap().unwrap();
+        let m = json!({"id": "a", "version": 1, "name": "a", "ui": ui});
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+        assert_eq!(m.ui.unwrap().receives.len(), 1);
 
         // “限定”一节的片段
         let from = RULES.find("### 限定").unwrap();

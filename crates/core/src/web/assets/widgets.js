@@ -251,11 +251,11 @@ function sift(v, fits) {
   return children.some((c) => listed(c).length > 0) ? { ...v, children, collapsed: undefined } : null;
 }
 
-/** 从 `v` 到那张表单，中间的每一层；没有就是 undefined。`key`：它的操作。 */
-function wayTo(v, key) {
-  if (v.type === "form") return JSON.stringify([v.action.name, v.action.data ?? null]) === key ? [v] : undefined;
+/** 从 `v` 到那张表单，中间的每一层；没有就是 undefined。`is`：看它的操作认是不是。 */
+function wayTo(v, is) {
+  if (v.type === "form") return is(v.action) ? [v] : undefined;
   for (const x of [...(v.children ?? []), ...(v.tabs ?? []), ...(v.items ?? []), ...(v.days ?? []), ...(v.entries ?? []), ...(v.detail ?? [])]) {
-    const rest = wayTo(x, key);
+    const rest = wayTo(x, is);
     if (rest) return [v, ...rest];
   }
   return undefined;
@@ -1409,15 +1409,16 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
      * 替用户放进一张表单，打开它所在的地方；他自己看过、改过再交。没有这张表单就什么都不放，返回 false。
      * 放不进去的（没有这一栏、不是那一种、文件太大）不放。
      */
-    bring({ form: wanted, values = {}, files = new Map(), problem }) {
-      const way = wayTo(info.view, keyOf(wanted));
+    bring({ form, action, values = {}, files = new Map(), problem }) {
+      const way = wayTo(info.view, (a) => (form ? keyOf(a) === keyOf(form) : a.name === action));
       if (!way) return false;
-      const key = `f${keyOf(wanted)}`;
+      const key = `f${keyOf(way.at(-1).action)}`;
       const typed = drafts.get(key) ?? drafts.set(key, new Map()).get(key);
       const picked = given.get(key) ?? given.set(key, new Map()).get(key);
       for (const f of way.at(-1).fields) {
         const file = files.get(f.name);
-        if (f.kind !== "file" && typeof values[f.name] === "string") typed.set(f.name, values[f.name]);
+        const words = values[f.name];
+        if (f.kind !== "file" && typeof words === "string") typed.set(f.name, f.kind === "text" ? words.replace(/\s*\n\s*/g, " ") : words);
         if (f.kind !== "file" || !file) continue;
         if (file.size > (info.picks_up_to ?? 0)) {
           refused.set(`${key}/${f.name}`, `这个文件超过 ${size(info.picks_up_to ?? 0)}，它读不了，没有选上。`);

@@ -150,19 +150,21 @@ export const hold = (got) => { held = got; };
 
 function look(got) {
   hold(got);
-  document.getElementById("incoming")?.remove();
   if (location.hash === "#/received") window.dispatchEvent(new HashChangeEvent("hashchange"));
   else location.hash = "#/received";
 }
 
-/** 外面交来一个文件，只到“看一看”那一页。用户正在做别的就先问，不换掉他的页面。 */
-export function take(got) {
-  if (!busy()) return look(got);
+/** 外面交来的，用户正在做别的就先问，不换掉他的页面。`what`：说收到了什么；`go`：去看。 */
+export function offer(what, go) {
   document.getElementById("incoming")?.remove();
-  document.body.append(h("div", { id: "incoming", role: "status" }, h("p", {}, "收到了文件 ", u(got.name)),
-    h("div", { class: "buttons" }, button("看一看", () => look(got)),
-      button("不看", (e) => e.target.closest("#incoming").remove(), { class: "quiet" }))));
+  if (!busy()) return go();
+  const box = h("div", { id: "incoming", role: "status" }, h("p", {}, what),
+    h("div", { class: "buttons" }, button("看一看", () => { box.remove(); go(); }), button("不看", () => box.remove(), { class: "quiet" })));
+  document.body.append(box);
 }
+
+/** 外面交来一个文件，只到“看一看”那一页。 */
+export const take = (got) => offer(["收到了文件 ", u(got.name)], () => look(got));
 
 /** 把文件拖进窗口。没登录时也要拦住，不然浏览器会离开这一页去打开它。 */
 export function dropping(ready) {

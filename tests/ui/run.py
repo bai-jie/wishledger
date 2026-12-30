@@ -216,7 +216,7 @@ export async function act(a: UiAction): Promise<string> {
 SNAPPER = {
     "manifest.json": json.dumps({
         "id": "snapper", "version": 1, "name": "拍收据", "icon": "camera", "color": "orange",
-        "ui": {"actor": "main"}, "triggers": [], "permissions": {"fs.read_image": [{"picked": "file"}], "state": True},
+        "ui": {"actor": "main", "receives": [{"action": "add", "image": "bill"}]}, "triggers": [], "permissions": {"fs.read_image": [{"picked": "file"}], "state": True},
     }),
     "main.ts": """export async function view(): Promise<View> {
   const { value } = await state.get({ key: "last" });
@@ -233,6 +233,30 @@ SNAPPER = {
 export async function act(a: UiAction): Promise<string> {
   const p = await fs.read_image({ path: "picked:bill" });
   const said = `${a.values.shop}，${a.values.bill}，${p.original_width} × ${p.original_height}`;
+  await state.set({ key: "last", value: said });
+  return said;
+}
+""",
+}
+# 收分享来的：网址、标题、其余的字各填一栏，表单在弹出的面板里
+KEEPER = {
+    "manifest.json": json.dumps({
+        "id": "keeper", "version": 1, "name": "收藏夹<b>", "icon": "link", "color": "blue", "description": "存下看到的网页",
+        "ui": {"actor": "main", "receives": [{"action": "add", "link": "url", "title": "title", "text": "note"}]}, "triggers": [], "permissions": {"state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "column", children: [
+    { type: "text", text: value ? `上次：${value}` : "还没有存过" },
+    { type: "popup", label: "存一个", children: [{ type: "form", submit: "存下", action: { name: "add" }, fields: [
+      { name: "url", label: "网址", kind: "text", required: true },
+      { name: "title", label: "标题", kind: "text" },
+      { name: "note", label: "备注", kind: "multiline" },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const said = [a.values.title, a.values.url, a.values.note].join("｜");
   await state.set({ key: "last", value: said });
   return said;
 }
@@ -801,6 +825,9 @@ class Host:
 
     def snapper(self):
         self.install("snapper", SNAPPER)
+
+    def keeper(self):
+        self.install("keeper", KEEPER)
 
     def filler(self):
         self.install("filler", FILLER)

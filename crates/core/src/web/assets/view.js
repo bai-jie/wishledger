@@ -461,7 +461,9 @@ export async function show(root, { id, reload, shared }) {
   /** 有替用户先填好的：放进表单，他看过再交。 */
   const bring = () => {
     const ready = prefill.take(id);
-    if (ready && !paint.bring(ready)) tell("bad", h("strong", {}, "没有放进去："), h("span", {}, "它现在的界面上没有那张表单。"));
+    if (!ready) return;
+    if (!paint.bring(ready)) tell("bad", h("strong", {}, "没有放进去："), h("span", {}, "它现在的界面上没有那张表单。"));
+    else if (ready.says) tell("", h("span", {}, ready.says));
   };
   let deaf = () => {};
   return {

@@ -2239,11 +2239,11 @@ impl Core {
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
         let used = a.active.as_ref().or(config);
-        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], false), |m| {
+        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], None), |m| {
             let when = used.map(|c| trigger_texts(&m, Some(&c.settings)));
             let mut on = m.triggers;
             on.retain(|t| used.is_some_and(|c| t.is_on(&c.settings)));
-            (when.unwrap_or_default(), on, m.ui.is_some())
+            (when.unwrap_or_default(), on, m.ui)
         });
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
@@ -2302,7 +2302,7 @@ impl Core {
             }
         };
         let bundled_update = self.bundled_update(&a)?;
-        let (glance, glance_stale) = self.glance(&a, ui && a.active.is_some())?;
+        let (glance, glance_stale) = self.glance(&a, ui.is_some() && a.active.is_some())?;
         Ok(AppInfo {
             name,
             description,
@@ -2312,7 +2312,8 @@ impl Core {
             next_run,
             reminders,
             watch_problem,
-            ui,
+            ui: ui.is_some(),
+            receives: ui.map(|u| u.receives).unwrap_or_default(),
             glance,
             glance_stale,
             status: if a.active.is_none() {

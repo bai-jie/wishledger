@@ -92,41 +92,87 @@ class SharedFiles : Lent() {
             return Intent.createChooser(send, null)
         }
 
-        fun authority(c: Context) = "${c.packageName}.shared"
+        private fun authority(c: Context) = "${c.packageName}.shared"
     }
 }
 
-/** 别的 app 交来的文件。这里只读出来，由页面先显示里面有什么；页面还没好、核心还没启动时先留着。 */
+/**
+ * 别的 app 交来的：一个应用文件，或分享给应用收的文字、网址、图片。
+ * 这里只读出来，由页面先显示里面有什么、让用户选交给谁；页面还没好、核心还没启动时先留着。
+ */
 object Received {
     /** 再大的在页面里选文件打开：整个要经消息通道，手机内存少。 */
     private const val MAX = 8 shl 20
+    /** 分享来的文字：最多收多少字，写在文件里的最大多少。放进表单时页面还会再截短（give.js）。 */
+    private const val WORDS = 200_000
+    private const val TEXT_FILE = 1 shl 20
     /** 只留最后一个。只在主线程上用。 */
     private var now: JSONObject? = null
     private var turn = 0
 
-    /** 交来的是哪个文件。只认内容地址：`file:` 会借我们的权限去读别的 app 自己读不到的。 */
-    fun of(c: Context, i: Intent): Uri? {
+    /** 这个请求交来了东西，就返回怎么读它。 */
+    fun of(c: Context, i: Intent): ((ContentResolver) -> JSONObject)? {
         // 从最近任务里再打开时，系统会把原来的请求又给一遍
         if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return null
-        val u = runCatching {
+        // 对方放进来的东西可能拆不开
+        return runCatching {
             when (i.action) {
-                Intent.ACTION_VIEW -> i.data
-                Intent.ACTION_SEND -> i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                Intent.ACTION_VIEW -> file(c, i.data)?.let { u -> { files -> app(files, u) } }
+                Intent.ACTION_SEND -> sent(i, file(c, i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)))
                 else -> null
             }
         }.getOrNull()
-        return u?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT && it.authority != SharedFiles.authority(c) }
+    }
+
+    /** 只认内容地址：`file:` 会借我们的权限去读别的 app 自己读不到的。也不认我们自己借出去的。 */
+    private fun file(c: Context, u: Uri?) =
+        u?.takeIf { it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.orEmpty().substringAfterLast('@').startsWith("${c.packageName}.") }
+
+    private fun sent(i: Intent, u: Uri?): ((ContentResolver) -> JSONObject)? {
+        val image = i.type.orEmpty().startsWith("image/")
+        if (u != null && !image && i.type != "text/plain") return { app(it, u) }
+        val text = i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.take(WORDS)?.toString().orEmpty()
+        val title = (i.getCharSequenceExtra(Intent.EXTRA_SUBJECT) ?: i.getCharSequenceExtra(Intent.EXTRA_TITLE))?.take(1000)?.toString().orEmpty()
+        if (u == null) return if (text.isBlank() && title.isBlank()) null else { _ -> shared { put("text", text).put("title", title) } }
+        return { files ->
+            val name = name(files, u)
+            // 有的 app 把应用文件说成文字
+            if (!image && name.endsWith(".wishledger")) app(files, u)
+            else shared {
+                put("title", title).put("text", text)
+                if (!image) put("text", words(files, u)).put("title", title.ifBlank { name })
+                else Pictures.offer(files, u, name).let { put("id", it.get("id")).put("name", it.get("name")) }
+            }
+        }
+    }
+
+    /** 给应用收的，页面见 give.js。 */
+    private fun shared(fill: JSONObject.() -> Unit): JSONObject {
+        val got = JSONObject()
+        val bad = runCatching { got.fill() }.exceptionOrNull() ?: return JSONObject().put("shared", got)
+        return JSONObject().put("shared", JSONObject().put("error", if (bad is Bad) bad.message else "读不了分享来的内容"))
+    }
+
+    private fun words(files: ContentResolver, u: Uri): String {
+        val all = files.openInputStream(u)?.use { it.readNBytes(TEXT_FILE + 1) } ?: throw FileNotFoundException()
+        if (all.size > TEXT_FILE) throw Bad("文字文件超过 ${TEXT_FILE shr 20} MB，太大了")
+        return runCatching { utf8(all) }.getOrElse { throw Bad("这个文件不是 UTF-8 的文字，认不出来") }.take(WORDS)
+    }
+
+    private fun app(files: ContentResolver, u: Uri): JSONObject {
+        val got = JSONObject().put("name", name(files, u))
+        runCatching { text(files, u) }.onSuccess { got.put("text", it) }.onFailure { got.put("error", said(it)) }
+        return got
     }
 
     /** 读好了就在主线程上调用 `done`。对方可能一直不答，所以每次另开一个线程。 */
-    fun read(c: Context, u: Uri, done: () -> Unit) {
+    fun read(c: Context, how: (ContentResolver) -> JSONObject, done: () -> Unit) {
         val files = c.applicationContext.contentResolver
         val main = c.mainExecutor
         turn += 1
         val mine = turn
         Thread {
-            val got = JSONObject().put("name", name(files, u))
-            runCatching { text(files, u) }.onSuccess { got.put("text", it) }.onFailure { got.put("error", said(it)) }
+            val got = how(files)
             main.execute {
                 if (mine == turn) {
                     now = got
@@ -160,7 +206,9 @@ object Received {
     private fun text(files: ContentResolver, u: Uri): String {
         val all = files.openInputStream(u)?.use { it.readNBytes(MAX + 1) } ?: throw Bad("读不了这个文件")
         if (all.size > MAX) throw Bad("文件超过 ${MAX shr 20} MB。真的是应用文件的话，在“许愿”页最下面选它打开")
-        // 不是文字就出错，不换成别的字
-        return Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(all)).toString()
+        return utf8(all)
     }
+
+    /** 不是文字就出错，不换成别的字。 */
+    private fun utf8(all: ByteArray) = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(all)).toString()
 }
