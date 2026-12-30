@@ -82,7 +82,7 @@ pub struct UiAction {
     pub name: String,
     /// 部件里写的 `data`，没写是 null
     pub data: Value,
-    /// 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个；
+    /// 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个，选文件的是文件名；
     /// 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder`
     pub values: BTreeMap<String, String>,
 }
@@ -269,6 +269,8 @@ pub enum FieldKind {
     Multi,
     /// 开关，值是 "true" 或 "false"
     Toggle,
+    /// 由用户当场选一个文件，值是文件名，没选是空文字
+    File,
 }
 
 /// 表单里的一项。
@@ -278,6 +280,7 @@ pub struct Field {
     /// 在 `values` 里的名字
     pub name: String,
     pub label: String,
+    /// file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]`
     pub kind: FieldKind,
     /// 一开始填着的
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -813,6 +816,11 @@ fn check_field(at: &str, f: &Field) -> Result<(), String> {
         && a >= b
     {
         return Err(format!("{at} 的 min 要小于 max"));
+    }
+    if f.kind == FieldKind::File && !value.is_empty() {
+        return Err(format!(
+            "{at} 是 file，不能写 value：选哪个文件只能由用户决定"
+        ));
     }
     match (f.kind, &f.options) {
         (FieldKind::Multi, Some(o)) if !o.is_empty() => {

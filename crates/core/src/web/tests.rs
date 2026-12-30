@@ -592,3 +592,26 @@ fn files_that_are_not_text_are_marked() {
     let (body, base64) = page("/").unwrap().text();
     assert!(!base64 && body.contains("<html"));
 }
+
+/// 带着当场选的文件的操作可以大，但只有登录后、只在这一个接口、只收界面操作。
+#[test]
+fn picked_files_go_through_their_own_path() {
+    let e = Env::new();
+    let s = e.login();
+    let headers = [("Cookie", s.0.as_str()), ("X-Wishledger-Token", &*s.1)];
+    let act = |n: usize| {
+        json!({"command": "app_act", "app": "aa", "version": 1, "action": "a", "tap": "t",
+            "values": {"doc": ""}, "picked": {"doc": {"name": "a.txt", "data": "AAAA".repeat(n)}}})
+        .to_string()
+    };
+    let big = act(200_000);
+    assert_eq!(e.post("/api/act", &[], &big).status, 413);
+    assert_eq!(e.post("/api/act", &[], &act(1)).status, 401);
+    assert_eq!(e.post("/api/command", &headers, &big).status, 413);
+    let a = e.post("/api/act", &headers, &big);
+    assert!(a.body.contains("没有安装应用"), "{}", a.body);
+    let a = e.post("/api/act", &headers, "{\"command\":\"home\"}");
+    assert!(a.body.contains("只收界面操作"), "{}", a.body);
+    let huge = "a".repeat(crate::picking::MAX_BODY + 1);
+    assert_eq!(e.post("/api/act", &headers, &huge).status, 413);
+}

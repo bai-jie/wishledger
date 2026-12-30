@@ -726,6 +726,7 @@ fn asked_for(p: &PendingApproval) -> String {
                 format!("实际位置：{}（完整的网址是密钥）", esc(site_in(s)))
             }
             Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
+            Resource::Picked(s) => format!("你在界面里选的文件：{}", esc(s)),
         });
         for r in places {
             let _ = write!(out, "\n        {r}");

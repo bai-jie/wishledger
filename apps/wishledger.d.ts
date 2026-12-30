@@ -54,7 +54,7 @@ declare namespace fs {
   }>;
   /** 读取文本文件，最大 1 MB。权限：目录。 */
   function read(args: {
-    /** 文件，绝对路径或以 `~/` 开头 */
+    /** 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有 */
     path: string;
     /** 从第几行开始（从 1 数），默认从头 */
     first_line?: number | null;
@@ -72,7 +72,7 @@ declare namespace fs {
   }>;
   /** 读取任何类型的文件原样的字节，最大 3 MB。只用来读 Word、PDF 这类文件；文本用 fs.read，图片用 fs.read_image。权限：目录。 */
   function read_raw(args: {
-    /** 文件，绝对路径或以 `~/` 开头 */
+    /** 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有 */
     path: string;
   }, options?: RequestOptions): Promise<{
     /** 原样的内容，用标准的 base64 写（账本里只记校验和） */
@@ -82,7 +82,7 @@ declare namespace fs {
   }>;
   /** 读取照片、截图等图片，或 PDF 里扫描的一页，缩小并重新编码，用来给模型看；原文件最大 20 MB。权限：目录。 */
   function read_image(args: {
-    /** 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页 */
+    /** 图片，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页 */
     path: string;
     /** 只用于 PDF，也必须写：看第几页，第一页是 1。这一页要大半是图片；另外的字、图形、公章、批注照原样叠上，叠不全的写在回复的 `not_drawn` 里。取不准的会失败（`unsupported`）并说明原因 */
     page?: number | null;
@@ -700,6 +700,7 @@ type Field = {
   /** 在 `values` 里的名字 */
   name: string;
   label: string;
+  /** file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]` */
   kind: FieldKind;
   /** 一开始填着的 */
   value?: string | null;
@@ -713,7 +714,7 @@ type Field = {
   hint?: string | null;
 };
 
-type FieldKind = "text" | "multiline" | "number" | "date" | "time" | "select" | "multi" | "toggle";
+type FieldKind = "text" | "multiline" | "number" | "date" | "time" | "select" | "multi" | "toggle" | "file";
 
 /** 一个选项：只有字就直接写文字；分类配上图标和颜色，更好认。 */
 type Choice = string | ChoiceLook;
@@ -784,7 +785,7 @@ type UiAction = {
   name: string;
   /** 部件里写的 `data`，没写是 null */
   data: any;
-  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder` */
+  /** 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个，选文件的是文件名； 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder` */
   values: Record<string, string>;
 };
 

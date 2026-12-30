@@ -20,10 +20,11 @@ use crate::{
     core::{Core, LoadedApp},
     limits,
     manifest::{
-        Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
-        Trigger,
+        Config, IfMissed, ItemNow, Manifest, PICKED, Package, PermissionSpec, SECRET, Scope,
+        ScopeItem, Trigger,
     },
     optional::{self, OptionalNow},
+    picking::{self, WHAT},
     providers::{Need, offers},
     secrets::SecretSpec,
     secrets::{number, site_in, site_shown},
@@ -125,6 +126,7 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
                 .collect();
             format!("：{}", v.join("、"))
         }
+        Scope::Picked(_) => format!("：{WHAT}"),
     }
 }
 
@@ -159,7 +161,7 @@ fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, Stri
             format!("{switch}设置“{}”选的文件夹{HOW}", title(setting))
         }
         Some(ScopeItem::Literal(f)) => format!("{switch}“{f}”{HOW}"),
-        None => format!("{switch}文件夹{HOW}"),
+        Some(ScopeItem::Picked { .. }) | None => format!("{switch}文件夹{HOW}"),
     }
 }
 
@@ -239,9 +241,23 @@ fn lines(
     home: &Path,
     secrets: &Secrets,
 ) -> (Vec<String>, Vec<String>, Vec<String>) {
+    // 当场选的另写一行，读法一种一行；只有它的，就没有文件夹可说
+    let only_picked = |k: &str, s: &Scope| {
+        matches!(s, Scope::Folders(f) if f.is_empty()) && picking::allows(&a.permissions, k)
+    };
+    let picked = match a.permissions.get(PICKED) {
+        Some(s @ Scope::Picked(keys)) => (keys.iter())
+            .map(|k| {
+                let title = capability::permission_title(k);
+                format!("{k}（{title}）{}", scope_text(s, home, secrets))
+            })
+            .collect(),
+        _ => vec![],
+    };
     let permissions = a
         .permissions
         .iter()
+        .filter(|(k, s)| *k != PICKED && !only_picked(k, s))
         .map(|(k, s)| {
             let what = said_about(a, others, k);
             // 用途也列出来：看得出为什么要用模型
@@ -251,6 +267,7 @@ fn lines(
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
         })
+        .chain(picked)
         .chain(limits::lines(a))
         .chain(optional::lines(a))
         .collect();
@@ -283,7 +300,8 @@ pub(crate) fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
             !new.is_empty()
         }
         (Scope::Events(new), Some(Scope::Events(old)))
-        | (Scope::Secrets(new), Some(Scope::Secrets(old))) => {
+        | (Scope::Secrets(new), Some(Scope::Secrets(old)))
+        | (Scope::Picked(new), Some(Scope::Picked(old))) => {
             new.retain(|n| !old.contains(n));
             !new.is_empty()
         }
@@ -594,7 +612,7 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
             ways.push("发出事件");
         }
         if (app.permissions.keys())
-            .any(|k| k != SECRET && capability::permission_scope(k).is_none())
+            .any(|k| ![SECRET, PICKED].contains(&&**k) && capability::permission_scope(k).is_none())
         {
             ways.push("请求别的应用");
         }

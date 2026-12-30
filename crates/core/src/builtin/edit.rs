@@ -11,7 +11,9 @@ use serde_json::Value;
 
 use super::{
     Cx, FileRead, Reconciled,
-    changes::{Change, Content, Node, Placing, Source, Writer, bytes, diff, protected, sha256},
+    changes::{
+        Change, Content, Node, Placing, Source, Writer, bytes, content, diff, protected, sha256,
+    },
     encoding,
     fs::{FsActor, absolute, aimed, resolve, text},
     repository,
@@ -22,14 +24,16 @@ use crate::{
         FsRestoreReply, FsWriteArgs, FsWriteReply, TextEncoding, file_content, parse, to_value,
     },
     contract_value::unbase64,
+    picking::{self, Pick},
     picture,
+    text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
 
 /// 能读写的文件大小。
-pub(super) const MAX_FILE: u64 = 1 << 20;
+pub(crate) const MAX_FILE: u64 = 1 << 20;
 /// 能原样读的文件大小：写成 base64 会大三分之一，要放得进一条 4 MB 的消息。
-const MAX_RAW: u64 = 3_000_000;
+pub(crate) const MAX_RAW: u64 = 3_000_000;
 
 /// 执行、撤销和核对都用它。
 #[derive(Serialize, Deserialize)]
@@ -83,6 +87,48 @@ pub(super) fn write_data(v: &Value) -> RequestResult<WriteData> {
     serde_json::from_value(v.clone()).map_err(RequestError::failed)
 }
 
+fn summary(capability: &str, path: &str, args: &Value) -> String {
+    let verb = match capability {
+        "fs.read" => "读取",
+        "fs.read_raw" => "原样读取",
+        "fs.read_image" => "看图片",
+        "fs.write" => "写入",
+        _ => "修改",
+    };
+    let page = match args["page"].as_u64() {
+        Some(n) if capability == "fs.read_image" => format!(" 第 {n} 页"),
+        _ => String::new(),
+    };
+    format!("{verb} {path}{page}")
+}
+
+/// 那一下当场选的文件。
+fn picked<'a>(cx: &'a Cx, field: &str) -> RequestResult<&'a Pick> {
+    let all = cx.picked.as_ref().ok_or(error(
+        ErrorCode::Denied,
+        "当场选的文件只有选了、提交的那一次能读，以后要用就再选一次",
+    ))?;
+    all.get(field).ok_or_else(|| {
+        let field = clip(field, 100);
+        error(ErrorCode::NotFound, format!("字段 {field} 没有选文件"))
+    })
+}
+
+/// 读当场选的文件。涉及的资源只有文件名：放在哪里，系统也不知道。
+pub(super) fn preview_picked(cx: &Cx, capability: &str, field: &str, args: &Value) -> Preview {
+    match picked(cx, field) {
+        Ok(p) => {
+            let what = summary(capability, &format!("你选的 {}", p.name), args);
+            let behavior = format!("{capability} 当场选的文件");
+            let mut out = Preview::ok(what, behavior, Value::Null);
+            out.data = args["path"].clone();
+            out.resources(vec![Resource::Picked(p.name.clone())])
+        }
+        Err(e) => Preview::failed(summary(capability, "你当场选的文件", args), e)
+            .resources(vec![Resource::Picked(String::new())]),
+    }
+}
+
 impl FsActor {
     /// 实际路径（跟随符号链接）和末尾不存在的级数。
     pub(super) fn real(&self, path: &str) -> RequestResult<(PathBuf, usize)> {
@@ -97,18 +143,7 @@ impl FsActor {
 
     pub(super) fn preview_file(&self, cx: &Cx, capability: &str, args: &Value) -> Preview {
         let path = args["path"].as_str().unwrap_or_default();
-        let verb = match capability {
-            "fs.read" => "读取",
-            "fs.read_raw" => "原样读取",
-            "fs.read_image" => "看图片",
-            "fs.write" => "写入",
-            _ => "修改",
-        };
-        let page = match args["page"].as_u64() {
-            Some(n) if capability == "fs.read_image" => format!(" 第 {n} 页"),
-            _ => String::new(),
-        };
-        let summary = format!("{verb} {path}{page}");
+        let summary = summary(capability, path, args);
         let real = self.real(path);
         let resource = match &real {
             Ok((p, _)) => p.to_string_lossy().into_owned(),
@@ -309,6 +344,15 @@ impl FsActor {
         max: u64,
         too_big: &str,
     ) -> RequestResult<(u64, String, Content)> {
+        // 实际路径都以 `/` 开头，不会混
+        if let Some(field) = real.strip_prefix(picking::PREFIX) {
+            let p = picked(cx, field)?;
+            if p.bytes.len() as u64 > max {
+                return Err(error(ErrorCode::LimitExceeded, too_big));
+            }
+            let all = content(p.bytes.clone());
+            return Ok((p.bytes.len() as u64, sha256(&p.bytes), all));
+        }
         match self.current(cx, Path::new(real), max)? {
             Some(Node::File {
                 size,

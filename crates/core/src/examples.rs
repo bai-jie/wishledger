@@ -16,7 +16,7 @@ use crate::{
     core::Limits,
     helper::Helper,
     manifest::{Example, ExampleRequest, Package},
-    optional,
+    optional, picking,
     runs::Context,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
@@ -332,6 +332,15 @@ fn run_example(
             )
         })
     }));
+    let picks = |r: &ExampleRequest| {
+        picking::field(&r.capability, &r.args).is_some() && matches!(r.reply, Reply::Ok(_))
+    };
+    if e.requests.iter().any(picks) {
+        bad.push(
+            "picked: 只有用户在界面里选了文件、提交的那一次能读，自己运行时一定读不到：写成 steps 的例子"
+                .into(),
+        );
+    }
     if !bad.is_empty() {
         return (bad, None);
     }

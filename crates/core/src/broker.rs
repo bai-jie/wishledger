@@ -488,7 +488,7 @@ impl Core {
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
-                if let (Ok(_), Some(read), Some(Resource::Path(at))) =
+                if let (Ok(_), Some(read), Some(Resource::Path(at) | Resource::Picked(at))) =
                     (&r, step.read.get(), preview.resources.first())
                 {
                     let known = match (step.capability, &read.shrunk) {
@@ -597,6 +597,8 @@ impl Core {
             in_run: step.asked.map(|a| &a.sends),
             sending: step.sending.get(),
             read: &step.read,
+            picked: (step.asked.filter(|_| self.tapped(step)))
+                .and_then(|a| self.approvals.picks(a)),
             session: step.session,
             record_data,
         }

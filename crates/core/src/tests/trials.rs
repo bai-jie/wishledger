@@ -873,6 +873,7 @@ fn a_question_asked_from_an_apps_page() {
     e.run(record("notes", true));
     f.says("家务");
     let act = Command::AppAct {
+        picked: Default::default(),
         app: "notes".into(),
         version: 1,
         action: "sort".into(),

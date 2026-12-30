@@ -24,6 +24,7 @@ use crate::{
     manifest::{
         Config, Example, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, check_setting,
     },
+    picking::WHAT,
     review::{HAS_UI, about, trigger_texts},
     text::json_text,
     ui::look::{Color, Icon},
@@ -292,6 +293,7 @@ fn asked_for(p: &Package) -> Vec<String> {
             let title = m.settings.get(setting).map_or(setting, |s| &s.title);
             format!("设置“{title}”决定的")
         }
+        ScopeItem::Picked { .. } => WHAT.into(),
     };
     let line = |(k, spec): (&String, &PermissionSpec)| {
         let what = match p.contracts.get(k) {

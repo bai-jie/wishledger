@@ -41,6 +41,7 @@ use crate::{
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     llm::{LlmConfig, LlmUse},
+    picking,
     sandbox::engine,
     system::System,
     text, ui, updates,
@@ -50,6 +51,8 @@ use http::{Reply, Request};
 /// 装应用文件、装之前看里面有什么的接口：内容就是文件。
 const IMPORT: &str = "/api/import";
 const INSPECT: &str = "/api/inspect";
+/// 带着当场选的文件的界面操作
+const ACT: &str = "/api/act";
 /// 同时处理几个连接，多的直接关掉。
 const MAX_CONNECTIONS: usize = 32;
 /// 一次性口令多久没用就作废。
@@ -505,9 +508,10 @@ impl Web {
 
     /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
     pub fn call(self: &Arc<Self>, path: &str, body: &[u8]) -> (u16, Cow<'static, [u8]>) {
-        let most = match path == IMPORT {
-            true => app_file::MAX_FILE,
-            false => http::MAX_BODY,
+        let most = match path {
+            IMPORT => app_file::MAX_FILE,
+            ACT => picking::MAX_BODY,
+            _ => http::MAX_BODY,
         };
         let r = match body.len() > most {
             true => Reply::text(413, "内容太大"),
@@ -593,10 +597,15 @@ impl Web {
         });
     }
 
-    /// 内容最多收多大、收多久；只有登录后交来应用文件的可以大。
+    /// 内容最多收多大、收多久；只有登录后交来应用文件、当场选的文件的可以大。
     fn accepts(&self, r: &Request) -> (usize, Duration) {
-        match matches!(&*r.path, IMPORT | INSPECT) && self.logged_in(r) {
-            true => (app_file::MAX_FILE, Duration::from_secs(60)),
+        let max = match &*r.path {
+            IMPORT | INSPECT => app_file::MAX_FILE,
+            ACT => picking::MAX_BODY,
+            _ => return (http::MAX_BODY, http::READ_TIME),
+        };
+        match self.logged_in(r) {
+            true => (max, Duration::from_secs(60)),
             false => (http::MAX_BODY, http::READ_TIME),
         }
     }
@@ -661,6 +670,12 @@ impl Web {
                 Ok(c)
             }) {
                 Ok(c) => self.run(c),
+                Err(e) => error(e),
+            },
+            // 带着当场选的文件的界面操作，别的命令不能这么大
+            ACT => match body::<Command>(content) {
+                Ok(c @ Command::AppAct { .. }) => self.run(c),
+                Ok(_) => error(invalid("这里只收界面操作")),
                 Err(e) => error(e),
             },
             "/api/sample" => {

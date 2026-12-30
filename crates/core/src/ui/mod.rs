@@ -13,7 +13,7 @@ pub mod view;
 pub(crate) mod walk;
 
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     sync::{
         Arc, Condvar, Mutex, OnceLock,
         atomic::{AtomicU32, AtomicU64, Ordering},
@@ -31,6 +31,7 @@ use crate::{
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
     manifest::Scope,
+    picking::{self, PickedFile},
     review::sends_to,
     runs::{Context, RunKind},
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
@@ -164,6 +165,7 @@ impl Reader<'_> {
             in_run: None,
             sending: None,
             read: &OnceLock::new(),
+            picked: None,
             session: None,
             record_data: &|_| Ok(()),
         };
@@ -309,6 +311,7 @@ impl Core {
             reminds: !preview && self.reminders(app)?.is_some() && !self.reminders_silent(app)?,
             view,
             sends_to: self.may_send_to(&loaded)?,
+            picks_up_to: picking::most(&loaded.permissions),
         })
     }
 
@@ -341,14 +344,14 @@ impl Core {
         Ok(out)
     }
 
-    /// 用户在界面里做一次操作，等运行结束。
+    /// 用户在界面里做一次操作，等运行结束。`tap`：那一下的名字和当场选的文件。
     pub(crate) fn app_act(
         &self,
         app: &str,
         version: u32,
-        a: UiAction,
+        mut a: UiAction,
         label: &str,
-        tap: Option<String>,
+        (tap, files): (Option<String>, BTreeMap<String, PickedFile>),
         parent: i64,
     ) -> CommandResult<RunDetail> {
         if tap.as_ref().is_some_and(|t| t.is_empty() || t.len() > 64) {
@@ -359,6 +362,10 @@ impl Core {
             data: a.data.clone(),
         };
         view::check_action("这个操作", &action).map_err(invalid)?;
+        // 只有用户点的那一下带得来
+        if !files.is_empty() && tap.is_none() {
+            return Err(invalid("当场选的文件要和 tap 一起交"));
+        }
         let input = to_value(&a);
         if a.values.len() > MAX_VALUES || input.to_string().len() > MAX_INPUT {
             let kb = MAX_INPUT / 1024;
@@ -398,27 +405,32 @@ impl Core {
         if let Some(r) = self.wrote_too_much(app)? {
             return Err(not_ready(format!("{r}，请过一会儿再点")));
         }
+        let picks = picking::take(&loaded.permissions, &mut a.values, files)?;
         let label: String = clip(label, 100)
             .chars()
             .filter(|c| !is_deceptive(*c))
             .collect();
+        let mut payload = json!({
+            "app": app,
+            "version": version,
+            "action": a.name,
+            "label": label,
+            "data": a.data,
+            "values": a.values,
+        });
+        if !picks.is_empty() {
+            payload["picked"] = json!(true);
+        }
         let event = Event {
             event_type: ACTION.into(),
-            payload: json!({
-                "app": app,
-                "version": version,
-                "action": a.name,
-                "label": label,
-                "data": a.data,
-                "values": a.values,
-            }),
+            payload,
             source: "ui/main".into(),
             target: Some(app.into()),
         };
         let mut mine = None;
         // 还没开始运行就记下，它一问就对得上
         let r = self.publish_and_wait(event, parent, 0, |_, event| {
-            mine = tap.map(|t| self.approvals.tapped(event, t));
+            mine = tap.map(|t| self.approvals.tapped(event, t, picks));
             Ok(())
         });
         drop(mine);

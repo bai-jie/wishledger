@@ -37,7 +37,8 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType, append, field},
     locks::Guard,
     manifest::{
-        Config, Manifest, Package, SettingKind, Trigger, check_setting, expand_home, valid_folder,
+        Config, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, Trigger, check_setting,
+        expand_home, valid_folder,
     },
     model_call::Question,
     news::{Notice, Waiting},
@@ -476,13 +477,21 @@ impl System {
                 values,
                 label,
                 tap,
+                picked,
             } => {
                 let a = UiAction {
                     name: action,
                     data,
                     values,
                 };
-                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, tap, parent)?))
+                Response::Triggered(Box::new(c.app_act(
+                    &app,
+                    version,
+                    a,
+                    &label,
+                    (tap, picked),
+                    parent,
+                )?))
             }
             Command::UndoRun { run } => Response::Executed(c.undo(run, None, parent)?),
             Command::UndoRequest { request } => {
@@ -1834,7 +1843,13 @@ impl Core {
 
     /// 启用要用文件的应用之前：看不到文件时它会以为文件夹是空的。
     pub(crate) fn check_file_access(&self, m: &Manifest) -> CommandResult<()> {
-        match m.permissions.keys().any(|c| c.starts_with("fs.")) {
+        // 只读当场选的文件的，不靠这个权限
+        let picks = |s: &PermissionSpec| {
+            matches!(s, PermissionSpec::Scope(all)
+                if all.iter().all(|i| matches!(i, ScopeItem::Picked { .. })))
+        };
+        let mut all = m.permissions.iter();
+        match all.any(|(k, s)| k.starts_with("fs.") && !picks(s)) {
             true => (self.options.file_access)().map_err(not_ready),
             false => Ok(()),
         }
@@ -2171,6 +2186,7 @@ impl Core {
             in_run: None,
             sending: None,
             read: &OnceLock::new(),
+            picked: None,
             session: None,
             record_data: &|_| Ok(()),
         };

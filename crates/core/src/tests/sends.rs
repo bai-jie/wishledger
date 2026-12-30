@@ -1459,6 +1459,7 @@ fn only_what_the_tap_asks_for_is_marked() {
     let before = hits(&s);
 
     let tapped = |tap: Option<&str>| Command::AppAct {
+        picked: Default::default(),
         app: "post".into(),
         version: 1,
         action: "go".into(),

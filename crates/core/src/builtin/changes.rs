@@ -216,7 +216,7 @@ fn read_file(
     Ok((size, hex(&h.finalize()), kept))
 }
 
-fn content(b: Vec<u8>) -> Content {
+pub(super) fn content(b: Vec<u8>) -> Content {
     match String::from_utf8(b) {
         Ok(s) => Content::Text(s),
         Err(e) => Content::Hex(hex(e.as_bytes())),

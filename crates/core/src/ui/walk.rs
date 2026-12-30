@@ -26,8 +26,11 @@ use crate::{
     capability::{self, to_value},
     examples::{Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
-    manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind, Touch},
-    optional,
+    manifest::{
+        Example, ExampleRequest, ExampleStep, Package, PermissionSpec, ScopeItem, SettingKind,
+        Touch,
+    },
+    optional, picking,
     runs::{Context, PastRun},
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::clip,
@@ -177,6 +180,8 @@ struct Stage<'a> {
     no_state: bool,
     world: Mutex<World>,
     view: bool,
+    /// 这一步交出去的，看得出当场选了哪些文件
+    values: BTreeMap<String, String>,
     requests: AtomicU32,
     max_requests: u32,
     left: Mutex<Vec<ExampleRequest>>,
@@ -197,6 +202,17 @@ impl Stage<'_> {
             return Err(e);
         }
         capability::check_request(capability, &args)?;
+        if let Some(f) = picking::field(capability, &args)
+            && self.values.get(f).is_none_or(String::is_empty)
+        {
+            let m = format!("字段 {} 没有选文件", clip(f, 100));
+            if !self.values.contains_key(f) {
+                self.problem(format!(
+                    "{m}：path 要写 \"picked:字段名\"，字段是这一步提交的表单里的，kind 是 file"
+                ));
+            }
+            return Err(RequestError::new(ErrorCode::NotFound, m));
+        }
         // 数据、时间、随机数自动回答；例子里还是列了的，对得上就算发过
         let listed = |left: &mut Vec<ExampleRequest>| {
             (left.iter())
@@ -295,12 +311,13 @@ impl Walker<'_> {
         format!("例子一共跑了超过 {} 秒", self.total.as_secs_f64())
     }
 
-    fn stage(&self, world: &World, view: bool, left: &[ExampleRequest]) -> Stage<'_> {
+    fn stage(&self, world: &World, act: Option<&UiAction>, left: &[ExampleRequest]) -> Stage<'_> {
         Stage {
             stop: self.stop,
             no_state: !self.package.manifest.permissions.contains_key("state"),
             world: Mutex::new(world.clone()),
-            view,
+            view: act.is_none(),
+            values: act.map(|a| a.values.clone()).unwrap_or_default(),
             requests: AtomicU32::new(0),
             max_requests: self.requests,
             left: Mutex::new(left.to_vec()),
@@ -311,7 +328,7 @@ impl Walker<'_> {
     fn view(&self, world: &World, context: &Context) -> Result<Drawn, String> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
-        let s = self.stage(world, true, &[]);
+        let s = self.stage(world, None, &[]);
         let context = &Context {
             search: world.search.clone(),
             ..world.seen(context)
@@ -328,7 +345,7 @@ impl Walker<'_> {
         if let Some(p) = view.unusable() {
             return Err(p);
         }
-        let view = self.pictures(view)?;
+        let view = self.files(view)?;
         let mut canvases = vec![];
         for (name, _, data) in view.canvases() {
             canvases.push(self.canvas(world, name, data, &[])?);
@@ -409,14 +426,27 @@ impl Walker<'_> {
     }
 
     /// 例子不碰真的文件，只看有没有写权限。
-    fn pictures(&self, v: View) -> Result<View, String> {
+    fn files(&self, v: View) -> Result<View, String> {
         let may = (self.package.manifest.permissions).contains_key(capability::IMAGE_CONTENT);
-        match may || v.pictures().is_empty() {
-            true => Ok(v),
-            false => Err(format!(
+        if !may && !v.pictures().is_empty() {
+            return Err(format!(
                 "界面里有图片，但清单里没有写权限 {}，会显示不出来",
                 capability::IMAGE_CONTENT
-            )),
+            ));
+        }
+        let picks = v.actions().iter().any(|f| {
+            matches!(&f.kind, FoundKind::Form(all) if all.iter().any(|x| x.kind == FieldKind::File))
+        });
+        let may = |s: &PermissionSpec| {
+            matches!(s, PermissionSpec::Scope(all)
+                if all.iter().any(|i| matches!(i, ScopeItem::Picked { .. })))
+        };
+        match picks && !self.package.manifest.permissions.values().any(may) {
+            false => Ok(v),
+            true => Err(
+                "表单里有选文件的字段，但清单里没有写能读它：fs.read（或 fs.read_raw、fs.read_image）的范围里写 {\"picked\": \"file\"}"
+                    .into(),
+            ),
         }
     }
 
@@ -435,7 +465,7 @@ impl Walker<'_> {
         let Some(time) = self.time_left() else {
             return failed(self.too_long());
         };
-        let s = self.stage(world, false, requests);
+        let s = self.stage(world, Some(a), requests);
         let args = vec![to_value(a), to_value(&world.seen(context))];
         let budget = Budget::new(time);
         let result = sandbox::run(
@@ -1025,6 +1055,8 @@ fn check_value(f: &Field, v: &str) -> Result<(), String> {
             FieldKind::Date => is_date(v),
             FieldKind::Select => f.options.iter().flatten().any(|o| o.label() == v),
             FieldKind::Text => !v.contains('\n'),
+            // 只写文件名
+            FieldKind::File => !v.contains(['\n', '/', '\\']),
             FieldKind::Multiline => true,
         };
     match ok {
@@ -1057,6 +1089,7 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
             // 填得进去的最小的数
             (Sample::Odd, FieldKind::Number) => f.min.unwrap_or(-1e300).to_string(),
             (Sample::Odd, FieldKind::Date) => "0001-02-03".into(),
+            (Sample::Odd, FieldKind::File) => "很长".repeat(90) + " <b>'\"\u{1F600}.txt",
             (Sample::Odd, _) => format!("<b>'\"\\{{}}\u{1F600}\u{202E}{}", "很长".repeat(500)),
             (Sample::Empty, FieldKind::Text | FieldKind::Multiline) => " ".into(),
             (_, FieldKind::Number) => (1.0_f64
@@ -1064,6 +1097,7 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
                 .min(f.max.unwrap_or(f64::MAX)))
             .to_string(),
             (_, FieldKind::Date) => world.now.format("%Y-%m-%d").to_string(),
+            (_, FieldKind::File) => "测试.txt".into(),
             (_, FieldKind::Text | FieldKind::Multiline) => "测试".into(),
         }
     };

@@ -210,6 +210,7 @@ pub(super) fn act_on(
     values: Value,
 ) -> CommandResult<RunDetail> {
     let c = Command::AppAct {
+        picked: Default::default(),
         app: app.into(),
         version,
         action: action.into(),
