@@ -34,7 +34,8 @@ let told = false;
 let turn = 0;
 /** 试用到什么时候，按这个窗口的时钟。 */
 let until = 0;
-const listeners = new Set();
+/** 听外观的 → 换了页面要不要也告诉它。 */
+const listeners = new Map();
 
 /** 现在的样子，预览的算在内。 */
 export const look = () => ({ ...(draft ?? now).look, used });
@@ -42,9 +43,9 @@ export const inUse = () => now;
 export const previewing = () => draft;
 export const secondsLeft = () => Math.max(0, Math.ceil((until - performance.now()) / 1000));
 
-/** 外观变了就调用 `f`；返回的函数用来取消。 */
-export function watch(f) {
-  listeners.add(f);
+/** 外观变了就调用 `f`；返回的函数用来取消。`pages`：只是换了页面也调用，每一页用的不一样多。 */
+export function watch(f, pages = false) {
+  listeners.set(f, pages);
   return () => listeners.delete(f);
 }
 
@@ -107,7 +108,8 @@ export function preview(d) {
 export function enter(name, id) {
   place = { name, id };
   over = undefined;
-  apply();
+  paint();
+  for (const [f, pages] of listeners) if (pages) f();
 }
 /** 返回手势露出来的上一页，先照它的样子套上；不写就换回这一页的。页面还没有换，不告诉别处。 */
 export function under(shown) {
@@ -117,7 +119,7 @@ export function under(shown) {
 
 function apply() {
   paint();
-  for (const f of listeners) f();
+  for (const f of listeners.keys()) f();
 }
 
 function paint() {
@@ -130,7 +132,7 @@ function paint() {
   root.style.setProperty("--font", `${all.font_size / 16}rem`);
   const on = dressed(name, id);
   // 不套用的页面本来就没有光，浓淡不用跟着换：换回来时光要接着原来的地方
-  root.dataset.effects = all.effects;
+  if (root.dataset.effects !== all.effects) root.dataset.effects = all.effects;
   dress(document.body, on ? shown : undefined);
   // 第二档和对话框用的；应用自己的外观不影响它们
   ground(rescue(name, id) ? { look: plain } : draft ?? now);
@@ -186,8 +188,9 @@ export function dress(e, shown) {
     edge: l?.edge, icons: l?.icons, density: l?.density, glow: l?.glow && (l.glow.length > 0 ? "own" : "none"),
   };
   for (const [k, v] of Object.entries(data)) {
-    if (v) e.dataset[k] = v;
-    else delete e.dataset[k];
+    if (!v) delete e.dataset[k];
+    // 一样的也写一遍，会叫醒听着它的（bar.js）
+    else if (e.dataset[k] !== v) e.dataset[k] = v;
   }
 }
 

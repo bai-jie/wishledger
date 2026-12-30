@@ -65,8 +65,8 @@ let wishes = 0;
 
 function drawNav() {
   const n = shared.approvals.length;
-  draw(nav, { page: small() && current.name ? { ...current, name: moves.under(current.name, current.tab) } : current, approvals: n, wishes, online: shared.online, apps: shared.apps });
-  seat();
+  const { name, id, tab } = current;
+  if (draw(nav, { page: { name: small() && name ? moves.under(name, tab) : name, id }, approvals: n, wishes, online: shared.online, apps: shared.apps })) seat();
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
 

@@ -49,13 +49,12 @@ export function under(shown) {
   put(shown ?? here);
   tone(shown ? shown.color : own);
 }
-let stills = 0;
-/** 换上的样子马上就是，不慢慢变过去：下一次画出来以后才恢复。 */
+/** 换上的样子马上就是，不慢慢变过去：等这一次要换的都换好，刚开始变的直接变完。对话框照旧退下去。 */
 function still() {
-  const mine = ++stills;
-  const root = document.documentElement;
-  root.toggleAttribute("data-still", true);
-  requestAnimationFrame(() => requestAnimationFrame(() => mine === stills && root.toggleAttribute("data-still", false)));
+  // 不用一条管着全部元素的样式来关：那样整页要多算两遍样式，正好在手指刚开始拖的时候
+  queueMicrotask(() => {
+    for (const a of document.getAnimations()) if (a.transitionProperty && !a.effect.target.closest("dialog")) a.finish();
+  });
 }
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);

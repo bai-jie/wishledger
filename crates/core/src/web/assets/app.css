@@ -49,20 +49,20 @@
   --radius-m: calc(var(--radius) * .7); --radius-s: calc(var(--radius) * .45); --radius-round: calc(var(--radius) * 1.3);
   --shadow: 0 0 0 .5px var(--edge), 0 6px 20px -8px var(--shade);
 }
-.guard, :where(.attention, .risk, .trouble, .asking-who) { color: var(--ink); }
+.guard, :where(.attention), :where(.risk), :where(.trouble), :where(.asking-who) { color: var(--ink); }
 [data-theme="light"] { color-scheme: light; }
 [data-theme="dark"] { color-scheme: dark; }
 /* 要看清再决定的页面、对话框：外观的底色、卡片和文字（核心算好的，看得清），别的都是默认的。
    从应用里弹出来时，深浅和字号也不跟着应用自己的外观 */
 @media not (prefers-contrast: more) {
-  [data-ground] :is(body[data-level="ground"], dialog:not(.ui-sheet), #look-bar) {
+  [data-ground] body[data-level="ground"], [data-ground] dialog:not(.ui-sheet), [data-ground] #look-bar {
     --bg: var(--ground-bg); --surface: var(--ground-surface); --sunken: var(--ground-sunken); --line: var(--ground-line); --line-strong: var(--ground-line-strong);
     --ink: var(--ground-ink); --muted: var(--ground-muted); --faint: color-mix(in srgb, var(--ground-muted) 62%, var(--ground-bg));
   }
 }
-[data-mode] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: light dark; --font: var(--ground-font); font-size: var(--font); }
-[data-mode="light"] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: light; }
-[data-mode="dark"] :is(dialog:not(.ui-sheet), #look-bar) { color-scheme: dark; }
+[data-mode] dialog:not(.ui-sheet), [data-mode] #look-bar { color-scheme: light dark; --font: var(--ground-font); font-size: var(--font); }
+[data-mode="light"] dialog:not(.ui-sheet), [data-mode="light"] #look-bar { color-scheme: light; }
+[data-mode="dark"] dialog:not(.ui-sheet), [data-mode="dark"] #look-bar { color-scheme: dark; }
 @media (prefers-contrast: more) { :root, .guard, dialog:not(.ui-sheet) { --muted: var(--ink); --faint: var(--muted); --edge: var(--line-strong); --line: var(--line-strong); } }
 /* 应用的颜色，名字同 ui/look.rs（有测试）。
    --hue：图标、图表的线和应用的主要按钮，上面的字用 --on-hue，够 4.5:1（有测试）；--hue-soft：图标的浅底；--hue-ink：浅底和卡片上的字，够 4.5:1 */
@@ -92,8 +92,10 @@
 .tile.small { width: 26px; height: 26px; border-radius: 8px; }
 .tile.big { width: 52px; height: 52px; border-radius: 16px; }
 * { box-sizing: border-box; }
-/* 应用自己画的有自己的行高 */
-:where(:not(.app-ui, .app-ui *, .ui-sheet, .ui-sheet *, .ui-viewer, .ui-viewer *)) { line-height: var(--leading); }
+/* 应用自己画的有自己的行高：在那里面 --lines 没有值，就当没有写这一条。不能写成“不在应用里面的”：那样每个元素都要往上找一遍 */
+:root { --lines: var(--leading); }
+.app-ui, .ui-sheet, .ui-viewer { --lines: initial; }
+:where(*) { line-height: var(--lines, revert); }
 [hidden] { display: none !important; }
 html { -webkit-text-size-adjust: 100%; }
 body {
@@ -126,7 +128,7 @@ main:focus { outline: none; }
 .page > div:empty { display: none; }
 section, .abilities, .steps, .plan, form, .cards, .card-body, .wish-result { display: grid; gap: var(--s2); }
 /* 段标题离上面 32、离下面 8；组名离上面 16、离下面 8 */
-:is(section, .steps, .card-body) > :is(h3, h4), form + h3 { margin-top: var(--s2); }
+:is(section, .steps, .card-body) > h3, :is(section, .steps, .card-body) > h4, form + h3 { margin-top: var(--s2); }
 section > :is(h2, .heading):first-child + h3 { margin-top: 0; }
 .moves { gap: var(--s1); }
 .moves li { padding: var(--s2) 0; }
@@ -264,7 +266,7 @@ h1 .tag { vertical-align: 4px; }
 .empty { padding: var(--s8) var(--s6) var(--s8); display: grid; gap: var(--s2); justify-items: center; text-align: center; }
 .empty::before { content: ""; width: 56px; height: 56px; margin-bottom: var(--s2); border-radius: 50%; background: radial-gradient(circle at 34% 24%, #ffffffc0, transparent 38%), linear-gradient(150deg, var(--glow-1), var(--glow-2) 60%, var(--glow-3)); }
 .empty > p { max-width: 34ch; color: var(--muted); }
-.empty > :is(.button, .buttons, .action) { margin-top: var(--s2); }
+.empty > .button, .empty > .buttons, .empty > .action { margin-top: var(--s2); }
 .empty .loading { padding: 0; }
 .command { font-family: var(--mono); background: var(--sunken); padding: var(--s2) var(--s4); border-radius: var(--radius-s); margin: 0; }
 
@@ -349,7 +351,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 
 /* 许愿 */
 .calls > li { padding: var(--s2) 0; }
-.calls > li > * + :is(details, p, .verbatim) { margin-top: var(--s1); }
+.calls > li > * + details, .calls > li > * + p, .calls > li > * + .verbatim { margin-top: var(--s1); }
 .calls > li + li { border-top: .5px solid var(--line); }
 .wish-box { display: grid; grid-template-columns: minmax(0, 1fr); background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow), 0 0 0 1px var(--line); padding: var(--s1); }
 .wish-box:focus-within { box-shadow: var(--shadow), 0 0 0 2px var(--accent); }
@@ -433,7 +435,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .run-do > .hint { flex-basis: 100%; }
 .run-do > .why, .run-do > div { flex-basis: 100%; }
 .run section { gap: var(--s1); }
-.run section > :is(h2, h3) { font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0; }
+.run section > h2, .run section > h3 { font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0; }
 .run .label { color: var(--muted); font-weight: 400; margin-bottom: var(--s1); }
 .step.step > summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 1px var(--s2); align-items: center; width: 100%; color: var(--ink); padding: var(--s2) 0; }
 .step.step > summary > .step-main { grid-column: 1; overflow-wrap: anywhere; }
@@ -644,8 +646,8 @@ dialog .buttons { justify-content: flex-end; }
   .loading { padding: var(--s8) var(--s4); }
   /* 能点的至少 48 高；看着小的，把能点的范围撑大（句子里的链接除外） */
   button:not(.link, .about), .button { min-height: 48px; }
-  :is(.round, .link, .entry-undo button, .need .button, .about, .back) { position: relative; }
-  :is(.round, .link, .entry-undo button, .need .button, .about)::before, .back::after { content: ""; position: absolute; inset: 50% 0 auto; height: 48px; transform: translateY(-50%); }
+  .round, .link, .entry-undo button, .need .button, .about, .back { position: relative; }
+  .round::before, .link::before, .entry-undo button::before, .need .button::before, .about::before, .back::after { content: ""; position: absolute; inset: 50% 0 auto; height: 48px; transform: translateY(-50%); }
   .round::before { inset-inline: -4px; }
   :is(p, .hint, .action-note, .risk, .attention) > .link::before { content: none; }
   /* iOS 里小于 16px 的输入框一点就放大整页 */
@@ -721,14 +723,20 @@ dialog .buttons { justify-content: flex-end; }
 .phone-steps .buttons, #offline .buttons { margin-top: var(--s1); }
 
 /* 安卓版：长按界面上的字不出选中框，要抄下来的（内容、代码、路径、错误、编号）照样能选 */
-[data-phone] body { -webkit-user-select: none; user-select: none; }
-[data-phone] :is(a, img) { -webkit-user-drag: none; }
-[data-phone] :is(input, textarea, pre, code, .exact, .verbatim, .prose, .error-text, .id, .dialog-body, .talk, .says, .says-it, .passage, .detail, .ui-text, .ui-table td, .ui-stat strong, .ui-told, .lead, .help p, .ui-says, .ui-says-live) { -webkit-user-select: text; user-select: text; }
+[data-phone] {
+  & body { -webkit-user-select: none; user-select: none; }
+  & a, & img { -webkit-user-drag: none; }
+  & input, & textarea, & pre, & code, & .exact, & .verbatim, & .prose, & .error-text, & .id, & .dialog-body, & .talk, & .says, & .says-it, & .passage, & .detail,
+  & .ui-text, & .ui-table td, & .ui-stat strong, & .ui-told, & .lead, & .help p, & .ui-says, & .ui-says-live { -webkit-user-select: text; user-select: text; }
+}
 [data-phone] .verbatim li::before { -webkit-user-select: none; user-select: none; }
 /* 按下时（phone.js 的 press）：在原来的底上加一层它自己字的颜色，深的变浅、浅的变深。自己有圆角的，照自己的形状 */
 [data-phone] { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
 [data-phone] :is(button, a, summary, label, .ui-check)[data-press=""]:not(.look-preset, .ui-look, #nav[data-drop] a) { background-image: var(--pressed) !important; }
-/* 占满一行的：画在卡片自己的底上，从左边到右边，圆角外面不会有，也不盖住这一行里别的东西和焦点框 */
+/* 占满一行的：画在卡片自己的底上，从左边到右边，圆角外面不会有，也不盖住这一行里别的东西和焦点框。
+   这两个数不往里面传，不然每按一下，整张卡片里的字都要重算一遍样式 */
+@property --press-top { syntax: "*"; inherits: false; }
+@property --press-height { syntax: "*"; inherits: false; }
 /* 每种卡片的底写在不同的地方，都要让过它 */
 [data-phone] [data-pressed] {
   background-image: var(--pressed) !important; background-repeat: no-repeat !important; background-origin: border-box !important;

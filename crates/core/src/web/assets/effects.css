@@ -46,8 +46,10 @@ body.offline #light { opacity: 0 !important; }
 @supports (color: light-dark(#fff, #000)) {
   :root:not([data-effects="off"]) [data-lit] { --shine: inset 0 1px 0 light-dark(#ffffffb0, #ffffff26); }
 }
-:root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now) {
-  background-color: color-mix(in srgb, var(--surface) calc(100% - (100% - var(--solid, 86%)) * var(--clear, 1)), transparent); box-shadow: var(--shine), var(--shadow);
+:root:not([data-effects="off"]) [data-lit] .page {
+  & .rows, & .app-card, & .ask-box, & .result, & .empty, & .choices, & .wish-now {
+    background-color: color-mix(in srgb, var(--surface) calc(100% - (100% - var(--solid, 86%)) * var(--clear, 1)), transparent); box-shadow: var(--shine), var(--shadow);
+  }
 }
 :root:not([data-effects="off"]) [data-lit] .page :is(.result, .rows, .card, .steps) .rows { background: none; box-shadow: none; }
 :root[data-effects="strong"] [data-lit] { --solid: 66%; }
@@ -135,8 +137,7 @@ body.offline #light { opacity: 0 !important; }
     & #nav[data-drop] a { background: none; }
     /* 垫在抄的那份图标下面，不盖住字 */
     & .glass-drop::before { background: none; }
-    & .glass-lit { isolation: isolate; }
-    & .glass-lit::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--pick); opacity: calc(1 - .7 * var(--lift, 0)); }
+    & .glass-pick { position: absolute; inset: 0; background: var(--pick); opacity: calc(1 - .7 * var(--lift, 0)); }
     & #nav .icon { display: none; }
     & #nav .full { display: block; width: 26px; height: 26px; }
   }
@@ -168,8 +169,11 @@ body.offline #light { opacity: 0 !important; }
   /* 看不见时停在那里，回来时接着，不从头来 */
   body:not([data-lit]) #light i { animation-play-state: paused; }
   #light.scrolling i, [data-away] :is(#light i, .orb, .orb i, .ask-box::before, .now-last::before) { animation-play-state: paused !important; }
-  :root:not([data-effects="off"]) :is(button, .button, .app-card, .app-icons a, #nav a) { transition: transform var(--spring-ms) var(--spring), background-color .12s; }
-  :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold), .button, .app-card, .app-icons a, #nav a):active:not(:disabled) { transform: scale(.965); transition-duration: .07s; }
+  :root:not([data-effects="off"]) {
+    & button, & .button, & .app-card, & .app-icons a, & #nav a { transition: transform var(--spring-ms) var(--spring), background-color .12s; }
+    & button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold):active:not(:disabled),
+    & .button:active:not(:disabled), & .app-card:active, & .app-icons a:active, & #nav a:active { transform: scale(.965); transition-duration: .07s; }
+  }
   /* 正在做的那一步 */
   .now-steps .now-last::before { animation: breathe-dot 1.1s ease-in-out infinite alternate; }
   .orb i { animation: turn 9s linear infinite; }
@@ -187,9 +191,9 @@ body.offline #light { opacity: 0 !important; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 22%, #ffffffd0, #ffffff00 32%), radial-gradient(circle, transparent 58%, #ffffff66 71%); }
 
 /* 图标从卡片变到顶上 */
-::view-transition { pointer-events: none; }
-::view-transition-group(*) { animation-duration: .26s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
-::view-transition-old(root), ::view-transition-new(root) { animation-duration: .18s; }
+html::view-transition { pointer-events: none; }
+html::view-transition-group(*) { animation-duration: .26s; animation-timing-function: cubic-bezier(.2, .8, .2, 1); }
+html::view-transition-old(root), html::view-transition-new(root) { animation-duration: .18s; }
 
 /* 退路 */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
@@ -220,8 +224,6 @@ body.offline #light { opacity: 0 !important; }
   /* 手指拖着的，由 moves.js 动 */
   :root[data-go="hold"]::view-transition-old(root), :root[data-go="hold"]::view-transition-new(root) { animation: none; }
 }
-/* 换到另一层的页面：光、按钮的颜色马上就是新的，不慢慢变过去（effects.js 的 still） */
-[data-still] :not(dialog, dialog *), [data-still] :not(dialog, dialog *)::before { transition: none !important; }
 @keyframes go-in { from { transform: translateX(100%); } }
 @keyframes go-out { to { transform: translateX(100%) scale(.9); } }
 @keyframes go-under { to { transform: translateX(-24%); } }
@@ -257,12 +259,12 @@ body.offline #light { opacity: 0 !important; }
 }
 
 /* 按下的另外两种（外观里的“按下时”）：变方；从里面亮起来。都不画到自己的形状外面；一行一行的只变色（app.css 的 --pressed） */
-[data-feel="morph"] :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold, .ui-float *), .button, .app-card, .app-icons a):is(:active, [data-press=""]):not(:disabled, .guard *, dialog *) { transform: none !important; border-radius: 8px; background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
+[data-feel="morph"] :is(:active, [data-press=""]):is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold, .ui-float *), .button, .app-card, .app-icons a):not(:disabled, .guard *, dialog *) { transform: none !important; border-radius: 8px; background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
 [data-feel="glow"] { --pressed: radial-gradient(closest-side, #ffffff4d, transparent), linear-gradient(color-mix(in srgb, var(--accent) 20%, transparent) 0 100%); }
-[data-feel="glow"] :is(.guard, dialog:not(.ui-sheet)) { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
-[data-feel="glow"] :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold), .button, .app-card, .app-icons a):is(:active, [data-press=""]):not(:disabled, .guard *, dialog *) { transform: none !important; background-image: var(--pressed); }
+[data-feel="glow"] .guard, [data-feel="glow"] dialog:not(.ui-sheet) { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
+[data-feel="glow"] :is(:active, [data-press=""]):is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold), .button, .app-card, .app-icons a):not(:disabled, .guard *, dialog *) { transform: none !important; background-image: var(--pressed); }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-effects="off"]) [data-feel="morph"] :is(button, .button, .app-card, .app-icons a) { transition: border-radius var(--spring-ms) var(--spring), background-color .12s; }
+  :root:not([data-effects="off"]) [data-feel="morph"] { & button, & .button, & .app-card, & .app-icons a { transition: border-radius var(--spring-ms) var(--spring), background-color .12s; } }
   /* 刚换到这一格：垫底从窄处展开 */
   :root[data-go="side"]:not([data-effects="off"]) [data-selected="pill"] #nav a[aria-current]::before { animation: pick-in var(--spring-ms) var(--spring); }
 }
@@ -270,8 +272,8 @@ body.offline #light { opacity: 0 !important; }
 
 /* 底栏的水滴（bar.js、glass.js）。层次：底栏、抄的一份选中的图标、影子、镜片、边上的光 */
 .glass-defs { position: fixed; }
-:is(.glass-drop, .glass-shade, .glass-lit, .glass-rim) { display: none; position: absolute; left: 0; top: 0; pointer-events: none; }
-[data-drop] :is(.glass-drop, .glass-shade, .glass-lit) { display: block; }
+.glass-drop, .glass-shade, .glass-lit, .glass-rim { display: none; position: absolute; left: 0; top: 0; pointer-events: none; }
+[data-drop] { & .glass-drop, & .glass-shade, & .glass-lit { display: block; } }
 [data-drop] .glass-rim { display: block; width: 1px; height: 1px; overflow: visible; opacity: var(--lift); }
 .glass-shade { border-radius: 99px; box-shadow: 0 7px 16px rgb(20 28 50 / .24); opacity: var(--lift); }
 .glass-drop::before { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ink) 9%, transparent); opacity: calc(1 - .7 * var(--lift)); }

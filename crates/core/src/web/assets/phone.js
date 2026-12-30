@@ -151,8 +151,14 @@ function matchBars() {
     if (said === (said = JSON.stringify(back))) return;
     shell("bars", back).catch((e) => e.code || console.error(e));
   };
-  watch(tell);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tell);
+  // 等到画这一页时再读：那时本来就要算样式，不为它多算一遍
+  let due;
+  const soon = () => {
+    cancelAnimationFrame(due);
+    due = requestAnimationFrame(tell);
+  };
+  watch(soon, true);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", soon);
   tell();
 }
 
