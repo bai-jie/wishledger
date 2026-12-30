@@ -495,6 +495,14 @@ type View = {
   alt: string;
   /** 图下面的话 */
   caption?: string | null;
+} | /** 二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么 */ {
+  type: "qr";
+  /** 扫出来的文字，最多 1000 字节（汉字一个算 3 字节） */
+  text: string;
+  /** 扫了会怎样，如 "扫一扫，连家里的 Wi-Fi" */
+  label: string;
+  /** 下面补充的一句，如 Wi-Fi 的名称 */
+  note?: string | null;
 } | {
   type: "list";
   /** 这一组的标题，如日期 */

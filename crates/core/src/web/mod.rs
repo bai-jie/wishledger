@@ -168,6 +168,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/canvas-prelude.js" => js(&CANVAS),
         "/engine.wasm" => ("application/wasm", engine::WASM),
         "/pictures.js" => js(file!("pictures.js")),
+        "/qr.js" => js(file!("qr.js")),
         "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),

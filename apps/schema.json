@@ -17135,6 +17135,37 @@
                     ]
                   },
                   {
+                    "description": "二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "qr"
+                      },
+                      "text": {
+                        "description": "扫出来的文字，最多 1000 字节（汉字一个算 3 字节）",
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "扫了会怎样，如 \"扫一扫，连家里的 Wi-Fi\"",
+                        "type": "string"
+                      },
+                      "note": {
+                        "description": "下面补充的一句，如 Wi-Fi 的名称",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "text",
+                      "label"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
@@ -44125,6 +44156,37 @@
               "alt"
             ],
             "description": "用户文件夹里的一张图片，点了看大的；`grid` 里全是它就是相册。要有权限 `fs.read_image`"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "qr"
+              },
+              "text": {
+                "type": "string",
+                "description": "扫出来的文字，最多 1000 字节（汉字一个算 3 字节）"
+              },
+              "label": {
+                "type": "string",
+                "description": "扫了会怎样，如 \"扫一扫，连家里的 Wi-Fi\""
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "下面补充的一句，如 Wi-Fi 的名称"
+              }
+            },
+            "required": [
+              "type",
+              "text",
+              "label"
+            ],
+            "description": "二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么"
           },
           {
             "type": "object",

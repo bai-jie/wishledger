@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use super::look::{Color, Icon};
 use crate::{
     capability::{ChatMessage, ChatRole},
+    qr::{self, Qr},
     text::{clip, is_deceptive},
 };
 
@@ -47,6 +48,8 @@ pub(super) const MAX_CANVAS_DATA: usize = 256 * 1024;
 pub(super) const MAX_CANVAS_IMAGES: usize = 12;
 /// 画布最多能放大几倍。
 pub(super) const MAX_ZOOM: f64 = 8.0;
+/// 整个界面最多几个二维码：格子都在这一次给前端。
+pub(super) const MAX_QRS: usize = 50;
 /// 对话最多几条，每条多长。
 pub(super) const MAX_SAYS: usize = 300;
 pub(super) const MAX_SAY: usize = 50_000;
@@ -513,6 +516,20 @@ pub enum View {
         /// 图下面的话
         #[serde(default, skip_serializing_if = "Option::is_none")]
         caption: Option<String>,
+    },
+    /// 二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么
+    Qr {
+        /// 扫出来的文字，最多 1000 字节（汉字一个算 3 字节）
+        text: String,
+        /// 扫了会怎样，如 "扫一扫，连家里的 Wi-Fi"
+        label: String,
+        /// 下面补充的一句，如 Wi-Fi 的名称
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<String>,
+        /// 系统编好的格子
+        #[schemars(skip)]
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<Qr>,
     },
     List {
         /// 这一组的标题，如日期
@@ -1167,6 +1184,17 @@ impl Walk {
                 label(at, "alt", &alt, 200)?;
                 line(at, "caption", &caption.unwrap_or_default(), 200)?;
             }
+            View::Qr {
+                text,
+                label: says,
+                note,
+                ..
+            } => {
+                label(at, "text", &text, qr::MAX_BYTES)?;
+                label(at, "label", &says, 100)?;
+                line(at, "note", &note.unwrap_or_default(), MAX_LINE)?;
+                self.parts(text.split('\n').count())?;
+            }
             View::Text { text, .. } => {
                 line(at, "text", &text, MAX_TEXT)?;
                 self.parts(text.split('\n').count())?;
@@ -1701,6 +1729,13 @@ impl View {
                 out.push(alt.clone());
                 out.extend(caption.clone());
             }
+            View::Qr {
+                text, label, note, ..
+            } => {
+                out.push(label.clone());
+                out.push(text.clone());
+                out.extend(note.clone());
+            }
             View::List {
                 title,
                 note,
@@ -1902,6 +1937,7 @@ mod tests {
             {"type": "chart", "kind": "bar", "title": "图", "points": [{"label": "一月", "value": -2}]},
             {"type": "chat", "empty": "聊吧", "action": {"name": "say"}, "messages": [
                 {"role": "user", "text": "在吗"}, {"role": "model", "text": "在的"}]},
+            {"type": "qr", "text": "WIFI:S:家;;", "label": "连 Wi-Fi", "note": "给客人"},
         ]});
         let v = check(&v).unwrap();
         let text = v.text();
@@ -1915,6 +1951,9 @@ mod tests {
             "列 二",
             "1 2",
             "一月 -2",
+            "连 Wi-Fi",
+            "WIFI:S:家;;",
+            "给客人",
         ] {
             assert!(text.contains(t), "{t}：{text}");
         }
@@ -2128,6 +2167,15 @@ mod tests {
             (
                 json!({"type": "row", "children": [{"type": "column", "redraw_at": 1, "children": []}]}),
                 "最外面",
+            ),
+            (
+                json!({"type": "qr", "text": " ", "label": "扫"}),
+                "text 是空的",
+            ),
+            (json!({"type": "qr", "text": "a"}), "label"),
+            (
+                json!({"type": "qr", "text": "a", "label": "扫", "code": {"size": 1, "cells": "1"}}),
+                "code 由系统填",
             ),
             (image("https://example.com/a.png"), "不能写网址"),
             (image("data:image/png;base64,AAAA"), "不能写网址"),

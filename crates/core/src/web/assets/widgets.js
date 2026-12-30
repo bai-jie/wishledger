@@ -9,6 +9,7 @@ import { size } from "/contents.js";
 import { copy, dismissable, escape, feel, fill, h, message, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
+import { drawQr } from "/qr.js";
 import { carry, moving, slide, small } from "/touch.js";
 
 /** 列表先显示几条。 */
@@ -188,6 +189,12 @@ const passage = (s) => {
     });
   } }, h("span", { role: "status" }, "复制")));
 };
+
+/** 二维码。里面写的能展开看：扫了会照着做，不能只听应用怎么说。 */
+const qr = ({ text: inside, label, note: more, code }) => note(h("figure", { class: "ui-qr" },
+  note(drawQr(code, label), { same: inside }),
+  h("figcaption", {}, h("strong", {}, label), more && h("span", {}, more)),
+  h("details", {}, h("summary", {}, "看里面写了什么"), text(inside))), { key: `qr ${label}` });
 
 export const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
   h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
@@ -439,7 +446,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas", "chat"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "qr", "canvas", "chat"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -613,6 +620,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "timer": return timer(v);
       case "chat": return talk.draw(v, at);
       case "image": return image(v);
+      case "qr": return qr(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
   }

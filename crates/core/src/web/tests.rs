@@ -118,6 +118,8 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/view.css",
         "/view.js",
         "/pictures.js",
+        "/prefill.js",
+        "/qr.js",
         "/widgets.js",
         "/main.js",
         "/api.js",

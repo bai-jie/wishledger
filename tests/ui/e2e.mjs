@@ -529,6 +529,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用的界面：二维码");
+  await codes();
   step("应用自己画的，里面有图片");
   await sketching();
   step("应用自己画的");
@@ -3345,6 +3347,66 @@ async function album() {
   assert.equal(seen.length, 1, "一天只记一条");
   // 后面的步骤要从没有收紧过的开始
   await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 二维码：截图里一格一格读出来，和核心编的一样，四边有留白；核心编的解得出，由单元测试查。 */
+async function codes() {
+  await host.codes();
+  await enable(page, "codes");
+  await openIt();
+  await page.waitForSelector(".app-ui .qr");
+  const made = () => page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const all = [];
+    JSON.stringify((await run("app_view", { app: "codes" })).view, (k, v) => { if (k === "code") all.push(v); return v; });
+    return all;
+  });
+  const same = async (sel, { size, cells }) => {
+    const png = await (await page.$(sel)).screenshot({ encoding: "base64" });
+    const blank = await browser.newPage();
+    const seen = await blank.evaluate(async (png, side) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      c.drawImage(image, 0, 0);
+      const dot = (x, y) => {
+        const [r, g, b] = c.getImageData((x + 0.5) * image.width / side, (y + 0.5) * image.height / side, 1, 1).data;
+        return Math.max(r, g, b) < 30 ? "1" : Math.min(r, g, b) > 225 ? "0" : "?";
+      };
+      return Array.from({ length: side }, (_, y) => Array.from({ length: side }, (_, x) => dot(x, y)).join(""));
+    }, png, size + 8);
+    await blank.close();
+    const margin = Array(4).fill("0".repeat(size + 8));
+    const rows = Array.from({ length: size }, (_, y) => `0000${cells.slice(y * size, (y + 1) * size)}0000`);
+    assert.deepEqual(seen, [...margin, ...rows, ...margin]);
+  };
+  const first = await made();
+  await same(".app-ui .qr", first[0]);
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await same(".app-ui .qr", first[0]);
+  await page.emulateMediaFeatures([]);
+  assert.equal(await page.$eval(".app-ui .qr", (e) => e.getAttribute("aria-label")), "扫一扫，连家里的 Wi-Fi");
+
+  // 里面写的一字不差；内容换了，图也换，展开的还开着
+  await click("看里面写了什么", ".app-ui");
+  const inside = () => page.$eval(".app-ui .ui-qr details[open]", (e) => e.innerText);
+  assert.ok((await inside()).includes("WIFI:T:WPA;S:家里<b>;P:pass0;;"));
+  await shot("界面-二维码", { only: ["", "-深色", "-手机"] });
+  await click("换密码", ".app-ui");
+  await until("换了", async () => (await inside()).includes("P:pass1;;"));
+  await see("这个二维码画不出来：内容太长（1200 字节，最多 1000");
+  const next = await made();
+  assert.equal(next.length, 2, "太长的没有编");
+  assert.notEqual(next[0].cells, first[0].cells);
+  await same(".app-ui .qr", next[0]);
+
+  await click("我的名片", ".app-ui");
+  await until("弹出的", () => page.$(".ui-sheet .qr"));
+  await sleep(500);
+  await same(".ui-sheet .qr", next[1]);
+  await page.keyboard.press("Escape");
+  await until("关了", async () => !(await page.$(".ui-sheet")));
 }
 
 /** 画布里的图片：代码只写名字，图由系统画；能在上面画；收紧以后跟着没有。接着 album。 */

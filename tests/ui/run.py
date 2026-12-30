@@ -349,6 +349,26 @@ ALBUM = {
 export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
 """,
 }
+# 二维码：能换的、弹出里的、太长画不出来的
+CODES = {
+    "manifest.json": json.dumps({
+        "id": "codes", "version": 1, "name": "给客人扫<b>", "icon": "home", "triggers": [], "ui": {"actor": "main"},
+        "permissions": {"state": True}}),
+    "main.ts": """export async function view(): Promise<View> {
+  const n = (await state.get({ key: 'n' })).value ?? 0;
+  return { type: 'column', children: [
+    { type: 'qr', text: 'WIFI:T:WPA;S:家里<b>;P:pass' + n + ';;', label: '扫一扫，连家里的 Wi-Fi', note: '名称 家里<b>' },
+    { type: 'row', children: [
+      { type: 'button', label: '换密码', action: { name: 'next' } },
+      { type: 'popup', label: '我的名片', children: [
+        { type: 'qr', text: 'BEGIN:VCARD\\nVERSION:3.0\\nN:王;小明\\nFN:王小明\\nEND:VCARD', label: '扫一扫，存下名片' }] },
+    ] },
+    ...(n ? [{ type: 'qr' as const, text: '长'.repeat(400), label: '整本通讯录' }] : []),
+  ] };
+}
+export async function act(): Promise<void> { await state.set({ key: 'n', value: 1 }); }
+""",
+}
 # 画布里画图片：一张好的能在上面画，一张没有了，一张不许看。画了几笔、坐标存起来
 SKETCH = {
     "manifest.json": json.dumps({
@@ -734,6 +754,9 @@ class Host:
         (HOME / "别处的.png").write_bytes(picture(60, 60, 99))
         self.install("album", ALBUM)
         self.install("sketch", SKETCH)
+
+    def codes(self):
+        self.install("codes", CODES)
 
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:

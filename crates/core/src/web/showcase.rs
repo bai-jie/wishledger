@@ -9,6 +9,7 @@ use super::{CHARACTERS, NAMES};
 use crate::{
     capability,
     command::{CommandErrorCode, Response},
+    qr::Qr,
     timeline::{Operation, OperationStatus},
 };
 
@@ -202,6 +203,24 @@ fn check_operation(o: &Operation) -> Vec<String> {
     capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
+/// 二维码的格子要是核心编的，截图才真的扫得出。
+fn check_codes(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().flat_map(check_codes).collect(),
+        Value::Object(o) => {
+            let mut out: Vec<_> = o.values().flat_map(check_codes).collect();
+            if o.get("type").is_some_and(|t| t == "qr") {
+                let want = json!(Qr::new(o["text"].as_str().unwrap_or_default()).ok());
+                if o.get("code") != Some(&want) {
+                    out.push(format!("{} 的 code 应当是 {want}", o["text"]));
+                }
+            }
+            out
+        }
+        _ => vec![],
+    }
+}
+
 fn check(command: &str, data: &Value) -> Result<(), String> {
     if data == "$pending" {
         return Ok(());
@@ -296,6 +315,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         Response::Run(d) | Response::Triggered(d) => {
             d.operations.iter().flat_map(check_operation).collect()
         }
+        Response::AppView(_) => check_codes(data),
         _ => vec![],
     };
     problems.is_empty().then_some(()).ok_or(problems.join("；"))
