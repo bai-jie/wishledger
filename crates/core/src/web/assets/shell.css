@@ -17,7 +17,7 @@
 .entries .row { min-height: 52px; }
 .tile:not([class*="hue-"]) { background: var(--sunken); color: var(--ink); }
 .marked { position: relative; display: inline-flex; flex: none; }
-.dot { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--count); box-shadow: 0 0 0 2px var(--surface); }
+.dot { position: absolute; top: -3px; right: -3px; width: 11px; height: 11px; border-radius: 50%; background: var(--count); box-shadow: 0 1px 3px #00000059; }
 
 /* 首页 */
 .home-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
