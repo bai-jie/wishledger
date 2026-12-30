@@ -13,44 +13,47 @@ use crate::text::{clip, is_deceptive};
 
 /// 整个界面写成 JSON 最多多少字节、嵌套几层、有几个部件。
 pub const MAX_BYTES: usize = 1 << 20;
-const MAX_LEVELS: usize = 12;
+pub(super) const MAX_LEVELS: usize = 12;
 const MAX_NODES: usize = 5000;
 /// 全部的行、格子、点、选项等加起来：再多网页会卡住。
 const MAX_PARTS: usize = 20_000;
-const MAX_ITEMS: usize = 500;
-const MAX_ROWS: usize = 500;
+pub(super) const MAX_ITEMS: usize = 500;
+pub(super) const MAX_ROWS: usize = 500;
 const MAX_COLUMNS: usize = 20;
-const MAX_POINTS: usize = 200;
+pub(super) const MAX_POINTS: usize = 200;
 const MAX_FIELDS: usize = 30;
 /// 图上的数再大，算坐标时会溢出，画不出来。
 const MAX_NUMBER: f64 = 1e15;
-const MAX_OPTIONS: usize = 200;
-const MAX_TABS: usize = 8;
+pub(super) const MAX_OPTIONS: usize = 200;
+pub(super) const MAX_TABS: usize = 8;
 /// 前后翻的分页最多几页，日历最多翻几个月。
-const MAX_PAGES: usize = 60;
+pub(super) const MAX_PAGES: usize = 60;
 const MAX_MONTHS: usize = 36;
 /// 列表的一条最多几个常用操作。
 const MAX_QUICK: usize = 3;
-const MAX_TAGS: usize = 6;
-const MAX_MINI: usize = 120;
-const MAX_ENTRIES: usize = 100;
+pub(super) const MAX_TAGS: usize = 6;
+pub(super) const MAX_MINI: usize = 120;
+/// 首页的要点里，小图最多几个数、最多几件事。
+pub(super) const MAX_GLANCE_MINI: usize = 31;
+pub(super) const MAX_TODOS: usize = 3;
+pub(super) const MAX_ENTRIES: usize = 100;
 /// 画布有几块，每块的 data 多大。
 const MAX_CANVASES: usize = 4;
-const MAX_CANVAS_DATA: usize = 256 * 1024;
+pub(super) const MAX_CANVAS_DATA: usize = 256 * 1024;
 /// 整个界面的图片，同一张出现几次算几张。
-const MAX_PICTURES: usize = 200;
-const MAX_PATH: usize = 4096;
+pub(super) const MAX_PICTURES: usize = 200;
+pub(super) const MAX_PATH: usize = 4096;
 /// 图里最多几组数。
 const MAX_SERIES: usize = 4;
-const MAX_TEXT: usize = 20_000;
+pub(super) const MAX_TEXT: usize = 20_000;
 /// 按钮、标题等短文字。
-const MAX_LABEL: usize = 40;
-const MAX_LINE: usize = 500;
+pub(super) const MAX_LABEL: usize = 40;
+pub(super) const MAX_LINE: usize = 500;
 /// 标签、日历格子里的字。
-const MAX_SHORT: usize = 12;
+pub(super) const MAX_SHORT: usize = 12;
 /// 操作名和操作带的数据。
 pub const MAX_ACTION_NAME: usize = 64;
-const MAX_ACTION_DATA: usize = 10_000;
+pub(super) const MAX_ACTION_DATA: usize = 10_000;
 
 /// 点了之后交给 `act` 的内容。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -142,14 +145,14 @@ pub struct GlanceTodo {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Glance {
-    /// 最多 10 个字
+    /// 最多 10 个字，超过会截短
     pub label: String,
     /// 写好单位，超过 14 个字会截短
     pub value: String,
-    /// 最多 31 个数
+    /// 最多 31 个数，多了只画最后的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mini: Option<Mini>,
-    /// 最前面的几件事，最多 3 件
+    /// 最前面的几件事，只显示前 3 件
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub todos: Vec<GlanceTodo>,
 }
@@ -165,7 +168,7 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tag {
-    /// 最多 12 个字
+    /// 最多 12 个字，超过会截短
     pub text: String,
     /// 是好事、坏事还是要留意；只是分类就不写
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -221,7 +224,7 @@ impl Choice {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QuickAction {
-    /// 最多 12 个字
+    /// 最多 12 个字，超过会截短
     pub label: String,
     pub action: Action,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -299,7 +302,7 @@ pub struct ListItem {
     /// 属于哪一类，同一类用同一种颜色；不写就是应用的颜色
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Color>,
-    /// 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛
+    /// 类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -317,7 +320,7 @@ pub struct ListItem {
     /// 0 到 1
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub progress: Option<f64>,
-    /// 如每天有没有做到，最多 120 个数
+    /// 如每天有没有做到，最多 120 个数，多了只画最后的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mini: Option<Mini>,
     /// 直接放在这一行里的，如勾选框；和 `title` 至少写一样。
@@ -606,6 +609,17 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         done: Option<String>,
     },
+    /// 系统的说明：这里有没显示完的，或有一处用不了。应用写了算错，见 `fit.rs`
+    #[schemars(skip)]
+    Notice {
+        /// 说的是应用的哪一个
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
+        text: String,
+        /// 有东西用不了时，给写应用的看的
+        #[serde(default, skip_serializing)]
+        hint: Option<String>,
+    },
 }
 
 /// 只用来一起生成声明。
@@ -616,7 +630,7 @@ pub struct UiTypes {
     action: UiAction,
 }
 
-/// 核对应用返回的界面。出错时说明是哪一处，给写应用的人看。
+/// 核对应用返回的界面，太长、太多的先换成放得下的样子。出错时说明是哪一处，给写应用的人看。
 pub fn check(v: &Value) -> Result<View, String> {
     if v.to_string().len() > MAX_BYTES {
         return Err(format!("界面超过 {} MB", MAX_BYTES >> 20));
@@ -632,8 +646,9 @@ pub fn check(v: &Value) -> Result<View, String> {
         searching: false,
         searched: false,
     };
-    w.node(v, "界面", 1)?;
-    serde_json::from_value(v.clone()).map_err(|e| format!("界面不合格：{e}"))
+    let v = super::fit::fit(v)?;
+    w.node(&v, "界面", 1)?;
+    serde_json::from_value(v).map_err(|e| format!("界面不合格：{e}"))
 }
 
 struct Walk {
@@ -977,8 +992,8 @@ impl Walk {
                     }
                     label(at, "glance.label", &g.label, 10)?;
                     line(at, "glance.value", &g.value, MAX_LINE)?;
-                    check_mini(at, &g.mini, 31)?;
-                    count(at, "件 glance.todos", g.todos.len(), 3)?;
+                    check_mini(at, &g.mini, MAX_GLANCE_MINI)?;
+                    count(at, "件 glance.todos", g.todos.len(), MAX_TODOS)?;
                     for t in &g.todos {
                         line(at, "glance.todos", &t.text, MAX_LINE)?;
                     }
@@ -1275,6 +1290,7 @@ impl Walk {
                 }
                 count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
             }
+            View::Notice { .. } => {}
             View::Timer {
                 label: l,
                 from,
@@ -1480,6 +1496,24 @@ impl View {
         let mut found = false;
         self.visit(&mut |v| found |= matches!(v, View::Column { search_all, .. } if *search_all));
         found
+    }
+
+    /// 因为太长、太多而用不了的地方，给写应用的看。
+    pub fn unusable(&self) -> Option<String> {
+        let mut out = vec![];
+        self.visit(&mut |v| {
+            if let View::Notice {
+                label,
+                hint: Some(h),
+                ..
+            } = v
+            {
+                let l = label.as_deref().unwrap_or("列表的一条");
+                out.push(format!("{}：{h}", clip(l, 40)));
+            }
+        });
+        out.dedup();
+        (!out.is_empty()).then(|| format!("界面上有用不了的：{}", clip(&out.join("；"), 1000)))
     }
 
     pub fn glance(&self) -> Option<&Glance> {
@@ -1892,12 +1926,7 @@ mod tests {
         assert!(problem(many(5000, text)).contains("超过 5000 个"));
         let long = |n: usize| json!({"type": "text", "text": "长".repeat(n)});
         assert!(check(&long(20_000)).is_ok());
-        assert!(problem(long(20_001)).contains("超过 20000 个字"));
         assert!(problem(many(30, long(20_000))).contains("超过 1 MB"));
-        let items: Vec<_> = (0..501)
-            .map(|i| json!({"key": i.to_string(), "children": []}))
-            .collect();
-        assert!(problem(json!({"type": "list", "empty": "", "items": items})).contains("501 条"));
         let table =
             json!({"type": "table", "columns": vec!["a"; 20], "rows": vec![vec![""; 20]; 500]});
         assert!(problem(many(2, table)).contains("内容太多"));
@@ -1905,10 +1934,6 @@ mod tests {
             problem(many(20, json!({"type": "text", "text": "\n".repeat(1500)})))
                 .contains("内容太多")
         );
-        let label = json!({"type": "button", "label": "字".repeat(41), "action": {"name": "a"}});
-        assert!(problem(label).contains("超过 40 个字"));
-        let data = json!({"type": "button", "label": "a", "action": {"name": "a", "data": "x".repeat(10_000)}});
-        assert!(problem(data).contains("data 超过"));
     }
 
     /// 新部件里不合格的写法，都要说清楚哪里不对。
@@ -1966,10 +1991,6 @@ mod tests {
             (
                 item(json!({"key": "a", "image": "//x", "title": "t", "icon": "wallet"})),
                 "不能再写 icon",
-            ),
-            (
-                json!({"type": "grid", "children": vec![image("~/a.png"); 201]}),
-                "超过 200 张",
             ),
             (
                 json!({"type": "grid", "children": [{"type": "column", "glance": {"label": "a", "value": "b"}, "children": []}]}),

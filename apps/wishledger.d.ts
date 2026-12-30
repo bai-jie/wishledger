@@ -541,13 +541,13 @@ type View = {
 
 /** 应用现在最要紧的一条，如 { label: "这个月", value: "¥3,404" }。`mini` 和 `todos` 只能写一样。 */
 type Glance = {
-  /** 最多 10 个字 */
+  /** 最多 10 个字，超过会截短 */
   label: string;
   /** 写好单位，超过 14 个字会截短 */
   value: string;
-  /** 最多 31 个数 */
+  /** 最多 31 个数，多了只画最后的 */
   mini?: Mini | null;
-  /** 最前面的几件事，最多 3 件 */
+  /** 最前面的几件事，只显示前 3 件 */
   todos?: GlanceTodo[];
 };
 
@@ -581,7 +581,7 @@ type TextStyle = "title" | "strong" | "hint" | "article";
 type StatStyle = "main";
 
 type Tag = {
-  /** 最多 12 个字 */
+  /** 最多 12 个字，超过会截短 */
   text: string;
   /** 是好事、坏事还是要留意；只是分类就不写 */
   tone?: Tone | null;
@@ -597,7 +597,7 @@ type ListItem = {
   image?: string | null;
   /** 属于哪一类，同一类用同一种颜色；不写就是应用的颜色 */
   color?: Color | null;
-  /** 类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛 */
+  /** 类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛 */
   category?: string | null;
   title?: string | null;
   subtitle?: string | null;
@@ -608,7 +608,7 @@ type ListItem = {
   tags?: Tag[];
   /** 0 到 1 */
   progress?: number | null;
-  /** 如每天有没有做到，最多 120 个数 */
+  /** 如每天有没有做到，最多 120 个数，多了只画最后的 */
   mini?: Mini | null;
   /** 直接放在这一行里的，如勾选框；和 `title` 至少写一样。 要做的事：写 `title`、`tags` 等，这里放一个 `"style": "task"` 的勾选框，它就在最前面 */
   children?: View[];
@@ -633,7 +633,7 @@ type Action = {
 
 /** 对列表里一条常做的操作，如“明天再做”。 */
 type QuickAction = {
-  /** 最多 12 个字 */
+  /** 最多 12 个字，超过会截短 */
   label: string;
   action: Action;
   icon?: Icon | null;

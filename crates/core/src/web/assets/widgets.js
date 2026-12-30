@@ -4,7 +4,7 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
-import { dismissable, escape, feel, fill, h } from "/dom.js";
+import { dismissable, escape, feel, fill, h, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
 import { carry, moving, slide, small } from "/touch.js";
@@ -542,6 +542,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "text": return text(v.text, v.style);
       case "stat": return stat(v);
       case "list": return items(v, at);
+      case "notice": return h("div", { class: "ui-notice", role: "note" }, icon("help"), h("p", {}, v.label && h("strong", {}, u(v.label)), h("span", {}, v.text)));
       case "button": return press(v, at);
       case "popup": return popup(v, at);
       case "checkbox": return checkbox(v, at);
@@ -832,13 +833,15 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     if (main && act_) hit = note(place(el("button", { type: "button", class: "ui-hit", disabled: off(act_), onclick: () => act(i.action, {}, i.title, act_) }, main), at, i.action, i.title), { spot: act_ });
     const more = (quick || !main) && !(main && detail) && (quick || detail)
       && note(el("button", { type: "button", class: "ui-more", "aria-label": "更多", "aria-haspopup": "dialog", onclick: () => open(key) }, icon("more")), { spot: key });
-    const drawn = each(kids, at);
+    const every = each(kids, at);
+    // 系统的说明单独占一行，不和按钮挤在一起
+    const [told, drawn] = [true, false].map((x) => every.filter((e, n) => (kids[n].type === "notice") === x));
     const held = hold && grip(i, hold.n, hold.count, hold.shift);
     const line = h("div", { class: ["ui-line", main && "titled", task && "task"].filter(Boolean).join(" ") }, task && drawn.shift(), hit, drawn, more, held?.nudge, held?.handle,
       // 同样的操作在“更多”或点开后也有，读屏和键盘用那里的
       quick && h("div", { class: "ui-swipe", "aria-hidden": "true" }, i.quick.map((q) => handy(q, at, true))));
     if (slid?.key === key) styled(line, { transform: `translateX(${-slid.width}px)` });
-    return note(h("li", { class: ["ui-item", quick && "slides", hold && "moves", task && !i.icon && i.color && hue(i.color)].filter(Boolean).join(" ") }, line,
+    return note(h("li", { class: ["ui-item", quick && "slides", hold && "moves", task && !i.icon && i.color && hue(i.color)].filter(Boolean).join(" ") }, line, told,
       progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini)), { slide: key, move: hold?.shift });
   }
 

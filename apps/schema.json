@@ -13844,7 +13844,7 @@
                         ],
                         "properties": {
                           "label": {
-                            "description": "最多 10 个字",
+                            "description": "最多 10 个字，超过会截短",
                             "type": "string"
                           },
                           "value": {
@@ -13852,7 +13852,7 @@
                             "type": "string"
                           },
                           "mini": {
-                            "description": "最多 31 个数",
+                            "description": "最多 31 个数，多了只画最后的",
                             "type": [
                               "object",
                               "null"
@@ -13888,7 +13888,7 @@
                             ]
                           },
                           "todos": {
-                            "description": "最前面的几件事，最多 3 件",
+                            "description": "最前面的几件事，只显示前 3 件",
                             "type": "array",
                             "items": {
                               "description": "要点里的一件事，只能看。",
@@ -14349,7 +14349,7 @@
                         ],
                         "properties": {
                           "text": {
-                            "description": "最多 12 个字",
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "tone": {
@@ -14593,7 +14593,7 @@
                               ]
                             },
                             "category": {
-                              "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                              "description": "类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛",
                               "type": [
                                 "string",
                                 "null"
@@ -14631,7 +14631,7 @@
                                 "type": "object",
                                 "properties": {
                                   "text": {
-                                    "description": "最多 12 个字",
+                                    "description": "最多 12 个字，超过会截短",
                                     "type": "string"
                                   },
                                   "tone": {
@@ -14663,7 +14663,7 @@
                               "format": "double"
                             },
                             "mini": {
-                              "description": "如每天有没有做到，最多 120 个数",
+                              "description": "如每天有没有做到，最多 120 个数，多了只画最后的",
                               "type": [
                                 "object",
                                 "null"
@@ -14740,7 +14740,7 @@
                                 "type": "object",
                                 "properties": {
                                   "label": {
-                                    "description": "最多 12 个字",
+                                    "description": "最多 12 个字，超过会截短",
                                     "type": "string"
                                   },
                                   "action": {
@@ -16114,7 +16114,7 @@
             ],
             "properties": {
               "label": {
-                "description": "最多 10 个字",
+                "description": "最多 10 个字，超过会截短",
                 "type": "string"
               },
               "value": {
@@ -16122,7 +16122,7 @@
                 "type": "string"
               },
               "mini": {
-                "description": "最多 31 个数",
+                "description": "最多 31 个数，多了只画最后的",
                 "type": [
                   "object",
                   "null"
@@ -16158,7 +16158,7 @@
                 ]
               },
               "todos": {
-                "description": "最前面的几件事，最多 3 件",
+                "description": "最前面的几件事，只显示前 3 件",
                 "type": "array",
                 "items": {
                   "description": "要点里的一件事，只能看。",
@@ -25561,7 +25561,7 @@
                   ],
                   "properties": {
                     "label": {
-                      "description": "最多 10 个字",
+                      "description": "最多 10 个字，超过会截短",
                       "type": "string"
                     },
                     "value": {
@@ -25569,7 +25569,7 @@
                       "type": "string"
                     },
                     "mini": {
-                      "description": "最多 31 个数",
+                      "description": "最多 31 个数，多了只画最后的",
                       "type": [
                         "object",
                         "null"
@@ -25605,7 +25605,7 @@
                       ]
                     },
                     "todos": {
-                      "description": "最前面的几件事，最多 3 件",
+                      "description": "最前面的几件事，只显示前 3 件",
                       "type": "array",
                       "items": {
                         "description": "要点里的一件事，只能看。",
@@ -26147,7 +26147,7 @@
                 ],
                 "properties": {
                   "label": {
-                    "description": "最多 10 个字",
+                    "description": "最多 10 个字，超过会截短",
                     "type": "string"
                   },
                   "value": {
@@ -26155,7 +26155,7 @@
                     "type": "string"
                   },
                   "mini": {
-                    "description": "最多 31 个数",
+                    "description": "最多 31 个数，多了只画最后的",
                     "type": [
                       "object",
                       "null"
@@ -26191,7 +26191,7 @@
                     ]
                   },
                   "todos": {
-                    "description": "最前面的几件事，最多 3 件",
+                    "description": "最前面的几件事，只显示前 3 件",
                     "type": "array",
                     "items": {
                       "description": "要点里的一件事，只能看。",
@@ -26744,7 +26744,7 @@
                     ],
                     "properties": {
                       "label": {
-                        "description": "最多 10 个字",
+                        "description": "最多 10 个字，超过会截短",
                         "type": "string"
                       },
                       "value": {
@@ -26752,7 +26752,7 @@
                         "type": "string"
                       },
                       "mini": {
-                        "description": "最多 31 个数",
+                        "description": "最多 31 个数，多了只画最后的",
                         "type": [
                           "object",
                           "null"
@@ -26788,7 +26788,7 @@
                         ]
                       },
                       "todos": {
-                        "description": "最前面的几件事，最多 3 件",
+                        "description": "最前面的几件事，只显示前 3 件",
                         "type": "array",
                         "items": {
                           "description": "要点里的一件事，只能看。",
@@ -34422,7 +34422,7 @@
                 "properties": {
                   "label": {
                     "type": "string",
-                    "description": "最多 10 个字"
+                    "description": "最多 10 个字，超过会截短"
                   },
                   "value": {
                     "type": "string",
@@ -34462,7 +34462,7 @@
                       "kind",
                       "values"
                     ],
-                    "description": "最多 31 个数"
+                    "description": "最多 31 个数，多了只画最后的"
                   },
                   "todos": {
                     "type": "array",
@@ -34483,7 +34483,7 @@
                         "text"
                       ]
                     },
-                    "description": "最前面的几件事，最多 3 件"
+                    "description": "最前面的几件事，只显示前 3 件"
                   }
                 },
                 "required": [
@@ -34926,7 +34926,7 @@
                 "properties": {
                   "text": {
                     "type": "string",
-                    "description": "最多 12 个字"
+                    "description": "最多 12 个字，超过会截短"
                   },
                   "tone": {
                     "type": [
@@ -35170,7 +35170,7 @@
                       ]
                     },
                     "category": {
-                      "description": "类别的名字，最多 12 个字。外面的 column 写了 `search`，就能按它筛",
+                      "description": "类别的名字，最多 12 个字，超过会截短。外面的 column 写了 `search`，就能按它筛",
                       "type": [
                         "string",
                         "null"
@@ -35208,7 +35208,7 @@
                         "type": "object",
                         "properties": {
                           "text": {
-                            "description": "最多 12 个字",
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "tone": {
@@ -35240,7 +35240,7 @@
                       "format": "double"
                     },
                     "mini": {
-                      "description": "如每天有没有做到，最多 120 个数",
+                      "description": "如每天有没有做到，最多 120 个数，多了只画最后的",
                       "type": [
                         "object",
                         "null"
@@ -35317,7 +35317,7 @@
                         "type": "object",
                         "properties": {
                           "label": {
-                            "description": "最多 12 个字",
+                            "description": "最多 12 个字，超过会截短",
                             "type": "string"
                           },
                           "action": {
