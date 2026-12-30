@@ -847,7 +847,12 @@ async function tightening() {
   assert.equal(await picked(), "deny");
   await shot("收紧的权限", { only: ["", "-手机"] });
   await click("移动文件");
-  await until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
+  const contract = () => until("约定", () => page.$eval("dialog[open]", (e) => e.innerText.includes("拿回来的")));
+  await contract();
+  await click("关闭", "dialog");
+  // 名称下面的说明也点得开
+  await page.click(`.permission:has(${moving}) .hint`);
+  await contract();
   await click("关闭", "dialog");
   await go("#/rules");
   await see("你改过的");

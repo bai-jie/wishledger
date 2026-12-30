@@ -115,11 +115,12 @@ function entries(r, changed, active = false) {
       },
     }, e.choices.map((c) => h("option", { value: c, selected: c === e.choice }, choices[c][0])));
     const notes = { ask: e.if_ask, deny: e.if_deny }[e.choice] ?? [];
+    const about = e.contracts?.length > 0
+      && h("button", { type: "button", class: "about", "aria-label": `看约定：${e.title}`, onclick: () => contract(e.contracts, r.app, e.fixed) }, u(e.title));
     return h("li", { class: "permission" },
-      h("div", {},
-        h("p", {}, e.contracts?.length > 0
-          ? h("button", { type: "button", class: "about", "aria-label": `看约定：${e.title}`, onclick: () => contract(e.contracts, r.app, e.fixed) }, u(e.title))
-          : h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
+      // 名称很短，点它下面的说明也行；说明里的链接照旧，选中文字不算点
+      h("div", about ? { class: "opens", onclick: (x) => x.target.closest("a, button, summary, .verbatim") || !getSelection().isCollapsed || about.click() } : {},
+        h("p", {}, about || h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
         e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
         !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
@@ -314,7 +315,7 @@ export function abilities(r, info, redraw, when = true) {
     entries(r, changed),
     optional(r, changed),
     h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条的名称看它的约定。",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),
