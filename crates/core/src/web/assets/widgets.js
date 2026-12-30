@@ -6,10 +6,10 @@
 import { canvases } from "/canvas.js";
 import { chats } from "/chat.js";
 import { size } from "/contents.js";
-import { copy, dismissable, escape, feel, fill, h, u } from "/dom.js";
+import { copy, dismissable, escape, feel, fill, h, sink, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
-import { carry, moving, slide, small } from "/touch.js";
+import { carry, slide } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -1164,12 +1164,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const d = leaving = note(dialog, LEFT);
     dialog = null;
     onsheet(null);
-    d.inert = true;
     if (d.open) d.close();
-    setTimeout(() => {
-      d.remove();
-      if (leaving === d) leaving = null;
-    }, small() && moving() ? 240 : 0);
+    sink(d).then(() => { if (leaving === d) leaving = null; });
   }
   function close() {
     if (!dialog) return;

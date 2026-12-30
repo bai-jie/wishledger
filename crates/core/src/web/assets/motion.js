@@ -45,10 +45,12 @@ export function spring([speed, damping], at = 0) {
   };
 }
 
-/** 把弹簧变成 CSS 的动作曲线：{ curve, ms }。浏览器不认识就没有，用样式里写的。 */
-export function easing(numbers) {
+/** 把弹簧变成 CSS 的动作曲线：{ curve, ms }。`v`：开始时就有多快，每秒走完全程的几倍；再快也不冲过头。
+    浏览器不认识就没有，用样式里写的。 */
+export function easing(numbers, v = 0) {
   const s = spring(numbers);
   s.to = 1;
+  s.v = clamp(v, -numbers[0], numbers[0]);
   const points = [0];
   while (points.length < 60 && !s.still(.004)) {
     s.step(1 / 60);

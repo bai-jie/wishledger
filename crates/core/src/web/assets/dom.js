@@ -347,20 +347,24 @@ export function dismissable(d) {
       e.stopPropagation();
     } else if (outside && e.detail > 0) d.close();
   }, true);
-  pull(d, () => d, () => {
+  pull(d, () => d, (_, how) => {
+    // 从松手的地方，照松手时的速度接着往下
+    if (moving()) [d.style.transitionDuration, d.style.transitionTimingFunction] = [`${how.duration}ms`, how.easing];
     d.style.transform = "";
     d.close();
   });
 }
+/** 关掉了的，等它退下去再拿掉；这时还看得见，但已经点不到。 */
+export async function sink(d) {
+  d.inert = true;
+  await Promise.allSettled(d.getAnimations().map((a) => a.finished));
+  d.remove();
+}
 /** 弹出对话框，关掉后调用 `closed`。手机上从底部升起。 */
 export function raise(d, closed) {
-  const sheet = small();
   d.addEventListener("close", () => {
     closed?.();
-    if (!sheet || !moving()) return d.remove();
-    // 退下去的时候还看得见，但已经点不到
-    d.inert = true;
-    setTimeout(() => d.remove(), 240);
+    sink(d);
   });
   dismissable(d);
   document.body.append(d);

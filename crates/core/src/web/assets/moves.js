@@ -354,7 +354,7 @@ const did = {
   async cancel() {
     const mine = hand;
     if (!mine || mine.out) return;
-    if (mine.sheet) await glide(mine.sheet, "none", 160);
+    if (mine.sheet) await glide(mine.sheet, "none", { duration: 160 });
     else if (mine.beside) await finish(mine, 0, 160);
     else if (mine.pull) await picture(mine, [{ transform: pulled(mine.p) }, { transform: "none" }], { ...sheet, duration: 160 }).finished.catch(() => {});
     if (hand === mine && !mine.out) drop();
