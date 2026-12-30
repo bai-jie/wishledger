@@ -179,7 +179,7 @@ fn watch(network: &dyn Network, peer: &Peer, there: &There, time: Duration) {
             Ok(_) => {
                 times.push(t.elapsed());
                 if let Some(since) = failed.take() {
-                    let gone = t.duration_since(since).as_secs_f64();
+                    let gone = since.elapsed().as_secs_f64();
                     println!("{at} 又连上了，断了 {gone:.1} 秒");
                 }
                 let now = way(network, there);
