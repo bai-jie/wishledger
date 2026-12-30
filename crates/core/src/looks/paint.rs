@@ -554,6 +554,13 @@ mod tests {
                             // 出错、普通的字也写在底上
                             assert!(readable(on, &[t.ink, t.muted]), "{on}");
                         }
+                        // 第二档的页面也显示代码：分享、收到的、让模型修
+                        for on in [t.bg, t.surface, t.sunken, t.line] {
+                            for word in ["keyword", "string", "number", "comment", "name"] {
+                                let c = c(&format!("code-{word}")).contrast(on);
+                                assert!(c >= ENOUGH, "代码的 {word} 在 {on} 上只有 {c:.2}");
+                            }
+                        }
                         // 标出来的原文，底是固定的
                         for on in ["warn-soft", "add", "del", "accent-soft"] {
                             assert!(t.ink.contrast(c(on)) >= ENOUGH, "字在 {on} 上");
