@@ -428,7 +428,16 @@ let timer;
 export function toast(text) {
   const box = document.getElementById("notice");
   clearTimeout(timer);
+  // 和应用里做完一步的那一行（view.js）在同一个地方：后来的整条换掉先来的；要用户说知道了的不能换，让到它上面
+  document.querySelector(".ui-result > .brief")?.remove();
+  const told = document.querySelector(".ui-result > .ui-told");
+  box.style.bottom = told ? `${Math.max(0, innerHeight - told.getBoundingClientRect().top) + 8}px` : "";
   fill(box, h("p", {}, text));
   feel("done");
   timer = setTimeout(() => fill(box), 6000);
+}
+/** 同一个地方要说别的了。 */
+export function hush() {
+  clearTimeout(timer);
+  fill(document.getElementById("notice"));
 }

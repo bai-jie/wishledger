@@ -412,9 +412,11 @@ impl System {
             }
             Command::ImportApp { file } => Response::Imported(Box::new(c.import_app(file)?)),
             Command::Trigger { app } => Response::Triggered(Box::new(c.trigger(&app, parent)?)),
-            Command::AppView { app, preview } => {
-                Response::AppView(Box::new(c.app_view(&app, preview)?))
-            }
+            Command::AppView {
+                app,
+                preview,
+                search,
+            } => Response::AppView(Box::new(c.app_view(&app, preview, search.as_deref())?)),
             Command::AppPicture {
                 app,
                 drawing,
@@ -1186,7 +1188,7 @@ impl Core {
         }
         self.check_file_access(&loaded.manifest)?;
         // 画不出来就没有看过
-        self.app_view(app, true)?;
+        self.app_view(app, true, None)?;
         let Ok(_guard) = self.locks.acquire(&loaded.actor_id(), self.new_chain()) else {
             return Err(not_ready("应用正忙"));
         };

@@ -497,6 +497,10 @@ types! {
         /// 倒过来列。键以日期开头时，就是新的在前
         #[serde(default)]
         descending: bool,
+        /// 只列值里有这些字的：几个词用空格隔开，每个都要有，不分大小写。只看值里的文字和数，不看字段名和键。比全部列出来自己找快得多
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        contains: Option<String>,
     }
     StateItem {
         /// 键

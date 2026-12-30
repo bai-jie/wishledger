@@ -72,7 +72,7 @@ impl Core {
         let mut _guard = None;
         if one_step {
             // 画不出来就没有看过
-            self.app_view(app, true)?;
+            self.app_view(app, true, None)?;
             let lock = self.locks.acquire(&loaded.actor_id(), self.new_chain());
             _guard = Some(lock.map_err(|_| not_ready("应用正忙"))?);
         }

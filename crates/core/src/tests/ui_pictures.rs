@@ -263,6 +263,7 @@ fn nothing_to_fetch_before_it_is_enabled() {
     let c = Command::AppView {
         app: "p".into(),
         preview: true,
+        search: None,
     };
     let Response::AppView(v) = e.run(c) else {
         panic!()

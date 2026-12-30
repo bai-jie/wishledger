@@ -72,7 +72,7 @@ pub struct UiAction {
     /// 部件里写的 `data`，没写是 null
     pub data: Value,
     /// 表单里填的，都是文字，没填的是空文字；开关是 "true" 或 "false"，多选的一行一个；
-    /// 勾选框是 `checked`："true" 或 "false"，勾选之后的样子
+    /// 勾选框是 `checked`："true" 或 "false"，勾选之后的样子；换先后是 `order` 和 `key`，见 `list` 的 `reorder`
     pub values: BTreeMap<String, String>,
 }
 
@@ -419,6 +419,15 @@ pub enum View {
         /// 只包住要搜的那几个列表，条目少时不显示
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         search: bool,
+        /// 代替 `search`：存下的比界面上放得下的多时，也能搜到没显示出来的。用户在搜什么会交给 `view` 的
+        /// `context.search`，这时里面只放找到的，如用 `state.list` 的 `contains` 找；整个界面最多一处。
+        /// 里面还可以有写了 `search` 的，那里只剩按类别筛
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        search_all: bool,
+        /// 界面开着时，到这个时刻再画一次，如倒计时结束、过了零点；是 `time.now` 那样的毫秒数，
+        /// 只能写在最外面的 column 上。不会通知，也不运行 `act`；接连几次至少隔 10 秒
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        redraw_at: Option<i64>,
         children: Vec<View>,
     },
     Row {
@@ -494,6 +503,10 @@ pub enum View {
         items: Vec<ListItem>,
         /// 一条都没有时显示的话
         empty: String,
+        /// 写了就能拖着换先后，排好后做这个操作：`values.order` 是全部条目新的先后，一行一个 `key`；
+        /// `values.key` 是挪动的那一条。先后由应用自己存，存一份 `key` 的数组就够
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reorder: Option<Action>,
     },
     Button {
         label: String,
@@ -617,6 +630,7 @@ pub fn check(v: &Value) -> Result<View, String> {
         main: false,
         popped: false,
         searching: false,
+        searched: false,
     };
     w.node(v, "界面", 1)?;
     serde_json::from_value(v.clone()).map_err(|e| format!("界面不合格：{e}"))
@@ -636,6 +650,8 @@ struct Walk {
     popped: bool,
     /// 在能搜索的 column 里
     searching: bool,
+    /// 已经有能搜全部的 column
+    searched: bool,
 }
 
 fn label(at: &str, what: &str, s: &str, max: usize) -> Result<(), String> {
@@ -940,7 +956,19 @@ impl Walk {
             _ => "children",
         };
         match shallow::<View>(o, &[nested], at)? {
-            View::Column { glance, search, .. } => {
+            View::Column {
+                glance,
+                search,
+                search_all,
+                redraw_at,
+                ..
+            } => {
+                if redraw_at.is_some() && self.nodes > 1 {
+                    return Err(format!("{at} 的 redraw_at 只能写在最外面的 column 上"));
+                }
+                if search_all && std::mem::replace(&mut self.searched, true) {
+                    return Err(format!("{at}：整个界面只能有一处 search_all"));
+                }
                 if let Some(g) = glance {
                     if self.nodes > 1 {
                         return Err(format!("{at} 的 glance 只能写在最外面的 column 上"));
@@ -956,9 +984,14 @@ impl Walk {
                         return Err(format!("{at} 的 glance 里 mini 和 todos 只能写一样"));
                     }
                 }
-                if search && std::mem::replace(&mut self.searching, true) {
-                    return Err(format!("{at}：写了 search 的 column 里面不能再写 search"));
+                if search && search_all {
+                    return Err(format!("{at} 的 search 和 search_all 只能写一样"));
                 }
+                // 能搜全部的里面可以有：那里只用来按类别筛
+                if (search || search_all) && self.searching {
+                    return Err(format!("{at}：写了 search 的 column 里面不能再有能搜索的"));
+                }
+                self.searching |= search;
                 self.nodes(array(o, nested), at, level + 1)?;
                 if search {
                     self.searching = false;
@@ -1045,8 +1078,18 @@ impl Walk {
                 self.parts(text.split('\n').count())?;
             }
             View::List {
-                title, note, empty, ..
+                title,
+                note,
+                empty,
+                reorder,
+                ..
             } => {
+                if let Some(a) = &reorder {
+                    check_action(at, a)?;
+                    if self.popped {
+                        return Err(format!("{at}：弹出的内容里，列表不能写 reorder"));
+                    }
+                }
                 line(at, "title", &title.unwrap_or_default(), 200)?;
                 line(at, "note", &note.unwrap_or_default(), 200)?;
                 line(at, "empty", &empty, MAX_LINE)?;
@@ -1057,6 +1100,9 @@ impl Walk {
                     label(&at, "key", &item.key, 200)?;
                     if !keys.insert(item.key.clone()) {
                         return Err(format!("{at} 的 key 和前面的重复：{}", item.key));
+                    }
+                    if reorder.is_some() && item.key.contains('\n') {
+                        return Err(format!("{at} 的 key 里有换行，列表就不能写 reorder"));
                     }
                     let (children, detail) = (array(&o, "children"), array(&o, "detail"));
                     let title = item.title.as_deref().unwrap_or_default();
@@ -1391,8 +1437,12 @@ pub struct Found<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum FoundKind<'a> {
     Button,
-    Checkbox { checked: bool },
+    Checkbox {
+        checked: bool,
+    },
     Form(&'a [Field]),
+    /// 换先后：现在的先后
+    Order(Vec<&'a str>),
 }
 
 impl View {
@@ -1421,6 +1471,13 @@ impl View {
             }
             _ => {}
         }
+    }
+
+    /// 有没有能搜到没显示出来的地方。
+    pub fn searches_all(&self) -> bool {
+        let mut found = false;
+        self.visit(&mut |v| found |= matches!(v, View::Column { search_all, .. } if *search_all));
+        found
     }
 
     pub fn glance(&self) -> Option<&Glance> {
@@ -1478,6 +1535,7 @@ impl View {
                 note,
                 items,
                 empty,
+                ..
             } => {
                 out.extend(title.iter().chain(note).cloned());
                 if items.is_empty() {
@@ -1591,7 +1649,11 @@ impl View {
                     submit,
                     action,
                 } => found(action, submit, FoundKind::Form(fields)),
-                View::List { items, .. } => {
+                View::List { items, reorder, .. } => {
+                    if let (Some(a), true) = (reorder, items.len() > 1) {
+                        let keys = items.iter().map(|i| i.key.as_str()).collect();
+                        found(a, "换先后", FoundKind::Order(keys));
+                    }
                     for i in items {
                         if let (Some(a), Some(t)) = (&i.action, &i.title) {
                             found(a, t, FoundKind::Button);
@@ -1727,7 +1789,7 @@ mod tests {
             ),
             (
                 json!({"type": "column", "search": true, "children": [{"type": "column", "search": true, "children": []}]}),
-                "里面不能再写 search",
+                "不能再有能搜索的",
             ),
             (
                 json!({"type": "tabs", "start": "三月", "tabs": [{"label": "一月", "children": []}, {"label": "二月", "children": []}]}),
@@ -1859,7 +1921,32 @@ mod tests {
         let item = |i: Value| json!({"type": "list", "empty": "无", "items": [i]});
         let days = |d: Value| json!({"type": "calendar", "month": "2026-12", "days": [d]});
         let image = |path: &str| json!({"type": "image", "path": path, "alt": "收据"});
+        let order = |i: Value| json!({"type": "list", "empty": "无", "items": [i], "reorder": act});
+        let column = |c: Value| json!({"type": "column", "search_all": true, "children": [c]});
+        let plain = json!({"type": "column", "search": true, "children": []});
+        assert!(check(&column(plain)).is_ok(), "里面的只用来按类别筛");
         for (v, why) in [
+            (order(json!({"key": "a\nb", "title": "t"})), "key 里有换行"),
+            (
+                json!({"type": "popup", "label": "开", "children": [order(json!({"key": "a", "title": "t"}))]}),
+                "不能写 reorder",
+            ),
+            (
+                column(column(json!({"type": "text", "text": "x"}))),
+                "只能有一处",
+            ),
+            (
+                json!({"type": "column", "search": true, "children": [column(json!({"type": "text", "text": "x"}))]}),
+                "不能再有能搜索的",
+            ),
+            (
+                json!({"type": "column", "search": true, "search_all": true, "children": []}),
+                "只能写一样",
+            ),
+            (
+                json!({"type": "row", "children": [{"type": "column", "redraw_at": 1, "children": []}]}),
+                "最外面",
+            ),
             (image("https://example.com/a.png"), "不能写网址"),
             (image("data:image/png;base64,AAAA"), "不能写网址"),
             (image("收据/a.png"), "绝对路径"),

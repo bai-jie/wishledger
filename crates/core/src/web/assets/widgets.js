@@ -4,10 +4,10 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
-import { dismissable, escape, fill, h } from "/dom.js";
+import { dismissable, escape, feel, fill, h } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
-import { moving, slide, small } from "/touch.js";
+import { carry, moving, slide, small } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -20,6 +20,10 @@ const PICTURED = 24;
 const EXTRAS = 3;
 /** 能搜索的列表，一共有这么多条才显示搜索框。 */
 const SEARCH = 8;
+/** 用键盘、按钮连着挪几下，停多久才交给应用。 */
+const SETTLED = 700;
+/** 核心只看搜索的字的前面这么多。 */
+const WORDS = 100;
 /** 环形图最多分几块，其余并成“其他”。 */
 const SLICES = 6;
 const SLICE_COLORS = ["orange", "blue", "purple", "teal", "pink", "amber", "green"];
@@ -208,13 +212,17 @@ const listed = (v) => (v.type === "list" ? v.items : [...(v.children ?? []), ...
 function sift(v, fits) {
   if (v.type === "list") {
     const items = v.items.filter(fits);
-    return items.length > 0 ? { ...v, items, note: undefined } : null;
+    // 只看得到一部分，不能换先后
+    return items.length > 0 ? { ...v, items, note: undefined, reorder: undefined } : null;
   }
   if (v.type === "tabs") return { ...v, tabs: v.tabs.map((t) => ({ ...t, children: t.children.map((c) => sift(c, fits)).filter(Boolean) })) };
   if (!v.children || listed(v).length === 0) return v;
   const children = v.children.map((c) => sift(c, fits)).filter(Boolean);
   return children.some((c) => listed(c).length > 0) ? { ...v, children, collapsed: undefined } : null;
 }
+
+/** 里面有没有自己能按类别筛的。 */
+const hasFinder = (v) => [...(v.children ?? []), ...(v.tabs ?? []).flatMap((t) => t.children)].some((c) => c.search || hasFinder(c));
 
 const valuesOf = (p) => [p.value].flat();
 let gradients = 0;
@@ -416,9 +424,10 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
 /**
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
+ * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
  * `onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
@@ -429,6 +438,14 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const finds = new Map();
   /** 哪一条滑开着，露出多宽 */
   let slid = null;
+  /** 用户排的先后：哪个列表 → { order 全部的 key, id 挪动的, action, label, sent 交给应用了 }。应用画出新的以前先照它画 */
+  const orders = new Map();
+  /** 正拿着一条，先不重画 */
+  let carrying = false;
+  /** 点开了哪一条的“往上移、往下移” */
+  let nudging = null;
+  /** 在能搜全部的 column 里，那里的词由外面管 */
+  let around = false;
   /** 弹出了哪一个；画的时候找到它，内容放在 `sheet` */
   let up = null;
   let sheet = null;
@@ -451,11 +468,25 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   /** 弹出的面板，每次弹出是新的一个；`told` 里放结果，见 view.js */
   let dialog = null;
   const told = h("div", { class: "ui-sheet-told" });
+  const spoken = h("p", { class: "vh", role: "status" });
   const root = h("section", { class: "app-ui", tabindex: "-1" },
-    h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over);
+    h("p", { class: "app-ui-note guard" }, "以下内容由这个应用提供"), body, over, spoken);
   slide(body, (e) => e.closest(".ui-item.slides"), (row, width) => {
     slid = width > 0 ? { key: noteOf(row).slide, width } : null;
     again();
+  });
+  const settled = carry(body, (e) => {
+    if (slid || e.closest("input, textarea, select, .ui-check, .ui-more, .ui-swipe, .ui-nudge")) return null;
+    const row = e.closest(".ui-item.moves");
+    return row && !row.closest("[inert]") ? row : null;
+  }, () => {
+    carrying = true;
+    feel("hold");
+  }, (row, to) => {
+    carrying = false;
+    if (to === undefined) return again();
+    feel("pick");
+    noteOf(row).move(to);
   });
   // 有一条滑开着时，点别处只是合上
   root.addEventListener("click", (e) => {
@@ -491,7 +522,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   function widget(v, at) {
     switch (v.type) {
-      case "column": return v.search ? finder(v, at) : h("div", { class: "ui-column" }, each(v.children, at));
+      case "column": return v.search || v.search_all ? finder(v, at) : h("div", { class: "ui-column" }, each(v.children, at));
       case "row": return h("div", { class: "ui-row" }, each(v.children, at));
       case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
@@ -516,34 +547,50 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   // ---------- 搜索 ----------
 
-  /** 一块能搜索的：直接在这里筛，不运行应用。 */
+  /** 放得下的都在这里：直接筛，不运行应用。写了 search_all 的由应用找，这里只管问和说找到几条。 */
   function finder(v, at) {
     const key = local("search", at);
     const all = listed(v);
+    const far = v.search_all;
     const now = finds.get(key) ?? { words: "", kind: "" };
     const set = (more) => finds.set(key, { ...now, ...finds.get(key), ...more });
     const kinds = new Map(all.filter((i) => i.category).map((i) => [i.category, i]));
     const kind = kinds.has(now.kind) ? now.kind : "";
     const words = now.words.toLowerCase().split(/\s+/).filter(Boolean);
-    if (all.length < SEARCH && !now.words && !kind) return h("div", { class: "ui-column" }, each(v.children, at));
-    const found = words.length > 0 || kind;
-    const fits = (i) => (!kind || i.category === kind) && words.every((w) => wordsOf(i).includes(w));
+    const inner = () => {
+      const outer = around;
+      around ||= far;
+      try {
+        return each(found ? v.children.map((c) => sift(c, fits)).filter(Boolean) : v.children, at);
+      } finally {
+        around = outer;
+      }
+    };
+    const found = (words.length > 0 && !far) || kind;
+    const fits = (i) => (!kind || i.category === kind) && (far || words.every((w) => wordsOf(i).includes(w)));
+    if ((far && !look) || (around && kinds.size < 2) || (all.length < SEARCH && !now.words && !kind)) return h("div", { class: "ui-column" }, inner());
+    // 应用画的是不是正在搜的这些
+    const asked = [...now.words.split(/\s+/).filter(Boolean).join(" ")].slice(0, WORDS).join("");
+    const waits = far && asked.trim() !== (info.search ?? "").trim();
+    const typed = (e) => { set({ words: e.currentTarget.value }); if (far) look(e.currentTarget.value, !e.currentTarget.value); again(); };
+    const picks = kinds.size > 1 && !(far && hasFinder(v));
     const pill_ = (name, i) => note(el("button", { type: "button", "aria-pressed": String(kind === name), onclick: () => { set({ kind: name }); again(); } }, i && glyph(i.icon, i.color), name || "全部"), { spot: `${key}/${name}`, key: name });
     const clear = () => {
       finds.delete(key);
+      if (far) look("", true);
       again();
       find(root, key)?.focus();
     };
     return h("div", { class: "ui-column" }, note(h("div", { class: "ui-find", role: "search" },
-      h("label", {}, icon("search"), note(el("input", {
+      !around && h("label", {}, icon("search"), note(el("input", {
         type: "search", name: "ui-search", "aria-label": "搜索", placeholder: "搜索", autocomplete: "off", enterkeyhint: "search", value: now.words,
         // 拼音还没选好字时先不筛
-        oninput: (e) => { set({ words: e.currentTarget.value }); if (!e.isComposing) again(); },
-        oncompositionend: (e) => { set({ words: e.currentTarget.value }); again(); },
+        oninput: (e) => { if (e.isComposing) set({ words: e.currentTarget.value }); else typed(e); },
+        oncompositionend: typed,
       }), { spot: key }), now.words && el("button", { type: "button", class: "ui-more", "aria-label": "清空搜索", onclick: clear }, icon("close"))),
-      kinds.size > 1 && h("div", { class: "ui-pills", role: "group", "aria-label": "只看哪一类" }, pill_(""), [...kinds].map(([name, i]) => pill_(name, i))),
-      h("p", { class: "ui-found", role: "status" }, found && (all.some(fits) ? `找到 ${all.filter(fits).length} 条` : "没有找到"))), { key }),
-    each(found ? v.children.map((c) => sift(c, fits)).filter(Boolean) : v.children, at));
+      picks && h("div", { class: "ui-pills", role: "group", "aria-label": "只看哪一类" }, pill_(""), [...kinds].map(([name, i]) => pill_(name, i))),
+      h("p", { class: "ui-found", role: "status" }, waits ? "正在找…" : (found || words.length > 0) && (all.some(fits) ? `找到 ${all.filter(fits).length} 条` : "没有找到"))), { key }),
+    inner());
   }
 
   // ---------- 图片 ----------
@@ -678,7 +725,76 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     }, q.icon && appIcon(q.icon), h("span", {}, q.label)), at, q.action, q.label, q.style === "danger"), { spot: slides ? `s${key}` : key, key });
   }
 
-  function row(i, at, all) {
+  // ---------- 换先后 ----------
+
+  const orderKey = (v, at) => `o${local("order", at, keyOf(v.reorder))}`;
+  /** 照用户刚排的；应用那边的条目变了就不照了。 */
+  function arranged(v, key) {
+    const want = orders.get(key)?.order;
+    if (want?.length !== v.items.length) return v.items;
+    const known = new Map(v.items.map((i) => [i.key, i]));
+    const all = want.map((k) => known.get(k));
+    return all.every(Boolean) ? all : v.items;
+  }
+
+  /** 把第 `from` 条挪到第 `to` 条的地方。`soon`：可能还要接着挪，等一下再交给应用。 */
+  function move(v, key, all, from, to, soon) {
+    if (to < 0 || to >= all.length || !act || !enabled()) return again();
+    const order = all.map((i) => i.key);
+    order.splice(to, 0, ...order.splice(from, 1));
+    const i = all[from];
+    const name = short(i.title ?? i.children?.find((c) => c.label)?.label ?? "这一条", 20);
+    clearTimeout(orders.get(key)?.timer);
+    const mine = { order, id: i.key, action: v.reorder, label: `挪动：${name}` };
+    orders.set(key, mine);
+    again();
+    fill(spoken, `${name}，现在是第 ${to + 1} 个，共 ${all.length} 个`);
+    if (soon) mine.timer = setTimeout(() => send(key), SETTLED);
+    else send(key);
+  }
+  function send(key) {
+    const o = orders.get(key);
+    if (!o || o.sent) return;
+    clearTimeout(o.timer);
+    if (busy.has(key)) {
+      o.timer = setTimeout(() => send(key), 200);
+      return;
+    }
+    o.sent = true;
+    act(o.action, { key: o.id, order: o.order.join("\n") }, o.label, key);
+  }
+
+  /** 一条的把手：拖它，或用方向键、点开后的两个按钮挪。手机上看不见，读屏找得到。 */
+  function grip(i, n, count, shift) {
+    const spot = local("grip");
+    const name = i.title ?? "这一条";
+    const go = (to, from) => {
+      if (to < 0 || to >= count) return;
+      shift(to, true);
+      // 元素挪了地方会丢焦点
+      find(root, from)?.focus();
+    };
+    const by = (step, says, picture) => {
+      const mine = `${spot}${step}`;
+      const stop = n + step < 0 || n + step >= count;
+      return note(place(el("button", { type: "button", class: "ui-more", "aria-label": says, "aria-disabled": String(stop), onclick: () => go(n + step, mine) }, icon(picture)), says, { name: spot }, says), { spot: mine });
+    };
+    return {
+      handle: note(place(el("button", {
+        type: "button", class: "ui-grip", "aria-label": `挪动“${name}”`, title: "拖着换先后，也可以用上下方向键", "aria-expanded": String(nudging === spot),
+        onclick: () => { nudging = nudging === spot ? null : spot; again(); },
+        onkeydown: (e) => {
+          const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+          if (!step) return;
+          e.preventDefault();
+          go(n + step, spot);
+        },
+      }, icon("grip")), "", { name: spot }, "挪动"), { spot }),
+      nudge: nudging === spot && h("div", { class: "ui-nudge", role: "group", "aria-label": `挪动“${name}”` }, by(-1, "往上移", "up"), by(1, "往下移", "down")),
+    };
+  }
+
+  function row(i, at, all, hold) {
     const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
     const main = i.title !== undefined && [
@@ -705,22 +821,26 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const more = (quick || !main) && !(main && detail) && (quick || detail)
       && note(el("button", { type: "button", class: "ui-more", "aria-label": "更多", "aria-haspopup": "dialog", onclick: () => open(key) }, icon("more")), { spot: key });
     const drawn = each(kids, at);
-    const line = h("div", { class: ["ui-line", main && "titled", task && "task"].filter(Boolean).join(" ") }, task && drawn.shift(), hit, drawn, more,
+    const held = hold && grip(i, hold.n, hold.count, hold.shift);
+    const line = h("div", { class: ["ui-line", main && "titled", task && "task"].filter(Boolean).join(" ") }, task && drawn.shift(), hit, drawn, more, held?.nudge, held?.handle,
       // 同样的操作在“更多”或点开后也有，读屏和键盘用那里的
       quick && h("div", { class: "ui-swipe", "aria-hidden": "true" }, i.quick.map((q) => handy(q, at, true))));
     if (slid?.key === key) styled(line, { transform: `translateX(${-slid.width}px)` });
-    return note(h("li", { class: ["ui-item", quick && "slides", task && !i.icon && i.color && hue(i.color)].filter(Boolean).join(" ") }, line,
-      progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini)), { slide: key });
+    return note(h("li", { class: ["ui-item", quick && "slides", hold && "moves", task && !i.icon && i.color && hue(i.color)].filter(Boolean).join(" ") }, line,
+      progress(i.progress, i.title ?? ""), i.mini?.kind === "days" && mini(i.mini)), { slide: key, move: hold?.shift });
   }
 
   function items(v, at) {
     const head = (v.title || v.note) && h("div", { class: "ui-head" }, h("span", {}, v.title), v.note && h("span", {}, v.note));
     if (v.items.length === 0) return h("div", { class: "ui-group" }, head, blank(v.empty, appIcon(info.icon)));
     const key = local("list", at);
-    const images = v.items.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
+    const order = v.reorder && v.items.length > 1 && !inSheet && act && enabled() && orderKey(v, at);
+    const sorted = order ? arranged(v, order) : v.items;
+    const hold = (n) => order && { n, count: sorted.length, shift: (to, soon) => move(v, order, sorted, n, to, soon) };
+    const images = sorted.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
     const all = opened.has(key) || v.items.length <= FIRST;
     return h("div", { class: "ui-group" }, head,
-      h("ul", { class: "ui-list" }, (all ? v.items : v.items.slice(0, FIRST)).map((i) => inside(i.key, () => note(row(i, `${at}/`, images), { key: i.key })))),
+      h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, FIRST)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
       !all && note(el("button", { type: "button", class: "link", onclick: (e) => {
         const list = e.currentTarget.previousElementSibling;
         opened.add(key);
@@ -1019,6 +1139,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   new ResizeObserver(() => soon()).observe(root);
 
   function again() {
+    // 放下以后会再画
+    if (carrying) return;
     sheet = null;
     floating = null;
     sheetForms = new Set();
@@ -1074,6 +1196,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     root,
     draw(next) {
       info = next;
+      // 应用做完了，以它画的为准
+      for (const [key, o] of orders) if (o.sent && !busy.has(key)) orders.delete(key);
       root.className = `app-ui ${next.color ? hue(next.color) : ""}`;
       root.setAttribute("aria-label", next.name ? `应用“${escape(next.name)}”的界面` : "应用的界面");
       again();
@@ -1086,6 +1210,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     renew: pics.renew,
     /** 不再显示了：放掉图片。 */
     stop() {
+      settled();
+      for (const key of orders.keys()) send(key);
       pics.stop();
       drawn.stop();
     },

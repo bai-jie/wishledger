@@ -58,6 +58,16 @@ pub(crate) fn not_in_view(capability: &str) -> RequestError {
     RequestError::new(ErrorCode::Denied, m)
 }
 
+/// 搜的字最多多长。
+const MAX_SEARCH: usize = 100;
+
+/// 用户在搜的字，去掉多余的空格；没有字就是没有在搜。
+pub(crate) fn searched(words: &str) -> Option<String> {
+    let all: Vec<_> = words.split_whitespace().collect();
+    let s: String = all.join(" ").chars().take(MAX_SEARCH).collect();
+    (!s.is_empty()).then_some(s)
+}
+
 /// 在沙箱里运行 `view`，得到检查过的界面。
 pub(crate) fn draw(
     helper: Option<&crate::helper::Helper>,
@@ -208,8 +218,13 @@ impl Core {
         self.load(app, config).map_err(invalid)
     }
 
-    /// 画出应用的界面。`preview`：看待启用的版本，见 `to_look_at`。
-    pub(crate) fn app_view(&self, app: &str, preview: bool) -> CommandResult<AppView> {
+    /// 画出应用的界面。`preview`：看待启用的版本，见 `to_look_at`；`search`：用户正在搜的字。
+    pub(crate) fn app_view(
+        &self,
+        app: &str,
+        preview: bool,
+        search: Option<&str>,
+    ) -> CommandResult<AppView> {
         let row = self.known(app)?;
         let loaded = self.shown_version(app, preview)?;
         if loaded.manifest.ui.is_none() {
@@ -228,7 +243,9 @@ impl Core {
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
         };
-        let mark = match preview {
+        let search = search.and_then(searched);
+        // 搜的时候画的只有找到的，首页的要点不照它改
+        let mark = match preview || search.is_some() {
             true => None,
             false => Some(self.before_glance(app, &loaded.config)?),
         };
@@ -242,6 +259,7 @@ impl Core {
                 true => vec![],
                 false => self.past_runs(app)?,
             },
+            search,
         };
         let drawn = draw(
             self.options.helper.as_ref(),

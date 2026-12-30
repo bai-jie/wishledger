@@ -68,6 +68,8 @@ pub(crate) struct World {
     runs: Vec<PastRun>,
     /// 在画布上做过的
     played: Vec<Played>,
+    /// 在搜什么
+    search: Option<String>,
 }
 
 impl World {
@@ -79,6 +81,7 @@ impl World {
             random: 0,
             runs: vec![],
             played: vec![],
+            search: None,
         }
     }
 
@@ -308,7 +311,10 @@ impl Walker<'_> {
         let time = self.time_left().ok_or_else(|| self.too_long())?;
         let time = time.min(Duration::from_secs(5));
         let s = self.stage(world, true, &[]);
-        let context = &world.seen(context);
+        let context = &Context {
+            search: world.search.clone(),
+            ..world.seen(context)
+        };
         let v = draw(self.helper, self.code, context, &s, time, self.limits);
         if self.time_left().is_none() {
             return Err(self.too_long());
@@ -472,6 +478,7 @@ impl Walker<'_> {
             settings,
             next_run: None,
             runs: vec![],
+            search: None,
         }
     }
 
@@ -575,6 +582,16 @@ impl Walker<'_> {
                     Ok(a) => Some(a),
                 };
                 acts.extend(a);
+            }
+            if let Some(words) = &s.search {
+                if s.act.is_some() || !s.canvas.is_empty() {
+                    return Err(wrong("写了 search，就不能再写 act、canvas".into()));
+                }
+                if !view.view.searches_all() {
+                    return Err(wrong("界面里没有写 search_all 的 column，不能搜".into()));
+                }
+                world.search = super::searched(words);
+                view = draw(world, &format!("{at}搜索时，"))?;
             }
             let many = acts.len();
             for (i, a) in acts.iter().enumerate() {
@@ -831,7 +848,13 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
         true => a.name.clone(),
         false => format!("{} {}", a.name, a.data),
     };
-    let Some(f) = all.iter().find(|f| f.action == act) else {
+    // 几个列表换先后用同一个操作时，看 key 是哪一个列表的
+    let fits = |f: &&Found| match &f.kind {
+        FoundKind::Order(keys) => moved(keys, values).is_some(),
+        _ => true,
+    };
+    let same = || all.iter().filter(|f| f.action == act);
+    let Some(f) = same().find(fits).or_else(|| same().next()) else {
         let mut have: Vec<_> = all.iter().map(|f| name(f.action)).collect();
         have.dedup();
         return Err(NotDone::Impossible(format!(
@@ -841,7 +864,7 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
         )));
     };
     let mut filled = values_of(f);
-    match f.kind {
+    match &f.kind {
         FoundKind::Form(fields) => {
             for (k, v) in values {
                 let field = (fields.iter().find(|x| x.name == *k))
@@ -857,6 +880,10 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
                 return Err(NotDone::Stopped(p));
             }
         }
+        FoundKind::Order(keys) if !values.is_empty() => {
+            filled = moved(keys, values)
+                .ok_or("换先后的 values 里，order 要是原来那些 key 换了一条的位置，一行一个；key 是挪动的那一条")?;
+        }
         _ if !values.is_empty() && *values != filled => {
             let p = format!("{} 不是表单，不用写 values", name(act));
             return Err(NotDone::Impossible(p));
@@ -870,10 +897,41 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
     })
 }
 
+/// 例子里写的新的先后。没写 `key` 就看出来是哪一条。
+fn moved(keys: &[&str], values: &BTreeMap<String, String>) -> Option<BTreeMap<String, String>> {
+    let order: Vec<&str> = values.get("order")?.split('\n').collect();
+    let without = |all: &[&str], k: &str| -> Vec<String> {
+        (all.iter().filter(|x| **x != k))
+            .map(|x| x.to_string())
+            .collect()
+    };
+    let one = |k: &&&str| order.contains(k) && without(keys, k) == without(&order, k);
+    let key = match values.get("key") {
+        Some(k) => keys.iter().filter(|x| *x == k).find(one)?,
+        None => keys.iter().find(one)?,
+    };
+    if order.len() != keys.len() || values.keys().any(|k| k != "order" && k != "key") {
+        return None;
+    }
+    Some(BTreeMap::from([
+        ("key".into(), key.to_string()),
+        ("order".into(), order.join("\n")),
+    ]))
+}
+
 /// 用户什么都不改时交出去的内容。
 fn values_of(f: &Found) -> BTreeMap<String, String> {
-    match f.kind {
+    match &f.kind {
         FoundKind::Button => BTreeMap::new(),
+        // 最后一条挪到最前面
+        FoundKind::Order(keys) => {
+            let (last, rest) = keys.split_last().expect("至少两条");
+            let order: Vec<_> = std::iter::once(last).chain(rest).copied().collect();
+            BTreeMap::from([
+                ("key".into(), last.to_string()),
+                ("order".into(), order.join("\n")),
+            ])
+        }
         FoundKind::Checkbox { checked } => {
             BTreeMap::from([("checked".into(), (!checked).to_string())])
         }
