@@ -4563,8 +4563,14 @@ async function looks() {
   await bar("正在预览");
   assert.ok((await core()).is_default);
   await go("#/look");
+  // 又点了一份，还没算好就说不看了：不再冒出来
+  await hold("preview_look");
+  await click("霓虹", ".look-presets", false);
+  await asked();
   await click("不看了", "#look-bar");
   await noBar();
+  await letGo();
+  assert.ok(!(await page.$("#look-bar")), "说了不看，就不再冒出来");
   await like("回到默认的", usual);
 
   // 换上，保留

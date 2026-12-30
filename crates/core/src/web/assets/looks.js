@@ -29,6 +29,9 @@ export const words = {
   nav: [["apps", "应用"], ["wish", "许愿"], ["timeline", "动态"], ["me", "我的"]],
 };
 
+/** 点过几下换外观的：看一份的回答晚到时，以后点的为准。 */
+let last = 0;
+
 let ticking;
 /** 预览或试用时，每一页都有的一条；它自己只用底色。 */
 export function bar() {
@@ -50,7 +53,7 @@ export function bar() {
   const e = h("section", { id: "look-bar", class: "guard", "aria-label": "换外观", "data-what": what },
     h("p", { role: "status" }, draft ? [h("strong", {}, "正在预览。"), "只有这个窗口里是这样，还没有换上。"]
       : [h("strong", {}, "换上了，看得清吗？"), "没有点“保留”的话，", left, "后换回去。"]),
-    h("div", { class: "buttons" }, draft
+    h("div", { class: "buttons", onclick: () => { last += 1; } }, draft
       ? [action("用这个", () => use(previewing()), { class: "primary" }), button("不看了", () => preview(undefined))]
       : [action("保留", () => endTrying(true), { class: "primary" }), action("换回去", () => endTrying(false))]));
   if (old) old.replaceWith(e);
@@ -205,8 +208,6 @@ async function main(root) {
     notes.length > 0 && h("div", { class: "look-notes" }, h("strong", {}, "为了看得清，颜色调过："), ul(notes)));
   }
 
-  /** 看过几份了：回答晚到时，以后点的为准。 */
-  let last = 0;
   function drawPresets() {
     fill(presets, h("h2", {}, "现成的"), choices(info.presets, async (p) => {
       const n = ++last;
