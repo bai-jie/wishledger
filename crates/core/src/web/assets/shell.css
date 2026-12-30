@@ -104,7 +104,7 @@
 .page-open { display: flex; flex-direction: column; min-height: 100vh; }
 .page-open > .app-head-stick { position: sticky; top: 0; z-index: 2; margin-top: calc(var(--s3) * -1); padding: var(--s3) 0 var(--s2); }
 .page-open > .app-head-stick .risk { margin-top: var(--s2); }
-[data-scrolled] .page-open > .app-head-stick { background: color-mix(in srgb, var(--bg) 94%, transparent); box-shadow: 0 .5px 0 var(--line); }
+[data-scrolled] .page-open > .app-head-stick { background: color-mix(in srgb, var(--bg) 98%, transparent); box-shadow: 0 .5px 0 var(--line); }
 .app-bar h1 { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 2px var(--s2); font-size: var(--text-bar); letter-spacing: 0; }
 .app-bar .name { overflow-wrap: anywhere; }
 .menu { position: relative; }
