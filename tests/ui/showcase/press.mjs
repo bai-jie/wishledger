@@ -108,7 +108,9 @@ export async function pressed(page, blank) {
       // 悬浮的按钮停下来会自己挪开，每次都重新量；截图时也不能变窗口的大小，它贴着窗口底边
       const { word, within, round, clip } = await page.evaluate(press, i);
       if (clip.width < 1 || clip.height < 1) break;
-      const shot = () => page.screenshot({ clip, encoding: "base64", captureBeyondViewport: false });
+      // 量的是窗口里的位置，截图要的是整页里的
+      const [left, top] = await page.evaluate(() => [scrollX, scrollY]);
+      const shot = () => page.screenshot({ clip: { ...clip, x: clip.x + left, y: clip.y + top }, encoding: "base64", captureBeyondViewport: false });
       const before = await shot();
       await page.evaluate(touch, i, "touchstart");
       await page.evaluate(settle);
