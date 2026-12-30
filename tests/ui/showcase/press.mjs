@@ -24,24 +24,30 @@ function find() {
   });
 }
 
+/** 四个角各多圆：左上、右上、左下、右下。外观里“一行一块”的头尾两行，上下的角不一样。 */
+const corners = (e) => {
+  const [r, css] = [e.getBoundingClientRect(), getComputedStyle(e)];
+  return ["TopLeft", "TopRight", "BottomLeft", "BottomRight"].map((c) => Math.min(parseFloat(css[`border${c}Radius`]) || 0, r.width / 2, r.height / 2));
+};
+
 /** 按住第 i 个；回答截哪一块、底色最多能到哪里。 */
 function press(i) {
   const e = pressable[i];
   const shape = (x) => {
     const r = x.getBoundingClientRect();
-    return { x: r.x, y: r.y, w: r.width, h: r.height, r: Math.min(parseFloat(getComputedStyle(x).borderTopLeftRadius) || 0, r.width / 2, r.height / 2) };
+    return { x: r.x, y: r.y, w: r.width, h: r.height, r: corners(x) };
   };
   const word = `“${(e.innerText || e.ariaLabel || "").trim().replace(/\s+/g, " ").slice(0, 16)}”（${e.tagName.toLowerCase()}.${String(e.className).split(" ")[0]}）`;
   let card = e.parentElement;
   while (card !== document.body && !(parseFloat(getComputedStyle(card).borderTopLeftRadius) > 0)) card = card.parentElement;
   const within = [];
   const own = shape(e);
-  if (own.r > 0) within.push(own);
+  if (Math.max(...own.r) > 0) within.push(own);
   if (card !== document.body) within.push(shape(card));
-  else if (!own.r) within.push({ x: own.x, y: own.y, w: own.w, h: own.h, r: 0 });
+  else if (within.length === 0) within.push(own);
   const all = within.at(-1);
   const x = Math.max(0, Math.floor(all.x) - 20), y = Math.max(0, Math.floor(all.y) - 20);
-  return { word, within, clip: { x, y, width: Math.min(innerWidth, Math.ceil(all.x + all.w) + 20) - x, height: Math.min(innerHeight, Math.ceil(all.y + all.h) + 20) - y } };
+  return { word, within, round: Math.max(...own.r) > 0, clip: { x, y, width: Math.min(innerWidth, Math.ceil(all.x + all.w) + 20) - x, height: Math.min(innerHeight, Math.ceil(all.y + all.h) + 20) - y } };
 }
 function touch(i, type) {
   const e = pressable[i];
@@ -69,8 +75,9 @@ async function compare(before, after, clip, within) {
     changed += 1;
     const x = clip.x + (i / 4) % a.width + .5, y = clip.y + Math.floor(i / 4 / a.width) + .5;
     const inside = within.every((s) => {
-      const dx = Math.abs(x - s.x - s.w / 2) - (s.w / 2 - s.r), dy = Math.abs(y - s.y - s.h / 2) - (s.h / 2 - s.r);
-      return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) <= s.r + 2;
+      const cx = x - s.x - s.w / 2, cy = y - s.y - s.h / 2, r = s.r[(cy > 0 ? 2 : 0) + (cx > 0 ? 1 : 0)];
+      const dx = Math.abs(cx) - (s.w / 2 - r), dy = Math.abs(cy) - (s.h / 2 - r);
+      return Math.hypot(Math.max(dx, 0), Math.max(dy, 0)) <= r + 2;
     });
     if (!inside) { out += 1; where ||= `${Math.round(x)}, ${Math.round(y)}`; }
   }
@@ -90,12 +97,13 @@ export async function pressed(page, blank) {
     if (!window.pressing) (await import("/phone.js")).press();
     window.pressing = true;
   });
+  await page.evaluate(`window.corners = ${corners}`);
   await page.evaluate(settle);
   const kinds = await page.evaluate(find);
   for (const [i, kind] of kinds.entries()) {
     if (done.has(kind)) continue;
     done.add(kind);
-    const { word, within, clip } = await page.evaluate(press, i);
+    const { word, within, round, clip } = await page.evaluate(press, i);
     if (clip.width < 1 || clip.height < 1) continue;
     const shot = () => page.screenshot({ clip, encoding: "base64" });
     // 页面自己可能正好在变（按钮过一会儿才能点），再试一次还这样才算
@@ -104,6 +112,9 @@ export async function pressed(page, blank) {
       await page.evaluate(touch, i, "touchstart");
       await page.evaluate(settle);
       const after = await shot();
+      // 外观里按下会变方的，照变了以后的形状
+      const now = await page.evaluate((i) => corners(pressable[i]), i);
+      if (round) within[0].r = within[0].r.map((r, k) => Math.min(r, now[k]));
       await page.evaluate(touch, i, "touchcancel");
       await new Promise((r) => setTimeout(r, 110));
       await page.evaluate(settle);
