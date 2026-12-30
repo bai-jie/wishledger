@@ -1,6 +1,6 @@
 {
   "id": "tidy-downloads",
-  "version": 1,
+  "version": 2,
   "name": "整理下载文件夹",
   "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动",
   "icon": "download",
