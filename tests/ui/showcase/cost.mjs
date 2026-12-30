@@ -1,5 +1,5 @@
 // 在容器里运行，由 showcase.py --cost 启动：滚动、换页、拖面板时，浏览器为每一帧做了多少事。
-// 只能同一台机器、机器空着时比改之前和改之后；忙的时候数字不可靠，所以不算进测试过没过。
+// 时间是处理器真正花在它上面的，被别的程序抢走的不算；但机器忙时画出来的帧会少，仍要在同一台、空着的机器上比改之前和改之后，不算进测试过没过。
 // 放慢的只有页面的主线程（脚本、样式、排版、绘制、提交）；合成、栅格、上屏在别的线程，没有显卡时由处理器做，手机上由显卡做。
 import fs from "node:fs";
 import { launch } from "/ui/browsers.mjs";
@@ -105,7 +105,9 @@ function read(events) {
   const calls = events.filter((e) => e.name === "FunctionCall" && thread(e) === "CrRendererMain");
   const pid = mid(calls.map((e) => e.pid));
   const here = events.filter((e) => e.pid === pid);
-  const main = here.filter((e) => e.ph === "X" && thread(e) === "CrRendererMain").sort((a, b) => a.ts - b.ts || b.dur - a.dur);
+  // 从这里起，主线程上的时刻和长短都是这个线程自己的钟：没有轮到它时不走
+  const main = here.filter((e) => e.ph === "X" && e.tts !== undefined && thread(e) === "CrRendererMain").map((e) => ({ ...e, ts: e.tts, dur: e.tdur ?? 0 }))
+    .sort((a, b) => a.ts - b.ts || b.dur - a.dur);
   /** 每一帧到哪里为止：从上一帧做完，到这一帧提交完。 */
   const ends = main.filter((e) => e.name === "ProxyMain::BeginMainFrame").map((e) => e.ts + e.dur);
   const frames = ends.map(() => 0);
@@ -152,7 +154,7 @@ function read(events) {
   }
   close(Infinity);
 
-  const sum = (all) => all.reduce((n, e) => n + (e.dur ?? 0) / 1000, 0);
+  const sum = (all) => all.reduce((n, e) => n + (e.tdur ?? 0) / 1000, 0);
   const named = (name, from = here) => from.filter((e) => e.name === name && e.ph === "X");
   const tiles = named("RasterTask");
   const draws = named("Display::DrawAndSwap", events);
