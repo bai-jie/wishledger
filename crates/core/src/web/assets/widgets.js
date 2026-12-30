@@ -186,9 +186,9 @@ function ticks(low, high) {
 
 /** 没有内容时：图标、第一句、其余的话。占大块还是小小一行，由 `roomy` 定。 */
 function blank(words, picture) {
-  const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|$))([^]*)$/);
+  const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|[，：](?=点)|$))([^]*)$/);
   return h("div", { class: "ui-empty" }, h("span", { class: "tile" }, picture),
-    h("p", {}, h("strong", {}, first.trim().replace(/。$/, "")), rest.trim() && h("span", {}, rest.trim())));
+    h("p", {}, h("strong", {}, first.trim().replace(/[。，：]$/, "")), rest.trim() && h("span", {}, rest.trim())));
 }
 
 /** 这一页除了数字和日期就只有一处空着的：画大些，最常做的事也放到这里，不再悬浮。返回放在哪里。 */
@@ -518,6 +518,18 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const e = widget(v, at);
     const { key } = noteOf(e);
     return note(e, { key: key ?? v.type });
+  }
+
+  /** 整页只有一两句短话和一两个按钮：没有内容，或等着开始。和空着的列表一样画成一大块，不是顶上小小一行。 */
+  function bare(v) {
+    const kids = v.type === "column" && !v.search && !v.search_all ? v.children : [];
+    const says = kids.filter((c) => c.type === "text" && c.style !== "article");
+    const rest = kids.filter((c) => !says.includes(c));
+    const words = says.map((c) => c.text).join("\n");
+    if (![1, 2].includes(says.length) || words.length > 160 || ![1, 2].includes(rest.length) || rest.some((c) => !["button", "popup"].includes(c.type) || c.style === "danger")) return null;
+    const e = blank(words, appIcon(info.icon));
+    e.append(...each(rest, "0"));
+    return note(h("div", { class: "ui-column" }, e), { key: "column" });
   }
 
   function widget(v, at) {
@@ -1144,7 +1156,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     sheet = null;
     floating = null;
     sheetForms = new Set();
-    const now = h("div", {}, one(info.view, "0"));
+    const now = h("div", {}, bare(info.view) ?? one(info.view, "0"));
     const space = roomy(now);
     if (space && floating) {
       space.append(floating);

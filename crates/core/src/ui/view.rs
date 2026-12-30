@@ -517,7 +517,7 @@ pub enum View {
         style: Option<ButtonStyle>,
     },
     /// 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。
-    /// 里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas`
+    /// 里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children`
     Popup {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -889,7 +889,9 @@ impl Walk {
             return Ok(());
         }
         if self.popped {
-            return Err(format!("{at}：弹出的内容里不能再弹出别的"));
+            return Err(format!(
+                "{at}：弹出的内容里不能再弹出别的：列表的 detail、quick 都不能写，要点的按钮、要填的表单直接写进 children"
+            ));
         }
         self.popped = true;
         for (i, v) in all.iter().enumerate() {
@@ -1148,7 +1150,7 @@ impl Walk {
                     self.parts(item.quick.len())?;
                     if !item.quick.is_empty() && self.popped {
                         return Err(format!(
-                            "{at}：弹出的内容里，列表不能写 quick，把按钮写进 children"
+                            "{at}：弹出的内容里，列表的 quick、detail 都不能写，把按钮直接写进 children"
                         ));
                     }
                     count(&at, "个标签", item.tags.len(), MAX_TAGS)?;
