@@ -120,7 +120,7 @@ function apply() {
 
 const vars = {
   ground: { bg: "bg", surface: "surface", sunken: "sunken", line: "line", line_strong: "line-strong", ink: "ink", muted: "muted" },
-  accent: { accent: "accent", ink: "accent-ink", soft: "accent-soft" },
+  accent: { accent: "accent", ink: "accent-ink", soft: "accent-soft", picked: "picked-word", picked_icon: "picked-icon" },
 };
 const both = CSS.supports("color", "light-dark(#fff, #000)");
 

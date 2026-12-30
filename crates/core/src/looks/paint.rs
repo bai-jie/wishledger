@@ -44,6 +44,12 @@ pub struct Accent {
     pub ink: Color,
     /// 选中时的浅底
     pub soft: Color,
+    /// 玻璃的底栏里，选中的那一项的字
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<Color>,
+    /// 同上，图标
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked_icon: Option<Color>,
 }
 
 /// 实际用的颜色，和为了看得清调了什么。
@@ -113,6 +119,24 @@ fn lit(effects: Effects) -> f64 {
         Effects::Strong => 0.85,
         Effects::Off | Effects::Soft => 0.5,
     }
+}
+
+/// 图标和底色至少要有的对比度（WCAG 的图形）。
+const ICON_ENOUGH: f64 = 3.0;
+
+/// 照 CSS 的滤镜改一种颜色：`contrast`、`brightness`、`saturate(200%)`。
+fn frost(c: Color, [contrast, brightness]: [f64; 2]) -> Color {
+    let [r, g, b] =
+        c.0.map(|x| ((f64::from(x) / 255.0 - 0.5) * contrast + 0.5).clamp(0.0, 1.0))
+            .map(|x| (x * brightness).clamp(0.0, 1.0));
+    let gray = 0.213 * r + 0.715 * g + 0.072 * b;
+    Color([r, g, b].map(|x| ((gray + (x - gray) * 2.0).clamp(0.0, 1.0) * 255.0).round() as u8))
+}
+
+/// 底栏后面可能有的颜色：红绿蓝各取六档。
+fn behind() -> impl Iterator<Item = Color> {
+    let steps = || (0..=255).step_by(51);
+    steps().flat_map(move |r| steps().flat_map(move |g| steps().map(move |b| Color([r, g, b]))))
 }
 
 fn readable(on: Color, inks: &[Color]) -> bool {
@@ -246,7 +270,45 @@ impl Base {
             .into_iter()
             .find(|i| i.contrast(accent) >= ENOUGH)
             .unwrap_or(WHITE);
-        Accent { accent, ink, soft }
+        Accent {
+            accent,
+            ink,
+            soft,
+            picked: None,
+            picked_icon: None,
+        }
+    }
+
+    /// 玻璃的底栏，后面是 `behind` 时是什么颜色；和选中的那格是什么颜色。数和 `effects.css` 的一样（有测试）。
+    fn bar(&self, ground: Option<&Ground>, clear: u8, behind: Color) -> [Color; 2] {
+        let (surface, ink) = ground.map_or((self.surface, self.inks[0]), |g| (g.surface, g.ink));
+        // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
+        let (pane, thin, even, gray) = match self.dark {
+            true => (surface, 0.18, [0.5, 0.5], 82.0),
+            false => (surface.under(ink, 0.05), 0.23, [0.45, 1.35], 41.0),
+        };
+        let bar = frost(behind, even).under(pane, 1.0 - thin * f64::from(clear) / 50.0);
+        let cell = bar.under(pane, 0.6);
+        [bar, cell.under(Color([120, 120, 128]), gray / 255.0)]
+    }
+
+    /// 底栏里选中的字和图标：色调和主题色一样，只调明暗，后面不管什么颜色都刚好够清楚。
+    fn pick(&self, accent: &mut Accent, ground: Option<&Ground>, clear: u8) {
+        let cells = behind().map(|b| self.bar(ground, clear, b)[1]);
+        // 离字最近的那种明暗够了，别的就都够
+        let worst = cells.min_by(|a, b| {
+            let far = |c: &Color| c.contrast(if self.dark { WHITE } else { BLACK });
+            far(a).total_cmp(&far(b))
+        });
+        let worst = worst.expect("有很多种");
+        let to = |enough| {
+            let from = accent.accent;
+            if from.contrast(worst) >= enough {
+                return from;
+            }
+            from.lch().until(self.dark, |c| c.contrast(worst) >= enough)
+        };
+        (accent.picked, accent.picked_icon) = (Some(to(ENOUGH)), Some(to(ICON_ENOUGH)));
     }
 
     /// 直接写在底色上的字。
@@ -265,13 +327,17 @@ impl Base {
 
     fn tones(&self, look: &Look) -> Tones {
         let tonal = look.material == Material::Tonal;
-        let accent = (look.accent).or_else(|| tonal.then_some(self.accent));
+        let glass = look.material == Material::Glass;
+        let accent = (look.accent).or_else(|| (tonal || glass).then_some(self.accent));
         let ground = match look.background {
             Some(c) => Some(self.ground(c)),
             None => accent.filter(|_| tonal).map(|c| self.tonal(c)),
         };
         let on = ground.as_ref();
-        let accent = accent.map(|c| self.accent(c, on, look.material));
+        let mut accent = accent.map(|c| self.accent(c, on, look.material));
+        if let Some(a) = accent.as_mut().filter(|_| glass) {
+            self.pick(a, on, look.clear);
+        }
         let inks = self.inks(on, accent.as_ref());
         let bg = on.map_or(self.bg, |g| g.bg);
         // 默认的光配换过的颜色，也要核对
@@ -403,81 +469,59 @@ mod tests {
         }
     }
 
-    /// 照 CSS 的滤镜改一种颜色：`contrast`、`brightness`、`saturate(200%)`。
-    fn frost(c: Color, [contrast, brightness]: [f64; 2]) -> Color {
-        let [r, g, b] =
-            c.0.map(|x| ((f64::from(x) / 255.0 - 0.5) * contrast + 0.5).clamp(0.0, 1.0))
-                .map(|x| (x * brightness).clamp(0.0, 1.0));
-        let gray = 0.213 * r + 0.715 * g + 0.072 * b;
-        Color([r, g, b].map(|x| ((gray + (x - gray) * 2.0).clamp(0.0, 1.0) * 255.0).round() as u8))
-    }
-
-    /// 玻璃最透时（`effects.css` 的“材质是玻璃”），后面不管什么颜色，字也看得清；选中的那格多垫一层灰，
-    /// 字用掺了主题色的，图标是图形，3:1 就够。
+    /// 玻璃（`effects.css` 的“材质是玻璃”）后面不管什么颜色，字也看得清；图标是图形，3:1 就够。
     #[test]
     fn glass_stays_readable_over_anything() {
         let css = include_str!("../web/assets/effects.css");
+        // 照着 `bar` 里的数
+        for text in [
+            "calc(100% - 23% * var(--clear, 1))",
+            "calc(100% - 18% * var(--clear, 1))",
+            "contrast(.45) brightness(1.35)",
+            "contrast(.5) brightness(.5)",
+            "--frost: blur(6px) var(--even) saturate(200%)",
+            "--pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), var(--surface))",
+            "--pick: light-dark(#78788029, #78788052)",
+            "color-mix(in srgb, var(--pane-solid) 60%, transparent)",
+        ] {
+            assert!(css.contains(text), "{text}");
+        }
+        for (i, c) in behind().enumerate() {
+            for clear in [0, 50, 90, 100] {
+                let look = Look {
+                    accent: (i > 0).then_some(c),
+                    background: (i % 3 == 0).then(|| behind().nth(i * 37 % 216).unwrap()),
+                    material: Material::Glass,
+                    clear,
+                    ..Look::default()
+                };
+                let p = paint(&look);
+                for (base, t) in [(LIGHT, &p.light), (DARK, &p.dark)] {
+                    let (ground, a) = (t.ground.as_ref(), t.accent.as_ref().unwrap());
+                    let ink = ground.map_or(base.inks[0], |g| g.ink);
+                    let (word, icon) = (a.picked.unwrap(), a.picked_icon.unwrap());
+                    for b in behind() {
+                        let [bar, cell] = base.bar(ground, clear, b);
+                        assert!(ink.contrast(bar) >= ENOUGH, "{look:?} {b}");
+                        assert!(word.contrast(cell) >= ENOUGH, "{look:?} {b} {word}");
+                        assert!(icon.contrast(cell) >= 3.0, "{look:?} {b} {icon}");
+                    }
+                }
+            }
+        }
         let thin = |percent: f64| {
             let text = format!("calc(100% - {percent}% * var(--clear, 1))");
             assert!(css.contains(&text), "{text}");
             1.0 - 2.0 * percent / 100.0
         };
-        for text in [
-            "contrast(.45) brightness(1.35)",
-            "contrast(.5) brightness(.5)",
-            "--frost: blur(6px) var(--even) saturate(200%)",
-            "--pick: light-dark(#78788029, #78788052)",
-            "--picked: light-dark(color-mix(in srgb, var(--accent) 40%, var(--ink)), color-mix(in srgb, var(--accent) 35%, var(--ink)))",
-            ".full { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); }",
-        ] {
-            assert!(css.contains(text), "{text}");
-        }
-        let steps = || (0..=255).step_by(51);
-        let all: Vec<_> = steps()
-            .flat_map(|r| steps().flat_map(move |g| steps().map(move |b| Color([r, g, b]))))
-            .collect();
-        let gray = Color([120, 120, 128]);
-        for (base, bar, even, pick, picked) in [
-            (LIGHT, thin(23.0), [0.45, 1.35], 41.0, 0.4),
-            (DARK, thin(18.0), [0.5, 0.5], 82.0, 0.35),
-        ] {
+        for base in [LIGHT, DARK] {
             let [ink, muted, bad, ..] = base.inks;
-            let accents: Vec<_> = std::iter::once(base.accent)
-                .chain(
-                    all.iter()
-                        .map(|c| base.accent(*c, None, Material::Glass).accent),
-                )
-                .collect();
-            // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
-            let pane = if base.dark {
-                base.surface
-            } else {
-                base.surface.under(ink, 0.05)
-            };
             // 直接写在光上的次要的字，深一些（`--muted-plain`）
-            let soft = ink.under(muted, 0.7);
-            for behind in &all {
-                let on = frost(*behind, even).under(pane, bar);
-                assert!(ink.contrast(on) >= ENOUGH, "{behind}");
-                let on = on.under(gray, pick / 255.0);
-                for a in &accents {
-                    let (word, sign) = (ink.under(*a, picked), ink.under(*a, 0.6));
-                    assert!(
-                        word.contrast(on) >= ENOUGH,
-                        "{a} {behind} {}",
-                        word.contrast(on)
-                    );
-                    assert!(
-                        sign.contrast(on) >= 3.0,
-                        "{a} {behind} {}",
-                        sign.contrast(on)
-                    );
-                }
-            }
+            let muted = ink.under(muted, 0.7);
             for behind in [BLACK, WHITE] {
                 let sheet = behind.under(base.surface, thin(5.0));
-                assert!(readable(sheet, &[ink, soft, bad]));
-                assert!(readable(behind.under(base.bg, thin(9.0)), &[ink, soft]));
+                assert!(readable(sheet, &[ink, muted, bad]));
+                assert!(readable(behind.under(base.bg, thin(9.0)), &[ink, muted]));
             }
         }
     }

@@ -73,11 +73,14 @@ body.offline #light { opacity: 0 !important; }
 :root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; }
 [data-lit][data-material="glass"] {
   --pick: light-dark(#78788029, #78788052);
+  --pane-solid: light-dark(color-mix(in srgb, var(--surface) 95%, var(--ink)), var(--surface));
+  /* 选中的那格下面多垫一点底栏的底色，后面再花，主题色也清楚 */
+  --cell: linear-gradient(var(--pick) 0 100%), linear-gradient(color-mix(in srgb, var(--pane-solid) 60%, transparent) 0 100%);
   --rim: inset 0 1px 1px -.5px light-dark(#fff, #ffffff66), inset 0 -1px 1px -.5px light-dark(#fff, #ffffff40), inset 0 0 4px light-dark(#ffffff66, #ffffff1a), 0 0 0 .5px light-dark(#00000024, #00000066), 0 8px 15px light-dark(#0000000a, #0000001f);
 }
 @media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
   :root[data-bends]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] {
-    --pane: light-dark(color-mix(in srgb, color-mix(in srgb, var(--surface) 95%, var(--ink)) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent));
+    --pane: light-dark(color-mix(in srgb, var(--pane-solid) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--pane-solid) calc(100% - 18% * var(--clear, 1)), transparent));
     --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
     --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
     /* 后面太黑、太亮的先拉近一点，字才看得清 */
@@ -106,27 +109,28 @@ body.offline #light { opacity: 0 !important; }
   :root[data-bends][data-scrolled]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] .page-open > .app-head-stick::before { opacity: 1; }
   @media (max-width: 760px) {
     /* 换页的动画里底栏是一张画，没有模糊，后面的字会透出来 */
-    :root[data-bends][data-go]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] #nav .nav-main { background: color-mix(in srgb, var(--surface) 95%, var(--ink)); }
+    :root[data-bends][data-go]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] #nav .nav-main { background: var(--pane-solid); }
     :root[data-pane-bar]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] #nav .nav-main { backdrop-filter: var(--frost) url(#glass-bar); }
   }
   :root[data-pane-round]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] .page .app-bar .round { backdrop-filter: var(--frost) url(#glass-round); }
 }
 @media (max-width: 760px) {
-  /* 选中的是半透明的灰，叠在玻璃上；主题色掺了字的颜色才看得清，图标只要 3:1，多留一点主题色 */
+  /* 选中的是半透明的灰，叠在玻璃上；字和图标的颜色由主题色调到刚好看得清（looks/paint.rs） */
   [data-lit][data-material="glass"] {
     & #nav a:not([aria-current]) { color: var(--ink) !important; }
-    & #nav a[aria-current] { background: var(--pick); }
+    & #nav a[aria-current] { background: var(--cell); }
     & #nav[data-drop] a { background: none; }
     /* 垫在抄的那份图标下面，不盖住字 */
     & .glass-drop::before { background: none; }
-    & #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--pick) calc(100% - 70% * var(--lift, 0)), transparent) !important; }
+    & .glass-lit { isolation: isolate; }
+    & .glass-lit::before { content: ""; position: absolute; z-index: -1; inset: 0; background: var(--cell); opacity: calc(1 - .7 * var(--lift, 0)); }
     & #nav .icon { display: none; }
     & #nav .full { display: block; width: 26px; height: 26px; }
   }
   [data-lit][data-material="glass"][data-selected="tint"] {
-    --picked: light-dark(color-mix(in srgb, var(--accent) 40%, var(--ink)), color-mix(in srgb, var(--accent) 35%, var(--ink)));
+    --picked: var(--picked-word, var(--accent));
     & #nav a[aria-current] { color: var(--picked); }
-    & #nav :is(a[aria-current], .glass-lit a) .full { color: color-mix(in srgb, var(--accent) 60%, var(--ink)); }
+    & #nav :is(a[aria-current], .glass-lit a) .full { color: var(--picked-icon, var(--accent)); }
   }
 }
 /* 材质是色块：不透，没有光边 */
