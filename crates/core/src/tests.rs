@@ -56,6 +56,7 @@ mod home;
 mod looks;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
+#[cfg(target_os = "linux")]
 mod moved_in;
 /// 附带的“Word 读取”等读办公文件的应用。
 mod office;
