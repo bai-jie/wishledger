@@ -50,3 +50,11 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.moxcms]
 opt-level = 3
+[profile.dev.package.heifer]
+opt-level = 3
+[profile.dev.package.heifer-core]
+opt-level = 3
+[profile.dev.package.heifer-hevc-dec]
+opt-level = 3
+[profile.dev.package.heifer-isobmff]
+opt-level = 3

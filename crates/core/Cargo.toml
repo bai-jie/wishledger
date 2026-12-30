@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# 读苹果手机默认的 HEIC。默认关：HEVC 的专利怎么办还没定，发布的包不打开，见 docs/decisions.md 的 D693
+heic = ["dep:heifer"]
+
 [dependencies]
 # 加密密钥库的值。rustls 已经带着它，不多编译什么
 aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys"] }
@@ -14,6 +18,8 @@ encoding_rs = "0.8.44"
 getrandom = "0.4.4"
 # 扫描的 PDF 页上另有字、公章时，把整页叠起来（picture/overlay.rs），只在沙箱的子进程里
 hayro = "=0.10.0"
+# 解开 HEIC（picture/heic.rs），只在沙箱的子进程里；开了 `heic` 才编译进来
+heifer = { version = "=1.12.1", default-features = false, features = ["heic"], optional = true }
 httparse = "1.10.1"
 icu_normalizer = { version = "2.3.0", default-features = false, features = ["compiled_data"] }
 jsonschema = { version = "0.67.0", default-features = false }

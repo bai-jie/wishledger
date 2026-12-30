@@ -112,7 +112,12 @@ fn what_cannot_be_read_says_why() {
     let of = |kind: &[u8]| why(&[b"\0\0\0\x20ftyp", kind, &[0; 40]].concat());
     let (code, m) = of(b"heic");
     assert_eq!(code, ErrorCode::Unsupported);
-    assert!(m.contains("HEIC（苹果手机默认的照片格式）"), "{m}");
+    let told = if HEIC {
+        "这张 HEIC 解不开"
+    } else {
+        "HEIC（苹果手机默认的照片格式），只能读"
+    };
+    assert!(m.contains(told), "{m}");
     assert!(of(b"avif").1.contains("AVIF") && of(b"isom").1.contains("视频"));
     assert!(why(b"%PDF-1.7 ...").1.contains("它是 PDF"));
     assert!(why(b"II*\0....").1.contains("TIFF"));
@@ -131,6 +136,80 @@ fn what_cannot_be_read_says_why() {
         assert_eq!(code, ErrorCode::Unsupported, "{m}");
         assert!(m.contains("坏了"), "{m}");
     }
+}
+
+/// 自己画的，用 libheif 存的：一整块的、颜色不减半的、切成 6 块又写着要转 90 度的。
+const SAMPLES: [(&[u8], (u32, u32)); 3] = [
+    (include_bytes!("samples/corner.heic"), (320, 240)),
+    (include_bytes!("samples/full-chroma.heic"), (320, 240)),
+    (include_bytes!("samples/tiles.heic"), (700, 1100)),
+];
+
+#[cfg(not(feature = "heic"))]
+#[test]
+fn without_heic_it_says_so() {
+    for (raw, _) in SAMPLES {
+        let (code, m) = why(raw);
+        assert_eq!(code, ErrorCode::Unsupported);
+        assert!(
+            m.contains("它是 HEIC（苹果手机默认的照片格式），只能读 JPEG"),
+            "{m}"
+        );
+    }
+}
+
+#[cfg(feature = "heic")]
+#[test]
+fn heic_photos_are_read_like_others() {
+    let [a, b, tiles] = SAMPLES;
+    for (raw, size) in [a, b] {
+        let (r, i) = small(raw).unwrap();
+        assert_eq!((r.width, r.height), size);
+        assert_eq!((r.original_width, r.original_height), size);
+        assert!(is_red(&i[(10, 10)]) && !is_red(&i[(300, 10)]) && !is_red(&i[(10, 230)]));
+        assert!(i[(300, 230)][2] > 200, "{:?}", i[(300, 230)]);
+    }
+    // 转正了，左上角到了右上角；拍摄的机器、位置不留下
+    let (r, i) = small(tiles.0).unwrap();
+    assert_eq!((r.original_width, r.original_height), tiles.1);
+    assert!(is_red(&i[(r.width - 10, 10)]) && !is_red(&i[(10, 10)]));
+    let has = |b: &[u8]| b.windows(10).any(|w| w == b"WLTESTMAKE");
+    assert!(has(tiles.0) && !has(&unbase64(&r.data).unwrap()));
+    // 缩小
+    let helper = Helper::current().unwrap();
+    let r = shrink(Some(&helper), tiles.0, None, 200, 1_000_000, &|| None).unwrap();
+    assert_eq!(
+        (r.height, r.original_width, r.original_height),
+        (200, 700, 1100)
+    );
+    assert!((126..=128).contains(&r.width), "{}", r.width);
+}
+
+/// 改坏、截断、说自己很大的：有结果就行，不能 panic、不能停不下来。
+#[cfg(feature = "heic")]
+#[test]
+fn damaged_heic_ends_quickly() {
+    let start = std::time::Instant::now();
+    for (raw, _) in SAMPLES {
+        for at in (0..raw.len()).step_by(3) {
+            let mut bad = raw.to_vec();
+            bad[at] = [0, 0xff, bad[at] ^ 0x10][at / 3 % 3];
+            let _ = heic::open(&bad, 200);
+            let _ = heic::open(&raw[..at], 200);
+        }
+        assert!(heic::open(&raw[..raw.len() / 2], 200).is_err());
+        // `ispe` 里写着宽高
+        let mut big = raw.to_vec();
+        for at in 0..raw.len() - 16 {
+            if &raw[at..at + 4] == b"ispe" {
+                big[at + 8..at + 16].copy_from_slice(&[0, 0, 0xff, 0xff, 0, 0, 0xff, 0xff]);
+            }
+        }
+        // 只有一整块的，按实际解出来的大小，不信它写的
+        let r = heic::open(&big, 200);
+        assert!(r.is_err() || r.unwrap().1 == (320, 240));
+    }
+    assert!(start.elapsed() < Duration::from_secs(60));
 }
 
 /// 很小的文件，说自己有很多像素。

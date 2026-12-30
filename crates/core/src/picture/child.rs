@@ -26,6 +26,13 @@ fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {
     let broken = |_| BROKEN.to_string();
     let raw = unbase64(&job.data).ok_or(BROKEN)?;
     let Some(n) = job.page else {
+        #[cfg(feature = "heic")]
+        if super::is_heic(&raw) {
+            let (image, whole) = super::heic::open(&raw, job.longest)?;
+            let mut out = finish(job, image, Orientation::NoTransforms, None, None)?;
+            (out.original_width, out.original_height) = whole;
+            return Ok(out);
+        }
         let format = image::guess_format(&raw).map_err(broken)?;
         let (image, turned) = decode(&raw, format)?;
         return finish(job, image, turned, None, None);

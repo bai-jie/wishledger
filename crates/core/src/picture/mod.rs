@@ -4,6 +4,8 @@
 //! 解崩了也只是这一张读不了。这一侧只看文件开头是什么格式、有多大。
 
 mod child;
+#[cfg(feature = "heic")]
+mod heic;
 mod overlay;
 mod pdf;
 
@@ -106,14 +108,23 @@ pub(crate) fn turn(stop: Stop) -> RequestResult<MutexGuard<'static, ()>> {
     }
 }
 
+/// 这个版本读不读得了 HEIC。
+pub(crate) const HEIC: bool = cfg!(feature = "heic");
+
+fn is_heic(raw: &[u8]) -> bool {
+    let brand = raw.get(4..12).and_then(|b| b.strip_prefix(b"ftyp"));
+    let all = [
+        b"heic", b"heix", b"hevc", b"hevx", b"heim", b"heis", b"mif1", b"msf1",
+    ];
+    brand.is_some_and(|b| all.iter().any(|a| b == *a))
+}
+
 /// 读不了的格式是什么；能读的、认不出的都没有。
 fn unreadable(raw: &[u8]) -> Option<&'static str> {
     let brand = raw.get(4..12).filter(|b| b.starts_with(b"ftyp"));
     Some(match brand.map(|b| &b[4..]) {
         Some(b"avif" | b"avis") => "AVIF",
-        Some(b"heic" | b"heix" | b"hevc" | b"hevx" | b"heim" | b"heis" | b"mif1" | b"msf1") => {
-            "HEIC（苹果手机默认的照片格式）"
-        }
+        _ if is_heic(raw) => "HEIC（苹果手机默认的照片格式）",
         Some(_) => "视频，或别的格式",
         None if raw.starts_with(b"II*\0") || raw.starts_with(b"MM\0*") => "TIFF 或相机的 RAW",
         None if raw.starts_with(b"BM") => "BMP",
@@ -128,6 +139,7 @@ fn readable(raw: &[u8]) -> bool {
         || raw.starts_with(b"\x89PNG\r\n\x1a\n")
         || raw.starts_with(b"GIF8")
         || raw.starts_with(b"RIFF") && raw.get(8..12) == Some(b"WEBP")
+        || HEIC && is_heic(raw)
 }
 
 /// 缩小一张图片，或 PDF 里扫描的第 `page` 页。`longest`：长边最多多少像素；`most`：缩小后最多多大。
@@ -140,7 +152,10 @@ pub(crate) fn shrink(
     stop: Stop,
 ) -> RequestResult<Shrunk> {
     let no = |m: String| RequestError::new(ErrorCode::Unsupported, m);
-    const CAN: &str = "只能读 JPEG、PNG、WebP、GIF";
+    const CAN: &str = match HEIC {
+        true => "只能读 JPEG、PNG、WebP、GIF、HEIC",
+        false => "只能读 JPEG、PNG、WebP、GIF",
+    };
     let is_pdf = raw[..raw.len().min(1024)].windows(5).any(|w| w == b"%PDF-");
     if page.is_some() && !is_pdf {
         return Err(no("不是 PDF，不能写第几页（page）".into()));
