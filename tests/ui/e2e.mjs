@@ -761,7 +761,10 @@ async function wishes() {
   await shot("许愿进行中", { only: ["", "-深色"] });
   await see("去看权限和计划", 40000);
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
-  await click("看代码、清单和例子");
+  await click("看清单、例子和代码");
+  await see('"permissions"');
+  await unseen("await notify");
+  await click("代码，", ".source", false);
   await see("await notify");
   await shot("许愿结果");
   await click("写了 2 次", undefined, false);

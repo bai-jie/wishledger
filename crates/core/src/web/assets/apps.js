@@ -701,7 +701,7 @@ function versionList(info, versions, redraw) {
       info.active && !v.active && !v.pending ? back(v) : h("span", {})))));
 }
 
-/** 清单、源码和例子，展开时才取。 */
+/** 清单、例子和代码，展开时才取；先只展开清单，它说了应用能做什么。 */
 export function source({ app, active, pending }, version) {
   const body = h("div", {});
   let loaded = false;
@@ -714,17 +714,21 @@ export function source({ app, active, pending }, version) {
       fill(body, h("p", { class: "loading" }, "正在读取…"));
       try {
         const p = await run("package", { app, ...(version ? { version } : {}) });
+        const files = Object.entries(p.sources);
+        const lines = files.reduce((n, [, s]) => n + s.replace(/\n$/, "").split("\n").length, 0);
+        const part = (title, open, ...inside) => h("details", { open }, h("summary", {}, title), ...inside);
         fill(body,
-          Object.entries(p.sources).map(([name, s]) => [h("h3", {}, u(`${name}.ts`)), block(s, { lang: "ts" })]),
-          h("h3", {}, "清单"), block(JSON.stringify(p.manifest, null, 2), { lang: "json" }),
-          p.examples.length > 0 && h("h3", {}, "例子"),
-          p.examples.map((x) => h("div", { class: "example" }, h("strong", {}, u(x.name)), example(x))));
+          part("清单", true, block(JSON.stringify(p.manifest, null, 2), { lang: "json" })),
+          p.examples.length > 0 && part(`例子，${p.examples.length} 个`, false,
+            p.examples.map((x) => h("div", { class: "example" }, h("strong", {}, u(x.name)), example(x)))),
+          part(`代码，${lines} 行`, false,
+            files.map(([name, s]) => [h("h3", {}, u(`${name}.ts`)), block(s, { lang: "ts" })])));
       } catch (err) {
         loaded = false;
         fill(body, h("p", { class: "error-text" }, err.message));
       }
     },
-  }, h("summary", {}, "看代码、清单和例子"), body);
+  }, h("summary", {}, "看清单、例子和代码"), body);
 }
 
 /** 界面例子的一步。 */

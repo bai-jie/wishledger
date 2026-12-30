@@ -320,6 +320,10 @@ details[open] > summary { margin-bottom: var(--s2); }
 /* 展开的内容缩进，看得出属于谁（docs/interaction.md 的“层次”） */
 details[open]:not(.menu, .step, .folds > *) { padding-left: var(--s4); }
 details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--s4) * -1); }
+/* 里面的各自成一块，不再缩进：手机上放得下更多代码 */
+.source details[open] { padding-left: 0; }
+.source details[open] > summary { margin-left: 0; }
+.source details[open] + details, .source[open] + * { margin-top: var(--s4); }
 .source h3, .example { margin: var(--s3) 0 var(--s1); }
 
 /* 逐字显示的外来内容 */
