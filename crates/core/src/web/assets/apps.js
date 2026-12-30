@@ -8,7 +8,6 @@ import { replace } from "/moves.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
-import { update } from "/samples.js";
 import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
 import { afterSeen } from "/approvals.js";
@@ -104,7 +103,7 @@ export async function one(root, { id }) {
         ready && more(info, redraw)),
         info.description && h("p", { class: "hint" }, u(info.description))),
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
-      info.bundled_update && newer(info),
+      info.bundled_update && newer(info, redraw),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
       info.failures > 0 && h("div", { class: "risk" },
@@ -137,12 +136,15 @@ export async function one(root, { id }) {
 }
 
 /** 它是附带的，程序里带的比正在用的新。 */
-const newer = (info) => h("section", { class: "result app-newer", "aria-labelledby": "newer" },
+const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer" },
   h("h2", { id: "newer" }, `附带的有新版（版本 ${info.bundled_update.version}）`),
   h("p", {}, info.bundled_update.changed
     ? "你改过它，更新会换成附带的，改过的地方就没有了；改过的版本还在，能换回。"
     : "先给你看改了什么、要不要更多权限，你同意才换。", "设置和保存的数据都留着。"),
-  h("div", { class: "buttons" }, update(info)));
+  h("div", { class: "buttons" }, action("更新", async () => {
+    await run("update_bundled", { app: info.app });
+    await redraw();
+  }, { "aria-label": `更新${escape(info.name)}` }, "正在检查…")));
 
 /**
  * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。

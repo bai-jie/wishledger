@@ -3328,8 +3328,13 @@ async function newer() {
   await shot("附带的有新版-首页", { only: ["", "-手机"] });
   await click("看看", ".newer");
   await see("附带的有新版（版本 2）");
+  // 装好了、回答还没到时，页面跟着变化取过一次，因为按钮还转着没有画：回答到了要补上
+  await hold("update_bundled");
   await click("更新", ".app-newer");
+  await asked();
   await until("装成待启用的", async () => (await now()).pending?.version === 2);
+  await sleep(2500);
+  await letGo();
   assert.equal((await now()).active.version, 1);
   await see("权限和正在用的版本一样");
   await shot("附带的有新版-看过再换", { only: ["", "-手机"] });
