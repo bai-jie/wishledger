@@ -701,6 +701,11 @@ wishledger ui ──(数据目录里的 socket)──► 常驻进程 ──► 
 | 特效 | 关、淡（默认）、强 |
 | 卡片的边 | 普通、按应用的颜色发光 |
 | 圆角、字号、疏密 | 0～28 像素、13～22 像素、紧凑/标准/宽松 |
+| 材质 | 白卡片（默认）、色块（底色和按钮带一点主题色，不靠阴影）、玻璃（浮着的按钮和底栏透出后面的内容） |
+| 透明程度 | 0（完全着色）～100（最透），默认 50；管所有透出后面内容的地方 |
+| 标题、列表 | 普通/大而粗；连成一片/一行一块 |
+| 按下时、动作 | 缩小/变方/亮起；平稳/标准/活泼 |
+| 底栏的样子、选中的 | 浮着/贴着底边；灰底/主题色的字/图标垫底 |
 | 图标 | 彩色、单色 |
 | 首页 | 卡片、一行一个，还是只有图标；分几列；有哪些区块和顺序；固定哪些应用；哪几个的卡片放大 |
 | 底栏 | 四项的顺序 |
@@ -716,6 +721,20 @@ wishledger ui ──(数据目录里的 socket)──► 常驻进程 ──► 
 - 应用和 agent 不能换外观：没有这种能力，改动只经用户命令。
 - **许愿**用许愿的模型，也受同样的花费上限，随时能取消。发出去的只有这句话、正在改的那份外观、可选项和装着的应用的名称，点之前写明发给谁；不发应用的 ID、说明、数据。模型只回答改哪几项；不合格的项不采用并说明，不为它再问一次。做不到的部分由它单独说明，界面标明是模型说的。没有模型时照样能手动改和选现成的。
 - 换外观、许愿、恢复、自动换回都记账。说过的话、模型的回答是内容，可以按次删除；外观本身是设置，删了那句话还在。
+
+#### 现成的两套系统样子
+
+照手机系统的规范各配了一套，只是上面那些可选项的一种搭配，代码里没有为哪一套单写的分支；许愿也能单独要其中一项。图标、字体用我们自己的。规范是 2026-12-30 查的。
+
+**清透**，接近苹果的 Liquid Glass，按 iOS 27 调整后的：
+- 玻璃只用在浮着的按钮和导航上，内容的卡片不透明；少上色，颜色留给主要按钮和选中的那一项（[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[颜色](https://developer.apple.com/design/human-interface-guidelines/color)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)）。
+- iOS 27 让玻璃后面散得更开，边缘加一圈暗边，高光更亮，用户能从最透调到完全着色，内容滚到浮着的栏下面时有统一的一层（[WWDC26](https://developer.apple.com/videos/play/wwdc2026/102/)）。“透明程度”就是照这个加的。
+
+**柔彩**，接近 Material 3 Expressive。它是 Material 3 的延续，不是新的一代（[说明](https://m3.material.io/blog/building-with-m3-expressive)、[2026 年 5 月的更新](https://m3.material.io/blog/whats-new-at-io26)）：
+- 动作像弹簧，会过头一点再回来（[动效](https://m3.material.io/styles/motion/overview/specs)）；按钮平时全圆，按下变方（[按钮](https://m3.material.io/components/buttons/specs)）。
+- 底栏贴着底边铺满，选中的在图标后面垫一块（[底栏](https://m3.material.io/components/navigation-bar/specs)）；列表一行一块，里角小、外角大（[列表](https://m3.material.io/components/lists/specs)）。
+
+系统设了“减少动态效果”“降低透明”时照系统的，不管外观选了什么。
 
 ### 桌面版的做法
 

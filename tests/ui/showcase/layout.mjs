@@ -15,7 +15,9 @@ export function layout() {
   const look = new Set();
 
   // 1 字号、字重。等宽的（代码、路径、编号）不管
-  const SIZES = [12, 13, 15, 18, 22, 24, 36];
+  // 外观选了“大而粗”的标题：页名 30，页名和段标题 700
+  const large = document.body.dataset.titles === "large";
+  const SIZES = [12, 13, 15, 18, 22, 24, 36, ...large ? [30] : []];
   const FIGURES = ".glance-value, .place-total, .figure";
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
@@ -29,7 +31,7 @@ export function layout() {
     if (c.fontFamily.includes("monospace")) continue;
     const allowed = SIZES.some((s) => Math.abs(s - size) < .15) || (Math.abs(size - 16) < .15 && e.closest(".app-bar"));
     if (!allowed) bad.add(`字号 ${size} 不在约定里：${say(e)}`);
-    if (![400, 600].includes(text.weight)) bad.add(`字重 ${text.weight} 不在约定里：${say(e)}`);
+    if (![400, 600].includes(text.weight) && !(large && text.weight === 700 && e.closest("h1, h2"))) bad.add(`字重 ${text.weight} 不在约定里：${say(e)}`);
   }
 
   // 2 一级比一级小，标题下的粗体不比标题大

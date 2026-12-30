@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 
 use crate::{capability::to_value, wish::prompt::fence};
 
-use super::{FONT_SIZE, Look, MAX_COLUMNS, MAX_GLOW, MAX_LARGE, MAX_PINNED, RADIUS, wish::Names};
+use super::{
+    CLEAR, FONT_SIZE, Look, MAX_COLUMNS, MAX_GLOW, MAX_LARGE, MAX_PINNED, RADIUS, wish::Names,
+};
 
 pub const SYSTEM: &str = "你帮用户换 wishledger（一个装着许多小应用的程序）自己界面的外观。\
 外观是一份 JSON，只能改列出来的项。按用户的话回答要改哪几项，用户会先预览再决定用不用。\
@@ -50,6 +52,16 @@ const ITEMS: &[(&str, &str, &str)] = &[
         "卡片的边",
         "`plain`、`glow`（按应用的颜色发光，配 `dark` 才好看）",
     ),
+    (
+        "material",
+        "材质",
+        "`soft`（白卡片加影子）、`tonal`（没有影子，靠深浅不同的色块分层，底色带一点主题色，`background` 要写 null 才会这样）、`glass`（内容是实的，浮着的底栏和按钮是玻璃，会透出后面）",
+    ),
+    (
+        "clear",
+        "透明程度",
+        "{clear} 的整数，半透明的地方有多透：0 完全不透，100 最透。说“看不清底栏”就调小。`effects` 是 `off` 时没有用",
+    ),
     ("radius", "圆角", "卡片的圆角，{radius} 的整数，像素"),
     (
         "font_size",
@@ -57,6 +69,26 @@ const ITEMS: &[(&str, &str, &str)] = &[
         "正文的字号，{font} 的整数，像素，别的字跟着变。“大一点”加 2 左右",
     ),
     ("density", "疏密", "`compact`、`normal`、`roomy`"),
+    (
+        "titles",
+        "标题",
+        "`normal`、`large`（页名和段标题更大更粗）",
+    ),
+    (
+        "lists",
+        "列表",
+        "`joined`（各行连成一片）、`apart`（一行一块，隔开一点）",
+    ),
+    (
+        "press",
+        "按下时",
+        "按钮和卡片按下时：`shrink`（缩小一点）、`morph`（圆角变方，颜色变深）、`glow`（变大一点，亮起来）",
+    ),
+    (
+        "motion",
+        "动作",
+        "`calm`（直接到位，不回弹）、`normal`、`lively`（回弹明显）",
+    ),
     ("icons", "图标", "`color`（各用各的颜色）、`mono`（单色）"),
     (
         "layout",
@@ -88,6 +120,16 @@ const ITEMS: &[(&str, &str, &str)] = &[
         "底栏",
         "底栏从左到右的四项，都要有：`apps`（应用）、`wish`（许愿）、`timeline`（动态）、`me`（我的）",
     ),
+    (
+        "bar",
+        "底栏的样子",
+        "手机上的底栏：`float`（浮着的一条）、`dock`（贴着底边，和屏幕一样宽）",
+    ),
+    (
+        "selected",
+        "选中的",
+        "底栏里选中的那项：`fill`（垫一块灰底）、`tint`（垫底，图标和字用主题色）、`pill`（只在图标后面垫一块主题色的浅底）",
+    ),
 ];
 
 fn items() -> String {
@@ -96,6 +138,7 @@ fn items() -> String {
         let d = d
             .replace("{glow}", &MAX_GLOW.to_string())
             .replace("{radius}", &range(RADIUS))
+            .replace("{clear}", &range(CLEAR))
             .replace("{font}", &range(FONT_SIZE))
             .replace("{columns}", &range(0..=MAX_COLUMNS))
             .replace("{pinned}", &MAX_PINNED.to_string())
@@ -122,9 +165,15 @@ pub fn output_schema() -> Value {
                     "glow": {"type": ["array", "null"], "items": {"type": "string"}},
                     "effects": one_of(&["off", "soft", "strong"]),
                     "edge": one_of(&["plain", "glow"]),
+                    "material": one_of(&["soft", "tonal", "glass"]),
+                    "clear": {"type": "integer"},
                     "radius": {"type": "integer"},
                     "font_size": {"type": "integer"},
                     "density": one_of(&["compact", "normal", "roomy"]),
+                    "titles": one_of(&["normal", "large"]),
+                    "lists": one_of(&["joined", "apart"]),
+                    "press": one_of(&["shrink", "morph", "glow"]),
+                    "motion": one_of(&["calm", "normal", "lively"]),
                     "icons": one_of(&["color", "mono"]),
                     "layout": one_of(&["cards", "rows", "icons"]),
                     "columns": {"type": "integer"},
@@ -137,7 +186,9 @@ pub fn output_schema() -> Value {
                     "nav": {
                         "type": "array",
                         "items": one_of(&["apps", "wish", "timeline", "me"])
-                    }
+                    },
+                    "bar": one_of(&["float", "dock"]),
+                    "selected": one_of(&["fill", "tint", "pill"])
                 },
                 "additionalProperties": false
             },

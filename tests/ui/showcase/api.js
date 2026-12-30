@@ -27,6 +27,14 @@ ready.then(steps).catch((e) => problems.push(e.message)).finally(() => { window.
 // 前端一开始就要知道是不是在安卓版里
 await ready.catch(() => {});
 
+/** 网址里的 `wear`：不管哪个状态，都换上这一套现成的，深浅、固定的应用不变。 */
+const wearing = new URLSearchParams(location.search).get("wear");
+function wear(now) {
+  const of = (part) => resolve({ $like: `${part}.${wearing}` }, shown.templates, 0);
+  const [look, paint] = [of("look"), of("paint")];
+  return { ...now, look: { ...look, mode: now.look.mode, pinned: now.look.pinned, large: now.look.large }, paint };
+}
+
 async function answer(command, args = {}) {
   await ready;
   // 先找写明了参数的，如 "run 101"
@@ -44,6 +52,7 @@ async function answer(command, args = {}) {
   // 图片现画，不放进仓库
   if (command === "app_picture" && v.state === "ready") return { ...v, ...(await photo(args.path, args.large)) };
   if (v?.$error) throw new ApiError(v.$error, v.message);
+  if (command === "look" && wearing) return { ...v, now: wear(v.now) };
   return v;
 }
 

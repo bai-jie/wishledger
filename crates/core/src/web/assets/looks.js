@@ -14,6 +14,13 @@ export const words = {
   mode: [["system", "跟随系统"], ["light", "浅色"], ["dark", "深色"]],
   effects: [["off", "关"], ["soft", "淡"], ["strong", "强"]],
   edge: [["plain", "普通"], ["glow", "发光"]],
+  material: [["soft", "白卡片"], ["tonal", "色块"], ["glass", "玻璃"]],
+  titles: [["normal", "标准"], ["large", "大而粗"]],
+  lists: [["joined", "连成一片"], ["apart", "一行一块"]],
+  press: [["shrink", "缩小"], ["morph", "变方"], ["glow", "亮起"]],
+  motion: [["calm", "平稳"], ["normal", "标准"], ["lively", "活泼"]],
+  bar: [["float", "浮着"], ["dock", "贴着底边"]],
+  selected: [["fill", "灰底"], ["tint", "主题色的字"], ["pill", "图标垫底"]],
   density: [["compact", "紧凑"], ["normal", "标准"], ["roomy", "宽松"]],
   icons: [["color", "彩色"], ["mono", "单色"]],
   layout: [["cards", "卡片"], ["rows", "一行一个"], ["icons", "图标"]],
@@ -364,12 +371,18 @@ function controls(look, apps, tweak) {
       range("字号", mine.font_size, [13, 22], "像素", put("font_size")),
       line("特效", choose("effects", mine.effects, put("effects"))),
       tired() && h("p", { class: "hint" }, "这台设备滚动时画不过来，所以现在不画背后的光。", button("再试一次", () => { dim(false); draw(); }, { class: "link" })),
+      line("材质", choose("material", mine.material, put("material"))),
+      range("透明程度", mine.clear, [0, 100], "%", put("clear")),
       line("首页的应用", choose("layout", mine.layout, put("layout"))),
       h("details", {}, h("summary", {}, "更多"), h("div", { class: "look-controls" },
         color("background", "底色", mine.background, "#f6f8f7", put("background", true)),
         glows(mine.glow, put("glow", true)),
         range("圆角", mine.radius, [0, 28], "像素", put("radius")),
         line("疏密", choose("density", mine.density, put("density"))),
+        line("标题", choose("titles", mine.titles, put("titles"))),
+        line("列表", choose("lists", mine.lists, put("lists"))),
+        line("按下时", choose("press", mine.press, put("press"))),
+        line("动作", choose("motion", mine.motion, put("motion"))),
         line("图标", choose("icons", mine.icons, put("icons"))),
         line("卡片的边", choose("edge", mine.edge, put("edge"))),
         line("首页分几列", h("select", { "aria-label": "首页分几列", onchange: (e) => put("columns")(Number(e.target.value)) },
@@ -377,7 +390,9 @@ function controls(look, apps, tweak) {
         ordered("首页的区块", words.sections, mine.sections, put("sections", true), ["all"]),
         ordered("固定在“常用”里的应用", names, mine.pinned, put("pinned", true)),
         ordered("卡片放大的应用", names, mine.large, put("large", true)),
-        ordered("底栏", words.nav, mine.nav, put("nav", true), mine.nav))));
+        ordered("底栏", words.nav, mine.nav, put("nav", true), mine.nav),
+        line("底栏的样子", choose("bar", mine.bar, put("bar"))),
+        line("选中的", choose("selected", mine.selected, put("selected"))))));
     box.querySelectorAll("details").forEach((d, i) => { d.open = open[i] ?? false; });
     if (at >= 0) box.querySelectorAll("button, input, select")[at]?.focus({ preventScroll: true });
   }

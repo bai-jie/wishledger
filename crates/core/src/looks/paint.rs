@@ -5,7 +5,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Effects, Look, Mode,
+    Effects, Look, Material, Mode,
     color::{BLACK, Color, Lch, WHITE},
 };
 
@@ -184,14 +184,42 @@ impl Base {
         }
     }
 
-    fn accent(&self, wanted: Color, ground: Option<&Ground>) -> Accent {
+    /// 色块分层时的底：从主题色来，只留一点颜色。
+    fn tonal(&self, accent: Color) -> Ground {
+        let w = accent.lch();
+        let from = Lch {
+            l: if self.dark { 0.17 } else { 0.935 },
+            c: (w.c * 0.2).min(0.02),
+            h: w.h,
+        };
+        let ground = self.ground(from.color());
+        let surface = Lch {
+            l: if self.dark { 0.235 } else { 0.985 },
+            c: from.c * 0.5,
+            h: w.h,
+        };
+        Ground {
+            surface: surface.color(),
+            ..ground
+        }
+    }
+
+    fn accent(&self, wanted: Color, ground: Option<&Ground>, material: Material) -> Accent {
         let w = wanted.lch();
+        // 色块分层时按钮、选中的都靠这块底，要看得出
+        let (l, c) = match (material == Material::Tonal, self.dark) {
+            (true, true) => (0.34, 0.07),
+            (true, false) => (0.9, 0.06),
+            (false, true) => (0.32, 0.06),
+            (false, false) => (0.94, 0.035),
+        };
+        let (ink, muted) = ground.map_or((self.inks[0], self.inks[1]), |g| (g.ink, g.muted));
         let soft = Lch {
-            l: if self.dark { 0.32 } else { 0.94 },
-            c: w.c.min(if self.dark { 0.06 } else { 0.035 }),
+            l,
+            c: w.c.min(c),
             h: w.h,
         }
-        .color();
+        .until(!self.dark, |c| readable(c, &[ink, muted]));
         let on = match ground {
             Some(g) => [g.bg, g.surface, g.sunken, soft],
             None => [self.bg, self.surface, self.sunken, soft],
@@ -224,9 +252,14 @@ impl Base {
     }
 
     fn tones(&self, look: &Look) -> Tones {
-        let ground = look.background.map(|c| self.ground(c));
+        let tonal = look.material == Material::Tonal;
+        let accent = (look.accent).or_else(|| tonal.then_some(self.accent));
+        let ground = match look.background {
+            Some(c) => Some(self.ground(c)),
+            None => accent.filter(|_| tonal).map(|c| self.tonal(c)),
+        };
         let on = ground.as_ref();
-        let accent = look.accent.map(|c| self.accent(c, on));
+        let accent = accent.map(|c| self.accent(c, on, look.material));
         let inks = self.inks(on, accent.as_ref());
         let bg = on.map_or(self.bg, |g| g.bg);
         // 默认的光配换过的颜色，也要核对
@@ -315,7 +348,9 @@ mod tests {
             let other = all[(i * 37 + 11) % all.len()];
             let look = Look {
                 accent: Some(*c),
-                background: Some(other),
+                material: Material::ALL[i % 3],
+                background: (i % 2 == 0 || Material::ALL[i % 3] != Material::Tonal)
+                    .then_some(other),
                 glow: Some(vec![*c, other]),
                 effects: Effects::ALL[i % 3],
                 ..Look::default()

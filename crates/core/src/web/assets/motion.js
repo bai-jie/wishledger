@@ -24,6 +24,9 @@ export const LOOK = {
   spread: 0.2,
 };
 
+/** 外观里的“动作”：按钮、卡片用的弹簧。lively 过头约一成，和 Material 3 Expressive 差不多。 */
+export const PACES = { calm: [26, 1], normal: LOOK.x, lively: [19, 0.6] };
+
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
 
 /** 弹簧：[每秒弧度, 阻尼]。阻尼小于 1 会过头再回来。换目标时速度不断。 */

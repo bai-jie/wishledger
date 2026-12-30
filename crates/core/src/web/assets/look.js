@@ -4,6 +4,7 @@
 
 import { run } from "/api.js";
 import { toast } from "/dom.js";
+import { pace } from "/touch.js";
 
 /** 套用外观的页面。批准、权限、卸载、密钥等要看清再决定的不在里面，新加的页面默认也不在。 */
 export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", "look", "explain", "help", "place"].includes(page) && !rescue(page, id);
@@ -11,8 +12,9 @@ export const dressed = (page, id) => ["apps", "open", "wish", "timeline", "me", 
 const rescue = (page, id) => page === "look" && id === "default";
 
 const plain = {
-  mode: "system", accent: null, background: null, glow: null, effects: "soft", edge: "plain", radius: 20, font_size: 15, density: "normal",
-  icons: "color", layout: "cards", columns: 0, sections: ["ask", "pinned", "all"], pinned: [], large: [], nav: ["apps", "wish", "timeline", "me"],
+  mode: "system", accent: null, background: null, glow: null, effects: "soft", edge: "plain", material: "soft", clear: 50, radius: 20, font_size: 15, density: "normal",
+  titles: "normal", lists: "joined", press: "shrink", motion: "normal",
+  icons: "color", layout: "cards", columns: 0, sections: ["ask", "pinned", "all"], pinned: [], large: [], nav: ["apps", "wish", "timeline", "me"], bar: "float", selected: "fill",
 };
 /** 核心说的，见 looks/mod.rs 的 LookNow。没连上时用默认的。 */
 let now = { look: plain, paint: { light: {}, dark: {}, adjusted: [] }, trying: null, apps: {}, choose: false };
@@ -112,6 +114,7 @@ function apply() {
   const on = dressed(name, id);
   root.dataset.effects = on || all.effects === "off" ? all.effects : "soft";
   dress(document.body, on ? shown : undefined);
+  pace(on ? all.motion : "normal");
   for (const f of listeners) f();
 }
 
@@ -143,7 +146,9 @@ export function dress(e, shown) {
   put("radius", l && `${l.radius}px`);
   // 疏密：全部间距一起乘（app.css 的 --s1 到 --s8）
   put("space", l && { compact: 0.75, normal: 1, roomy: 1.25 }[l.density]);
+  put("clear", l && String(l.clear / 50));
   const data = {
+    material: l?.material, titles: l?.titles, lists: l?.lists, feel: l?.press, bar: l?.bar, selected: l?.selected,
     edge: l?.edge, icons: l?.icons, density: l?.density, glow: l?.glow && (l.glow.length > 0 ? "own" : "none"),
   };
   for (const [k, v] of Object.entries(data)) {

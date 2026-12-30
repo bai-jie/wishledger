@@ -4,10 +4,11 @@ import { layout } from "./layout.mjs";
 import { NAME, launch } from "/ui/browsers.mjs";
 
 const [base, ...words] = process.argv.slice(2);
-/** 不是编号，是换个样子截：深色，不要动和透明，大字 */
-const LOOKS = ["dark", "simple", "large"];
+/** 不是编号，是换个样子截：深色，不要动和透明，大字，不拉高窗口、往下滚一点（看底栏透出后面的东西）；`wear=glass` 是全都换上 `look.glass` 那套外观 */
+const LOOKS = ["dark", "simple", "large", "scroll"];
 const look = new Set(words.filter((w) => LOOKS.includes(w)));
-const only = words.filter((w) => !LOOKS.includes(w));
+const wear = words.find((w) => w.startsWith("wear="));
+const only = words.filter((w) => !LOOKS.includes(w) && w !== wear);
 const SIZES = { desktop: { width: 1200, height: 860 }, phone: { width: 390, height: 844 } };
 const FEATURES = [
   look.has("dark") && { name: "prefers-color-scheme", value: "dark" },
@@ -55,7 +56,7 @@ async function worker() {
       await page.goto("about:blank");
       await page.setViewport(viewport);
       if (FEATURES.length) await page.emulateMediaFeatures(FEATURES);
-      await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${s.page}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${wear ? `&${wear}` : ""}${s.page}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       (await page.evaluate(() => window.showcase.problems)).forEach(say);
       await page.evaluate((simple, large) => {
@@ -67,7 +68,10 @@ async function worker() {
       bad.forEach((t) => say(`布局：${t}`));
       worth.push(...listed.map((t) => `${s.id}（${size}）：${t}`));
       // 要整页时把窗口拉高，固定在底部的导航才不会盖在中间；有对话框、应用弹出东西时只看得到这一屏
-      if (!(await page.$("dialog[open], .ui-layer"))) {
+      if (look.has("scroll")) {
+        await page.evaluate(() => window.scrollTo(0, 230));
+        await new Promise((r) => setTimeout(r, 400));
+      } else if (!(await page.$("dialog[open], .ui-layer"))) {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });
       }
