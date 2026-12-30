@@ -2577,10 +2577,10 @@ async function phoneWork() {
   const { frameTree: { frame: { id } } } = await cdp.send("Page.getFrameTree");
   const says = (x) => p.evaluate((x) => window.shellSays(x), x);
   const still = () => until("停下来", () => p.evaluate(() => !document.documentElement.dataset.go && !document.querySelector(".waiting, #behind, #main > [inert]")));
-  /** 做 `f` 时，每次重算了几个元素的样式，重新排版了几次。 */
+  /** 做 `f` 时，每次重算了几个元素的样式，重新排版、重画了几次。 */
   const work = async (f) => {
     const events = [];
-    const more = ({ value }) => events.push(...value.filter((e) => e.args.beginData?.frame === id));
+    const more = ({ value }) => events.push(...value.filter((e) => (e.args.beginData ?? e.args.data)?.frame === id));
     cdp.on("Tracing.dataCollected", more);
     await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline"], excludedCategories: ["*"] } });
     await f();
@@ -2589,7 +2589,7 @@ async function phoneWork() {
     await done;
     cdp.off("Tracing.dataCollected", more);
     const styled = events.filter((e) => e.name === "UpdateLayoutTree").map((e) => e.args.elementCount ?? 0);
-    return { most: Math.max(0, ...styled), all: styled.reduce((a, b) => a + b, 0), layouts: events.filter((e) => e.name === "Layout").length };
+    return { most: Math.max(0, ...styled), all: styled.reduce((a, b) => a + b, 0), layouts: events.filter((e) => e.name === "Layout").length, paints: events.filter((e) => e.name === "Paint").length };
   };
   const count = () => p.evaluate(() => document.querySelectorAll("body *").length);
   const row = "#main > .page-me a.row";
@@ -2643,6 +2643,31 @@ async function phoneWork() {
   assert.deepEqual(shown, { moved: [], far: true }, "露出来的和离开时在同一个地方，屏幕外面的只留着位置");
   // 露出来的那一页要算一遍，放回去时这一页再算一遍，不会更多
   assert.ok(pull.all <= all * 3, `往回拖又放下，两页一共 ${all} 个元素：${JSON.stringify(pull)}`);
+  // 滚动多半从按在一张卡片上开始：按下、松开的样子都不能每一帧重画
+  await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
+  await p.evaluate(() => { location.hash = "#/apps"; });
+  const card = "#main > .page-apps .app-card";
+  await p.waitForSelector(card);
+  await still();
+  for (const feel of ["shrink", "morph", "glow"]) {
+    await p.evaluate((feel) => { document.body.dataset.feel = feel; }, feel);
+    const paints = [];
+    await until(`按一下卡片（${feel}），不每一帧重画`, async () => {
+      await p.evaluate(() => window.scrollTo(0, 0));
+      await sleep(600);
+      const [x, y] = await p.$eval(card, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+      const r = await work(async () => {
+        await p.touchscreen.touchStart(x, y);
+        await sleep(200);
+        // 挪开再放，不算点
+        await p.touchscreen.touchMove(x, y - 40);
+        await p.touchscreen.touchEnd();
+        await sleep(500);
+      });
+      paints.push(r.paints);
+      return r.paints > 0 && r.paints <= 20;
+    }).catch((e) => { throw new Error(`${e.message} 重画了几次：${paints}`); });
+  }
   await p.close();
 }
 

@@ -259,13 +259,13 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a)[data-press=""] { transform: scale(.965); transition-duration: .07s; }
 }
 
-/* 按下的另外两种（外观里的“按下时”）：变方；从里面亮起来。都不画到自己的形状外面；一行一行的只变色（app.css 的 --pressed） */
+/* 按下的另外两种（外观里的“按下时”）：变方；从里面亮起来。都不画到自己的形状外面；一行一行的只变色（app.css 的 --pressed）。
+   变方不慢慢变：圆角一帧一帧变，每帧都要重画，手指落在卡片上开始滚动时会掉帧 */
 [data-feel="morph"] :is(:active, [data-press=""]):is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold, .ui-float *), .button, .app-card, .app-icons a):not(:disabled, .guard *, dialog *) { transform: none !important; border-radius: 8px; background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
 [data-feel="glow"] { --pressed: radial-gradient(closest-side, #ffffff4d, transparent), linear-gradient(color-mix(in srgb, var(--accent) 20%, transparent) 0 100%); }
 [data-feel="glow"] .guard, [data-feel="glow"] dialog:not(.ui-sheet) { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
 [data-feel="glow"] :is(:active, [data-press=""]):is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold), .button, .app-card, .app-icons a):not(:disabled, .guard *, dialog *) { transform: none !important; background-image: var(--pressed); }
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-effects="off"]) [data-feel="morph"] { & button, & .button, & .app-card, & .app-icons a { transition: border-radius var(--spring-ms) var(--spring), background-color .12s; } }
   /* 刚换到这一格：垫底从窄处展开 */
   :root[data-go="side"]:not([data-effects="off"]) [data-selected="pill"] #nav a[aria-current]::before { animation: pick-in var(--spring-ms) var(--spring); }
 }
