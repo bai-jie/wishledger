@@ -188,6 +188,7 @@ fn a_closed_switch_hides_pictures() {
             of: ITEM.into(),
             choice,
             seen: None,
+            per_day: None,
         })
     };
     for choice in [Choice::Ask, Choice::Deny] {

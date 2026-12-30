@@ -80,6 +80,9 @@ export const operationStatus = {
 /** 一条权限的三档。 */
 export const choices = { allow: ["允许", "on"], ask: ["每次问我", "warn"], deny: ["不允许", "bad"] };
 
+/** 没有选过时是哪一档；和核心的 `Choice::unset` 一样。 */
+export const unset = (permission) => (permission === "net.send" ? "ask" : "allow");
+
 /** 清单 `permissions` 里的名字；和能力不完全一样。 */
 export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
 
@@ -125,6 +128,10 @@ const wants = {
 export const want = (p) => {
   if (p.command) return p.command.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${p.command.lines.length} 行命令`;
   if (p.capability === "net.get" && p.resources.some((r) => r.kind === "secret")) return "带上你的密钥读取一个网页";
+  if (p.capability === "net.send") {
+    const to = p.resources.find((r) => r.kind === "domain")?.value;
+    return [p.resources.some((r) => r.kind === "secret") && "带上你的密钥", "往 ", u(to ?? "?"), " 提交内容"];
+  }
   return wants[p.capability] ?? capability(p.capability);
 };
 
@@ -158,6 +165,12 @@ export const stepLine = (names, at) => names.length > 1 && h("div", { class: "st
     at + 1 < names.length ? `接下来是${names.slice(at + 1).join("、")}。` : "这是最后一步。"));
 
 /** 一行说完一次运行：应用自己说了什么就引它的话（加引号，不当成事实），没说就写记录里的事实。 */
+/** 撤销不了全部时：能撤什么，什么收不回。都能撤、都不能撤的不用说。 */
+export const undoLimits = (e) => {
+  const lost = e.lasting?.length > 0 && `${e.lasting.join("、")}收不回`;
+  return !lost ? "" : e.undoable > 0 ? `只能撤销${e.undo_kinds.join("、")}，${lost}` : e.undone > 0 ? lost : "";
+};
+
 export const saidOrDid = (e, max = 120) => (e.app_says && !e.error && !e.input_error
   ? ["“", u(e.app_says.split("\n")[0].slice(0, max)), "”"] : u(e.summary.split("\n")[0].slice(0, max)));
 

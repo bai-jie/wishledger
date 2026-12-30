@@ -110,6 +110,9 @@ enum Sub {
         /// 放回允许时不再询问
         #[arg(long, requires = "set")]
         yes: bool,
+        /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
+        #[arg(long, requires = "set", value_name = "次数|unlimited")]
+        per_day: Option<String>,
         /// 有待启用的版本时，看正在用的
         #[arg(long, conflicts_with_all = ["confirm", "set"])]
         active: bool,
@@ -796,19 +799,26 @@ fn run(args: Args) -> Result<(), String> {
             id,
             digest,
             whole_run,
-        } => Command::Answer {
-            id,
-            digest,
-            allow: true,
-            note: String::new(),
-            whole_run,
-        },
+        } => {
+            if whole_run && !prompt::sure_of_whole_run(&c, id)? {
+                return Ok(());
+            }
+            Command::Answer {
+                id,
+                digest,
+                allow: true,
+                note: String::new(),
+                whole_run,
+                always: None,
+            }
+        }
         Sub::Reject { id, digest, note } => Command::Answer {
             id,
             digest,
             allow: false,
             note,
             whole_run: false,
+            always: None,
         },
         Sub::Unanswered => Command::Unanswered {},
         Sub::Rerun {
@@ -863,8 +873,15 @@ fn run(args: Args) -> Result<(), String> {
             println!("{}", add.run(&c)?);
             return Ok(());
         }
-        Sub::Permissions { app, set, yes, .. } if !set.is_empty() => {
-            match permissions::set(&c, app, &set[0], &set[1], yes, args.json)? {
+        Sub::Permissions {
+            app,
+            set,
+            yes,
+            per_day,
+            ..
+        } if !set.is_empty() => {
+            let per_day = per_day.as_deref().map(permissions::per_day).transpose()?;
+            match permissions::set(&c, app, &set[0], &set[1], per_day, yes, args.json)? {
                 Some(c) => c,
                 None => return Ok(()),
             }

@@ -156,6 +156,7 @@ impl Core {
     /// 按用户选的时间和总量清理大块内容。
     pub fn purge(&self) -> DbResult<usize> {
         self.purge_unanswered()?;
+        self.purge_sends()?;
         let r = self.retention()?;
         self.store.purge(
             self.now(),
@@ -1325,6 +1326,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/wish",
     "/allow",
     "/whole_run",
+    "/always/most",
+    "/per_day/most",
     "/choice",
     "/on",
     "/days",

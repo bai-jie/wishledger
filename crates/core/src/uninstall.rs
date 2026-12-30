@@ -270,6 +270,10 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "explanations",
         "app_looks",
         "selected",
+        "sends",
+        "sent_from",
+        "auto_sends",
+        "many_sends",
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }

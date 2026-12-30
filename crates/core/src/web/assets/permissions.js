@@ -3,7 +3,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
-import { choices, permission, tag } from "/words.js";
+import { choices, permission, tag, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -12,21 +12,51 @@ const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? 
 
 const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
 
+/** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
+export function perDay(auto) {
+  const about = h("div", { "aria-live": "polite" });
+  const explain = () => fill(about, none.checked
+    ? h("div", { class: "risk" },
+      h("p", {}, "不限的话，提交多少次都不会再问你，发出去的收不回。"),
+      h("p", {}, `24 小时内到了 ${auto.notice} 次会通知你一声（一天最多一次），但不会停下来。`),
+      h("p", {}, "在“我的”里的“自动同意”，能看到提交了几次，也能改回“每次问我”。"))
+    : h("p", { class: "hint" }, "到了次数就先问你，不会出错。"));
+  const most = h("input", { type: "number", name: "per-day", min: 1, max: 1000000, step: 1, value: auto.per_day.most ?? 20, disabled: auto.per_day.most === null });
+  const none = h("input", { type: "checkbox", name: "no-limit", checked: auto.per_day.most === null, onchange: () => { most.disabled = none.checked; explain(); } });
+  explain();
+  const element = h("div", { class: "per-day" },
+    h("label", { class: "check" }, "24 小时内最多自动提交", most, "次"),
+    h("label", { class: "check" }, none, "不限次数"),
+    auto.used > 0 && h("p", { class: "hint" }, `24 小时内已经自动提交 ${auto.used} 次。`),
+    about);
+  return { element, value: () => (none.checked ? { most: null } : most.reportValidity() && most.value !== "" ? { most: Number(most.value) } : null) };
+}
+export const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 小时内最多自动提交 ${n.most} 次，到了就先问你`);
+export const limited = (n) => n && `，${limit(n)}`;
+
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e) {
-  if (choice === "allow" && e && e.choice !== "allow") {
+  let most;
+  if (choice === "allow" && e && (e.choice !== "allow" || e.auto)) {
+    // 本来就不是“允许”的，谈不上放回
+    const back = unset(of.permission) === "allow" ? "放回" : "改成";
+    const times = e.auto && perDay(e.auto);
+    const now = e.choice === "allow";
     const yes = await confirm({
-      title: "放回“允许”？",
+      title: now ? "最多自动提交几次？" : `${back}“允许”？`,
       body: [
-        h("p", {}, named(e), "，现在是“", choices[e.choice][0], "”。放回以后，它能直接做，不再问你。"),
+        h("p", {}, named(e), now ? "。" : ["，现在是“", choices[e.choice][0], `”。${back}以后，它能直接做，不再问你。`]),
+        times?.element,
         other(e),
-        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意，放回以后可能会"), ul(e.opens.map((x) => u(x)))),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x)))),
       ],
-      ok: "放回“允许”",
+      ok: now ? "保存" : `${back}“允许”`,
+      danger: !now && back === "改成",
+      ready: times && (() => (most = times.value()) !== null),
     });
     if (!yes) return null;
   }
-  return run("set_permission", { app, of, choice, ...(e?.seen ? { seen: e.seen } : {}) });
+  return run("set_permission", { app, of, choice, ...(e?.seen ? { seen: e.seen } : {}), ...(most ? { per_day: most } : {}) });
 }
 
 /** 规则页的“改回允许”：先找到它现在是哪一条，好说清楚会放开什么。 */
@@ -80,6 +110,11 @@ function entries(r, changed) {
         first && h("p", { class: "hint" }, u(e.about)),
         !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
+        e.auto && e.choice === "allow" && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
+          action("改次数", async () => {
+            const now = await set(r.app, e.of, "allow", e);
+            if (now) await changed(now, e.key);
+          }, { class: "link", "aria-label": `改次数：${e.title}${e.scope ? `：${e.scope}` : ""}` })),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
@@ -149,7 +184,7 @@ export const helpers = (r) => offered(r).map((o) => h("section", { class: "helpe
   h("p", { class: "hint" }, `版本 ${o.version}，`, o.installed ? "装着，没有启用" : "还没有装", "。以后可以单独停用或卸载它。")));
 
 /** 收紧了哪些，一行一条。 */
-export const tightened = (r) => r.items.filter((e) => e.choice !== "allow").map((e) => [named(e), " ", tag(choices[e.choice])]);
+export const tightened = (r) => r.items.filter((e) => e.choice !== "allow" && e.choice !== unset(e.of.permission)).map((e) => [named(e), " ", tag(choices[e.choice])]);
 
 /** 展开着“正在用的版本”的应用：改过以后重画时照样展开。 */
 const opened = new Set();

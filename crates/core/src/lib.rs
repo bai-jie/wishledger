@@ -52,6 +52,8 @@ pub mod runs;
 pub mod sandbox;
 pub mod scheduler;
 pub mod secrets;
+pub mod send_items;
+pub mod sends;
 pub mod server;
 pub mod switches;
 pub mod system;

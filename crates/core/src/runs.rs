@@ -31,6 +31,7 @@ use crate::{
     news::SYSTEM,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stopped, StoppedBy},
     scheduler::shown,
+    sends,
     text::clip,
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui,
@@ -607,7 +608,8 @@ impl Core {
             Ok(())
         };
         // 不管运行没运行，批准都用掉了
-        let asked = Arc::new(AskedInRun::of(event, self.take_grant(event)?));
+        let granted = self.take_grant(event)?;
+        let asked = Arc::new(AskedInRun::of(event, granted, self.origin_of_event(event)?));
         let off = || match self.app(app) {
             Ok(None) => skip("应用已卸载".into()),
             _ => skip("应用已停用或暂停".into()),
@@ -763,7 +765,9 @@ impl Core {
         }
         // 核对用完了；里面是没有写回的改动
         crate::builtin::cmd::remove_tree(&self.options.data_dir.join("staging"));
+        let now = self.now();
         self.store.tx(|tx| {
+            sends::plans_interrupted(tx, now)?;
             tx.execute(
                 "UPDATE plans SET status = 'interrupted' WHERE status = 'executing'",
                 [],
@@ -879,6 +883,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            sending: None,
             read: &OnceLock::new(),
             session: None,
             record_data: &|_| Ok(()),

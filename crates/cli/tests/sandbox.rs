@@ -502,6 +502,7 @@ fn commands_need_an_answer_by_default() {
         allow: true,
         note: String::new(),
         whole_run: false,
+        always: None,
     };
     e.system.execute(c).unwrap();
     ok(t.join().unwrap());
