@@ -216,7 +216,7 @@ const STYLE: &str = "body{font:16px/1.7 system-ui,sans-serif;margin:0;background
 color:light-dark(#111,#eee)}main{max-width:36em;margin:18vh auto 0;padding:0 24px}h1{font-size:24px}\
 pre{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #888;padding-left:12px;max-height:30vh;\
 overflow:auto}a{display:inline-block;padding:6px 16px;border:1px solid #888;border-radius:6px;color:inherit;\
-text-decoration:none}a.main{background:#1d5c4a;border-color:#1d5c4a;color:#fff}";
+text-decoration:none}a.main{background:#4f3fc4;border-color:#4f3fc4;color:#fff}";
 
 #[cfg(test)]
 mod tests {

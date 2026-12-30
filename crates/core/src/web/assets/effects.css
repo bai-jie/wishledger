@@ -32,9 +32,10 @@ body.offline #light { opacity: 0 !important; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
 /* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
-:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); }
+:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); --good-plain: var(--good); }
 :root:not([data-effects="off"]) body[data-lit] > :not(.guard, dialog) {
   --muted: color-mix(in srgb, var(--muted-plain) 70%, var(--ink)); --accent: color-mix(in srgb, var(--accent-plain) 70%, var(--ink));
+  --good: color-mix(in srgb, var(--good-plain) 70%, var(--ink));
 }
 
 /* 玻璃：浮着的底栏、圆按钮；卡片只是稍微透一点，不模糊 */

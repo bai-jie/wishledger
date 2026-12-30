@@ -38,7 +38,6 @@ use objc2_user_notifications::{
 };
 use tauri::{
     App, AppHandle, Manager, RunEvent, WebviewWindow, Wry,
-    image::Image,
     menu::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu},
     tray::{TrayIcon, TrayIconBuilder},
 };
@@ -346,9 +345,8 @@ pub struct TrayHandle {
 }
 
 pub fn tray(app: &App, tell: Tell) -> Result<TrayHandle, String> {
-    let icon = app.default_window_icon().ok_or("没有图标")?;
-    let (width, height) = (icon.width(), icon.height());
-    let icon = Image::new_owned(cut_out(icon.rgba()), width, height);
+    // 只有透明度，颜色由系统按深浅色填
+    let icon = tauri::include_image!("icons/menu.png");
     let make = || {
         let item = |id, text, on| MenuItem::with_id(app, id, text, on, None::<&str>);
         let status = item(WAITING, "正在启动…", false)?;
@@ -381,19 +379,6 @@ pub fn tray(app: &App, tell: Tell) -> Result<TrayHandle, String> {
         })
     };
     make().map_err(|e| e.to_string())
-}
-
-/// 菜单栏的图标只用透明度，颜色由系统按深浅色填。底色留下，白线和勾镂空。
-fn cut_out(rgba: &[u8]) -> Vec<u8> {
-    let (pixels, _) = rgba.as_chunks::<4>();
-    let mut out = Vec::with_capacity(rgba.len());
-    for [r, g, b, a] in pixels {
-        let light = (u32::from(*r) + u32::from(*g) + u32::from(*b)) / 3;
-        // 底色约 65，勾约 193，线 255
-        let keep = 255 - (light.clamp(90, 180) - 90) * 255 / 90;
-        out.extend([0, 0, 0, (u32::from(*a) * keep / 255) as u8]);
-    }
-    out
 }
 
 pub fn update(t: &TrayHandle, s: Shows) {
@@ -890,16 +875,9 @@ mod tests {
 
     #[test]
     fn the_menu_bar_icon_is_only_a_shape() {
-        let rgba = [
-            [0x1d, 0x5c, 0x4a, 0xff],
-            [0xff, 0xff, 0xff, 0xff],
-            [0x9f, 0xe0, 0xc6, 0xff],
-            [0, 0, 0, 0],
-        ];
-        let out = cut_out(rgba.as_flattened());
-        assert_eq!(
-            out.as_chunks::<4>().0,
-            [[0, 0, 0, 255], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]]
-        );
+        let icon = tauri::include_image!("icons/menu.png");
+        let (pixels, _) = icon.rgba().as_chunks::<4>();
+        assert!(pixels.iter().all(|p| p[..3] == [0, 0, 0]));
+        assert!([0, 255].iter().all(|a| pixels.iter().any(|p| p[3] == *a)));
     }
 }

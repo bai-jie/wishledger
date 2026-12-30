@@ -62,7 +62,7 @@ struct Base {
     surface: Color,
     sunken: Color,
     /// 直接写在底色上的字，都要看得清
-    inks: [Color; 4],
+    inks: [Color; 5],
     accent: Color,
     glow: [Color; 3],
 }
@@ -72,18 +72,19 @@ const LIGHT: Base = Base {
     bg: Color([0xf5, 0xf6, 0xf7]),
     surface: WHITE,
     sunken: Color([0xee, 0xf0, 0xf2]),
-    // ink、muted、bad、warn
+    // ink、muted、bad、warn、good
     inks: [
         Color([0x13, 0x14, 0x16]),
         Color([0x5f, 0x63, 0x6b]),
         Color([0xb0, 0x27, 0x1d]),
         Color([0x7a, 0x51, 0x00]),
+        Color([0x0f, 0x6e, 0x53]),
     ],
-    accent: Color([0x0f, 0x6e, 0x53]),
+    accent: Color([0x4f, 0x3f, 0xc4]),
     glow: [
-        Color([0xa9, 0xe8, 0xd9]),
-        Color([0xbc, 0xcf, 0xff]),
-        Color([0xff, 0xe0, 0xc8]),
+        Color([0xcd, 0xc6, 0xff]),
+        Color([0xc4, 0xd8, 0xff]),
+        Color([0xff, 0xd6, 0xe4]),
     ],
 };
 const DARK: Base = Base {
@@ -96,12 +97,13 @@ const DARK: Base = Base {
         Color([0x9b, 0xa0, 0xa8]),
         Color([0xff, 0x9c, 0x8d]),
         Color([0xef, 0xc5, 0x67]),
+        Color([0x5f, 0xd0, 0xa5]),
     ],
-    accent: Color([0x5f, 0xd0, 0xa5]),
+    accent: Color([0xb3, 0xa6, 0xff]),
     glow: [
-        Color([0x0f, 0x4a, 0x3f]),
-        Color([0x1f, 0x31, 0x77]),
-        Color([0x3b, 0x1f, 0x66]),
+        Color([0x2e, 0x25, 0x78]),
+        Color([0x1b, 0x3a, 0x78]),
+        Color([0x4d, 0x1d, 0x4c]),
     ],
 };
 
@@ -248,14 +250,15 @@ impl Base {
     }
 
     /// 直接写在底色上的字。
-    fn inks(&self, ground: Option<&Ground>, accent: Option<&Accent>) -> [Color; 5] {
-        let [ink, muted, bad, warn] = self.inks;
+    fn inks(&self, ground: Option<&Ground>, accent: Option<&Accent>) -> [Color; 6] {
+        let [ink, muted, bad, warn, good] = self.inks;
         let (ink, muted) = ground.map_or((ink, muted), |g| (g.ink, g.muted));
         [
             ink,
             muted,
             bad,
             warn,
+            good,
             accent.map_or(self.accent, |a| a.accent),
         ]
     }
@@ -393,7 +396,7 @@ mod tests {
             1.0 - 2.0 * percent / 100.0
         };
         for (base, behind, bar) in [(LIGHT, BLACK, thin(23.0)), (DARK, WHITE, thin(18.0))] {
-            let [ink, muted, bad, _] = base.inks;
+            let [ink, muted, bad, ..] = base.inks;
             // 浅色时玻璃比卡片灰一点，放在白卡片上才看得出
             let pane = if base.dark {
                 base.surface
@@ -425,7 +428,7 @@ mod tests {
             assert_eq!(of("surface")[i], base.surface);
             assert_eq!(of("sunken")[i], base.sunken);
             assert_eq!(of("accent")[i], base.accent);
-            let inks = ["ink", "muted", "bad", "warn"].map(|n| of(n)[i]);
+            let inks = ["ink", "muted", "bad", "warn", "good"].map(|n| of(n)[i]);
             assert_eq!(inks, base.inks);
             let glow = ["glow-1", "glow-2", "glow-3"].map(|n| of(n)[i]);
             assert_eq!(glow, base.glow);

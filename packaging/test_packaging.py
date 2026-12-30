@@ -4,6 +4,7 @@ import contextlib, hashlib, io, json, os, pathlib, subprocess, tempfile, unittes
 from unittest import mock
 
 import dev_release as d
+import icon
 import licenses
 
 SHA = "60f10086" + "0" * 56
@@ -13,6 +14,11 @@ def release(n, **other):
     sha = f"{n:07x}" + "0" * 57
     r = {"id": n, "tag_name": d.name_of(1_800_000_000 + n, sha), "prerelease": True, "draft": False, "target_commitish": sha, "author": {"login": d.BOT}}
     return {**r, **other}
+
+
+class Icon(unittest.TestCase):
+    def test_drawn_from_the_one_description(self):
+        self.assertEqual(icon.stale(), [], "运行 python3 packaging/icon.py")
 
 
 class Release(unittest.TestCase):

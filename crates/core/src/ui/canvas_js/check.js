@@ -5,7 +5,7 @@
   const hues = ["red", "orange", "amber", "green", "teal", "blue", "indigo", "purple", "pink", "brown", "gray"];
   const theme = {
     bg: "#f5f6f7", surface: "#ffffff", sunken: "#eef0f2", ink: "#131416", muted: "#5f636b", faint: "#9a9ea6", line: "#0000000f",
-    accent: "#0f6e53", accentInk: "#ffffff", accentSoft: "#e2f2ec", bad: "#b0271d", badSoft: "#fbe9e7",
+    accent: "#4f3fc4", accentInk: "#ffffff", accentSoft: "#ebe8fc", bad: "#b0271d", badSoft: "#fbe9e7",
     hues: Object.fromEntries(hues.map((k) => [k, { solid: "#2f6ad9", ink: "#2353b0", soft: "#e6edfb" }])),
     dark: false, reduced: false, radius: 20,
   };

@@ -99,9 +99,9 @@ const ALL: &[Preset] = &[
             colors(
                 l,
                 Mode::System,
-                0x1a62d8,
+                0x0068d0,
                 None,
-                &[0xc9deff, 0xddd6ff, 0xc6ecf5],
+                &[0xc9deff, 0xc6ecf5, 0xd3f3e6],
             );
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
             (l.material, l.clear, l.selected) = (Material::Glass, 90, Selected::Tint);
@@ -113,7 +113,7 @@ const ALL: &[Preset] = &[
         title: "柔彩",
         description: "从一种颜色调出整套，列表一行一块，按下会变形。接近 Material 3 Expressive 的样子",
         change: |l| {
-            colors(l, Mode::System, 0x6a55a8, None, &[]);
+            colors(l, Mode::System, 0x4c662b, None, &[]);
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
             (l.material, l.lists, l.bar) = (Material::Tonal, Lists::Apart, Bar::Dock);
             (l.selected, l.press, l.motion) = (Selected::Pill, Press::Morph, Motion::Lively);

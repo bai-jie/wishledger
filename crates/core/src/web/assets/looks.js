@@ -374,7 +374,7 @@ function controls(look, apps, tweak) {
     const open = [...box.querySelectorAll("details")].map((d) => d.open);
     fill(box,
       line("深浅", choose("mode", mine.mode, put("mode"))),
-      color("accent", "主题色", mine.accent, "#1d5c4a", put("accent", true)),
+      color("accent", "主题色", mine.accent, "#4f3fc4", put("accent", true)),
       onPhone() && mine.material === "tonal" && line("手机壁纸", button("用壁纸的颜色", fromWallpaper)),
       range("字号", mine.font_size, [13, 22], "像素", put("font_size")),
       line("特效", choose("effects", mine.effects, put("effects"))),
@@ -436,7 +436,7 @@ async function one(root, id) {
     const row = (k, text, control) => h("div", { class: "look-own" }, control, follow(k, text));
     fill(picture, sketch(look, mine.paint, "big"));
     fill(box,
-      row("accent", "主题色", line("主题色", h("input", { type: "color", value: o.accent ?? look.accent ?? "#1d5c4a", "aria-label": "主题色", onchange: (e) => put("accent")(e.target.value) }))),
+      row("accent", "主题色", line("主题色", h("input", { type: "color", value: o.accent ?? look.accent ?? "#4f3fc4", "aria-label": "主题色", onchange: (e) => put("accent")(e.target.value) }))),
       row("effects", "特效", line("特效", choose("effects", look.effects, put("effects")))),
       row("font_size", "字号", range("字号", look.font_size, [13, 22], "像素", put("font_size"))),
       row("density", "疏密", line("疏密", choose("density", look.density, put("density")))),

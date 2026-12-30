@@ -141,7 +141,7 @@
   .nav-pinned { margin-top: var(--s4); }
   .nav-pinned > p { font-size: var(--text-xs); color: var(--muted); padding: 0 var(--s3) var(--s1); }
   .connection { margin-top: auto; padding: var(--s3) var(--s3) 0; font-size: var(--text-s); color: var(--muted); }
-  .connection::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); margin-right: var(--s2); vertical-align: 1px; }
+  .connection::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--good); margin-right: var(--s2); vertical-align: 1px; }
   .connection.lost { color: var(--bad); }
   .connection.lost::before { background: var(--bad); }
   #offline { left: 224px; }
