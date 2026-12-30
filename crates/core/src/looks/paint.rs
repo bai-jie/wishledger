@@ -142,7 +142,7 @@ impl Glass {
         let tone = match dark {
             true => {
                 let last = (cap - 0.152 * hold) / (1.0 - hold).max(0.001);
-                [1.4 + 0.3 * more, 1.0, last.min(1.0)]
+                [1.15, 1.0, last.min(1.0)]
             }
             false => [0.5 + 0.5 / steep, steep, 1.0],
         };
@@ -570,7 +570,7 @@ mod tests {
         for text in [
             "--hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.15 + .12 * var(--dim)) * var(--past)); --cap: .38;",
             "--steep: calc(2.333 - .333 * var(--past));",
-            "saturate(150%) brightness(calc((1.4 + .3 * var(--past)) * var(--dim) + (1 - var(--dim)) * (.5 + .5 / var(--steep)))) contrast(calc(var(--dim) + (1 - var(--dim)) * var(--steep)))",
+            "saturate(150%) brightness(calc(1.15 * var(--dim) + (1 - var(--dim)) * (.5 + .5 / var(--steep)))) contrast(calc(var(--dim) + (1 - var(--dim)) * var(--steep)))",
             "brightness(max(1 - var(--dim), min(1, (var(--cap) - .152 * var(--hold)) / max(1 - var(--hold), .001))))",
             "--hold: calc(1 - (.28 + .05 * var(--dim)) * var(--to) - (.02 + .13 * var(--dim)) * var(--past)); --cap: .32;",
             "--hold: calc(1 - (.11 + .14 * var(--dim)) * var(--to) - (.07 + .08 * var(--dim)) * var(--past)); --cap: .25;",
