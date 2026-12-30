@@ -28,7 +28,7 @@ use crate::{
     secrets::SecretSpec,
     secrets::{number, site_in, site_shown},
     switches::with_staged,
-    switches::{ClosedRisk, Look, PermissionEntry, choices_of, mismatches, with_choices},
+    switches::{ClosedRisk, Grown, Look, PermissionEntry, choices_of, mismatches, with_choices},
 };
 
 /// 一个版本（代入设置后）能做什么。`digest` 标识这份内容，确认时要带上它，
@@ -69,6 +69,12 @@ pub struct PermissionReview {
     /// `risks` 里因为收紧了权限，现在走不通的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<ClosedRisk>,
+    /// `risks` 里要给了用到时才要的权限以后才走得通的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub later: Vec<ClosedRisk>,
+    /// 更新、改设置时：比正在用的多出来的。没有正在用的，或看的就是它时没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grown: Option<Grown>,
     /// 有的收紧以后，换成另一种的：如读不了内容，但还看得到文件名
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left: Vec<String>,
@@ -129,7 +135,7 @@ pub(crate) fn trigger_texts(
 ) -> Vec<String> {
     let one = |t: &Trigger| match t.event == FS_ADDED {
         true => added_text(t, m, settings),
-        false => trigger_text(t),
+        false => timer_text(t, m, settings),
     };
     m.triggers.iter().map(one).collect()
 }
@@ -154,6 +160,20 @@ fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, Stri
         }
         Some(ScopeItem::Literal(f)) => format!("{switch}“{f}”{HOW}"),
         None => format!("{switch}文件夹{HOW}"),
+    }
+}
+
+/// 定时可以有开关；别的没有。
+fn timer_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, String>>) -> String {
+    let text = trigger_text(t);
+    let Some(k) = &t.only_if else {
+        return text;
+    };
+    let title = m.settings.get(k).map_or(k.clone(), |s| s.title.clone());
+    match settings {
+        Some(s) if t.is_on(s) => text,
+        Some(_) => format!("{text}不运行：设置“{title}”关着"),
+        None => format!("设置“{title}”开着，{text}"),
     }
 }
 
@@ -298,6 +318,19 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     }
     if !a.manifest.optional.is_empty() {
         v["optional"] = json!(a.manifest.optional);
+    }
+    // 打开着的开关：哪几组自己运行时也有，哪些定时在走
+    let on: Vec<_> = (a.manifest.optional.values())
+        .filter_map(|o| o.switch.as_ref())
+        .filter(|k| optional::is_on(&a.config.settings, k))
+        .collect();
+    if !on.is_empty() {
+        v["on"] = json!(on);
+    }
+    let mut timers = a.timers();
+    timers.retain(|t| t.only_if.is_some());
+    if !timers.is_empty() {
+        v["timers"] = json!(timers);
     }
     // 看哪个文件夹、开没开着，由设置决定
     let watched = |t: &Trigger| t.watches(&a.config.settings);
@@ -880,6 +913,17 @@ impl Core {
         config: &Config,
         confirmed: Option<&str>,
     ) -> Result<Looked, String> {
+        self.look_at_with(app, config, confirmed, Secrets::new())
+    }
+
+    /// `drafts`：刚在卡上填、还没有存的密钥。
+    pub(crate) fn look_at_with(
+        &self,
+        app: &str,
+        config: &Config,
+        confirmed: Option<&str>,
+        drafts: Secrets,
+    ) -> Result<Looked, String> {
         let (package, _) = self
             .package(app, config.version)
             .map_err(|e| e.to_string())?
@@ -890,7 +934,7 @@ impl Core {
                 .map_err(|e| e.to_string())?,
         );
         // 用到时才要的权限才用得着的，不挡启用
-        let later = optional::only_optional(&package.manifest);
+        let later = optional::only_optional(&package.manifest, &config.settings);
         let needed =
             |f: &String| (config.settings.iter()).any(|(k, v)| v == f && !later.contains(k));
         let mut moved = package
@@ -898,7 +942,8 @@ impl Core {
             .moved_folders(&config.settings, self.home());
         moved.retain(|(f, _)| needed(f));
         missing.extend(moved.iter().map(|(folder, now)| moved_text(folder, now)));
-        let secrets = self.secret_specs().map_err(|e| e.to_string())?;
+        let mut secrets = self.secret_specs().map_err(|e| e.to_string())?;
+        secrets.extend(drafts);
         let permissions = package
             .manifest
             .effective_permissions(&config.settings, true)?;
@@ -980,6 +1025,7 @@ impl Core {
             secrets: &secrets,
         };
         let (closed, left) = look.closed(&all_risks);
+        let later = look.later(&all_risks);
         // 说的是这台设备，不是应用：不算进 `digest`
         for x in self.options.unavailable() {
             if a.permissions.contains_key(x.capability) {
@@ -989,8 +1035,20 @@ impl Core {
         let (entries, unmatched) = (look.entries(), look.unmatched());
         let (permissions, triggers, provides) = lines(&a, &others, self.home(), &secrets);
         let mut changes = vec![];
+        let mut grown = None;
         if let Some(old) = &active {
             let (p, t, v) = lines(old, &others, self.home(), &secrets);
+            if row.active.as_ref() != Some(config) {
+                let new = |now: &[String], old: &[String]| -> Vec<String> {
+                    now.iter().filter(|l| !old.contains(l)).cloned().collect()
+                };
+                grown = Some(Grown {
+                    items: look.grown(old),
+                    triggers: new(&triggers, &t),
+                    triggers_before: new(&t, &triggers),
+                    provides: new(&provides, &v),
+                });
+            }
             for (new, old) in [(&permissions, &p), (&triggers, &t), (&provides, &v)] {
                 changes.extend(
                     new.iter()
@@ -1040,6 +1098,8 @@ impl Core {
             items: entries,
             unmatched,
             closed,
+            later,
+            grown,
             left,
             app: app.into(),
             name: a.manifest.name.clone(),
@@ -1050,7 +1110,8 @@ impl Core {
             risks,
             permissions,
             triggers,
-            runs_alone: a.manifest.triggers.iter().any(|t| t.event != "manual"),
+            runs_alone: (a.manifest.triggers.iter())
+                .any(|t| t.event != "manual" && t.is_on(&a.config.settings)),
             provides,
             changes,
             digest,

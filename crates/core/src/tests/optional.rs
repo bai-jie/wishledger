@@ -11,10 +11,10 @@ use crate::{
     timeline::Operation,
 };
 
-const LIST: &str = "fs.list:~/Downloads";
-const SEND: &str = "net.send:a.example.com";
+pub(super) const LIST: &str = "fs.list:~/Downloads";
+pub(super) const SEND: &str = "net.send:a.example.com";
 /// 应用能看到的全部：没有给、不给、不是用户操作，都是同一句。
-const NO: &str = "denied: 没有得到允许：fs.list";
+pub(super) const NO: &str = "denied: 没有得到允许：fs.list";
 
 const TELL: &str = "const tell = async (f: () => Promise<any>): Promise<string> => {
     try { const r = await f(); return r.result ? `${r.result} ${r.status}` : 'ok'; }
@@ -34,7 +34,7 @@ const DO: &str = "const one = (what: string): Promise<string> => tell(() => {
     return out.join('|');
   };";
 
-fn code() -> String {
+pub(super) fn code() -> String {
     format!(
         "{TELL}\n{DO}
         export async function view(): Promise<View> {{ return {{ type: 'text', text: 'x' }}; }}
@@ -46,7 +46,7 @@ fn code() -> String {
 }
 
 /// 两个功能：看下载文件夹，和提交到网站。`more` 盖住清单里的。
-fn app(version: u32, more: Value) -> Package {
+pub(super) fn app(version: u32, more: Value) -> Package {
     let mut m = json!({
         "ui": {"actor": "main"},
         "triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
@@ -62,7 +62,7 @@ fn app(version: u32, more: Value) -> Package {
     package("opt", version, m, &format!("/* {version} */ {}", code()))
 }
 
-fn env(s: Option<&Site>, f: impl FnOnce(&mut SystemOptions)) -> Env {
+pub(super) fn env(s: Option<&Site>, f: impl FnOnce(&mut SystemOptions)) -> Env {
     Env::with(|o| {
         can_answer(o);
         o.limits.run_time = Duration::from_secs(20);
@@ -78,11 +78,11 @@ fn ready() -> Env {
     e
 }
 
-fn tap(name: &str) -> Command {
+pub(super) fn tap(name: &str) -> Command {
     tap_on("opt", 1, name)
 }
 
-fn tap_on(app: &str, version: u32, name: &str) -> Command {
+pub(super) fn tap_on(app: &str, version: u32, name: &str) -> Command {
     Command::AppAct {
         app: app.into(),
         version,
@@ -95,7 +95,7 @@ fn tap_on(app: &str, version: u32, name: &str) -> Command {
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Say {
+pub(super) enum Say {
     Give,
     Refuse,
     Once,
@@ -103,7 +103,7 @@ enum Say {
 }
 use Say::*;
 
-fn reply(p: &PendingApproval, say: Say) -> Command {
+pub(super) fn reply(p: &PendingApproval, say: Say) -> Command {
     let mut c = answer(p, matches!(say, Give | Once));
     if let Command::Answer { optional, .. } = &mut c {
         *optional = match say {
@@ -116,7 +116,7 @@ fn reply(p: &PendingApproval, say: Say) -> Command {
 }
 
 /// 做一件会问的事，依次这样答复；返回结果和问了哪些。多问的拒绝。
-fn during(e: &Env, c: Command, says_: &[Say]) -> (RunDetail, Vec<PendingApproval>) {
+pub(super) fn during(e: &Env, c: Command, says_: &[Say]) -> (RunDetail, Vec<PendingApproval>) {
     std::thread::scope(|s| {
         let t = s.spawn(|| match e.run(c) {
             Response::Triggered(d) => *d,
@@ -137,21 +137,21 @@ fn during(e: &Env, c: Command, says_: &[Say]) -> (RunDetail, Vec<PendingApproval
 }
 
 /// 点一下，得到什么，问了几次。
-fn click(e: &Env, name: &str, answers: &[Say]) -> (String, usize) {
+pub(super) fn click(e: &Env, name: &str, answers: &[Say]) -> (String, usize) {
     let (d, asked) = during(e, tap(name), answers);
     (says(&d).to_string(), asked.len())
 }
 
-fn got(text: &str, asked: usize) -> (String, usize) {
+pub(super) fn got(text: &str, asked: usize) -> (String, usize) {
     (text.into(), asked)
 }
 
-fn group(e: &Env, name: &str) -> OptionalNow {
+pub(super) fn group(e: &Env, name: &str) -> OptionalNow {
     let all = e.permissions("opt").optional;
     all.into_iter().find(|g| g.name == name).unwrap()
 }
 
-fn set(e: &Env, name: &str, refuse: bool) {
+pub(super) fn set(e: &Env, name: &str, refuse: bool) {
     e.run(Command::SetOptional {
         app: "opt".into(),
         name: name.into(),
@@ -450,7 +450,7 @@ fn taking_it_back_works_at_once() {
     assert_eq!(e.fail(none).code, CommandErrorCode::NotFound);
 }
 
-fn ok() -> String {
+pub(super) fn ok() -> String {
     "HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".into()
 }
 
@@ -564,7 +564,7 @@ fn stricter_rules_still_hold() {
     assert_eq!(group(&e, "look").choice, None);
 }
 
-fn ask_list(e: &Env, outcome: Outcome) {
+pub(super) fn ask_list(e: &Env, outcome: Outcome) {
     e.run(Command::AddRule {
         rule: RuleSpec {
             outcome,
@@ -651,7 +651,7 @@ fn a_changed_group_is_asked_again() {
     assert_eq!((says(&d), asked.len()), ("ok", 0));
 }
 
-/// 没填设置的不挡启用，也不弹：先去填。
+/// 没填设置的不挡启用；别的组也用着的设置不能在卡上填，不弹：先去填。
 #[test]
 fn settings_come_first() {
     let s = site();
@@ -659,8 +659,11 @@ fn settings_come_first() {
     let e = env(Some(&s), |_| {});
     let more = json!({
         "settings": {"to": {"title": "发到哪", "type": "url", "required": true}},
-        "permissions": {"net.send": [{"setting": "to"}]},
-        "optional": {"post": {"title": "记到网站", "permissions": ["net.send:@to"]}},
+        "permissions": {"net.send": [{"setting": "to"}], "net.get": [{"setting": "to"}]},
+        "optional": {
+            "post": {"title": "记到网站", "permissions": ["net.send:@to"]},
+            "see": {"title": "看网站", "permissions": ["net.get:@to"]},
+        },
     });
     e.enable(app(1, more));
     assert_eq!(group(&e, "post").unset, ["发到哪"]);

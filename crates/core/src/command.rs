@@ -467,6 +467,16 @@ pub enum Command {
         #[serde(default)]
         optional: Option<OptionalAnswer>,
     },
+    /// 在要权限的卡上填设置：只能填卡上列出的几项。什么都不存，返回照新的范围重画的那张卡，
+    /// 标识也换了；选了“给它”才一起存。这条命令不记账；`secrets`（刚填的新密钥）也不在回复里
+    FillOptional {
+        id: i64,
+        digest: String,
+        #[serde(default)]
+        values: BTreeMap<String, String>,
+        #[serde(default)]
+        secrets: BTreeMap<String, SecretValue>,
+    },
     /// 没等到答复的请求
     Unanswered {},
     /// 重新运行一次没等到答复的那次运行，等它结束。`request` 是请求的编号，`digest` 是看到的那份的标识
@@ -1086,6 +1096,10 @@ pub struct Problem {
 #[serde(tag = "result", content = "data", rename_all = "snake_case")]
 pub enum Response {
     Done,
+    /// 答复好了，还有一句要告诉用户的，如密钥存成了明文
+    Answered {
+        notice: String,
+    },
     Checked(CheckResult),
     Installed(InstallResult),
     Permissions(PermissionReview),

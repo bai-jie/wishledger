@@ -28,9 +28,10 @@ use crate::{
     contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
+    filling::can_fill,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
-    optional::{self, NOT_GIVEN, Why},
+    optional::{self, Closed, Group, NOT_GIVEN, Why},
     progress::Chat,
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
@@ -371,7 +372,12 @@ impl Core {
         };
         let result = match &handler {
             Ok(h) => self.process(run, &step, h),
-            Err(e) => self.cannot_start(&step, e),
+            Err(e) => {
+                let waiting = Instant::now();
+                let r = self.cannot_start(&step, e);
+                run.idle(waiting.elapsed());
+                r
+            }
         };
         if chat.as_ref().is_some_and(|c| c.chat.halted()) && result.is_err() {
             run.unanswered.store(true, Ordering::Relaxed);
@@ -612,6 +618,7 @@ impl Core {
             workdir: step.session.map(|s| s.workdir.clone()),
             items: self.items_of(step.app)?,
             tapped: self.tapped(step),
+            live: step.asked.is_some_and(AskedInRun::is_real),
             once: (step.asked)
                 .map(|a| a.once_of(step.app.id()))
                 .unwrap_or_default(),
@@ -646,7 +653,7 @@ impl Core {
     }
 
     /// 要用到时才要的权限，而决定它管到哪里的设置还没填：应用多半因此连请求都写不对。
-    fn must_fill(&self, step: &Step) -> Option<Basis> {
+    fn must_fill(&self, step: &Step) -> Option<Group> {
         if !self.tapped(step) {
             return None;
         }
@@ -654,23 +661,66 @@ impl Core {
         let key = capability::permission_of(step.capability);
         let items = m.items(settings);
         let missing = |i: &&ItemNow| i.of.permission == key && i.scope.is_none();
-        let group = items.iter().find(|i| missing(i) && i.group.is_some())?;
-        let g = group.group.as_ref()?;
-        Some(optional::must_fill(
-            &g.title,
-            &optional::unset(m, settings, &g.name),
-        ))
+        let group = items.iter().find(|i| missing(i) && i.later())?;
+        group.group.clone()
+    }
+
+    /// 这一组的设置还没填：能在卡上填就问，不然说明要先填好。照现在的样子请求不了，
+    /// 填好了也要用户再点一次。
+    fn fill_first(&self, step: &Step, q: &DecideRequest, g: &Group) -> RequestResult<Decision> {
+        let (m, settings) = (&step.app.manifest, &step.app.config.settings);
+        let kept = self.optional_kept(step.app.id()).map_err(internal)?;
+        if kept.get(&g.name).is_some_and(|k| k.is_refused()) {
+            let c = Closed {
+                group: g.clone(),
+                why: Why::Refused,
+            };
+            return Ok(Decision::by(false, c.basis()));
+        }
+        let Some(run) = step.asked.filter(|_| self.tapped(step)) else {
+            let unset = optional::unset(m, settings, &g.name);
+            return Ok(Decision::by(false, optional::must_fill(&g.title, &unset)));
+        };
+        if run.just_filled(step.app.id(), &g.name) {
+            return Ok(Decision::by(false, optional::just_filled(&g.title)));
+        }
+        let must = optional::must_fill(&g.title, &optional::unset(m, settings, &g.name));
+        if can_fill(m, settings, &g.name).is_none() {
+            return Ok(Decision::by(false, must));
+        }
+        let cancelled = || self.stopped(step);
+        let a = Asking {
+            run_id: step.run_id,
+            request_id: step.request_id,
+            reason: None,
+            askers: step.askers,
+            in_run: step.asked,
+            cancelled: &cancelled,
+        };
+        let answer = self.ask_to_fill(&a, q, g)?;
+        let basis = match answer.answer {
+            Answer::Allow => {
+                run.note_filled(step.app.id(), &g.name);
+                optional::just_filled(&g.title)
+            }
+            _ => must,
+        };
+        Ok(Decision {
+            asked: vec![answer],
+            ..Decision::by(false, basis)
+        })
     }
 
     /// 格式不对、找不到负责者的请求。
     fn cannot_start(&self, step: &Step, e: &RequestError) -> RequestResult {
         let why = (self.must_fill(step)).filter(|_| e.code == ErrorCode::InvalidArgs);
-        let Some(why) = why else {
+        let Some(g) = why else {
             return self.finish(step, Err(e.clone()), None);
         };
-        let d = Decision::by(false, why);
         let what = capability::permission_title(capability::permission_of(step.capability));
         let p = Preview::ok(what, "", Value::Null);
+        let q = self.question(step, &p).map_err(internal)?;
+        let d = self.fill_first(step, &q, &g)?;
         self.record_decision(step.run_id, step.request_id, &d, &p)?;
         self.finish(step, Err(optional::denied(step.capability)), None)
     }
@@ -701,7 +751,9 @@ impl Core {
             let deny = |why: Basis| Ok(Some((Decision::by(false, why), BTreeSet::new())));
             if d.basis.kind != BasisKind::Optional {
                 return match (self.must_fill(step), d.basis.kind.clone()) {
-                    (Some(why), BasisKind::Permission) => deny(why),
+                    (Some(g), BasisKind::Permission) => {
+                        Ok(Some((self.fill_first(step, q, &g)?, BTreeSet::new())))
+                    }
                     _ => Ok(given.map(|_| (d, rules))),
                 };
             }
@@ -721,9 +773,9 @@ impl Core {
                 Why::Refused => return deny(c.basis()),
             }
             let (m, settings) = (&step.app.manifest, &step.app.config.settings);
-            let unset = optional::unset(m, settings, &c.group.name);
-            if !unset.is_empty() {
-                return deny(optional::must_fill(&c.group.title, &unset));
+            if !optional::unset(m, settings, &c.group.name).is_empty() {
+                let d = self.fill_first(step, q, &c.group)?;
+                return Ok(Some((d, BTreeSet::new())));
             }
             // 现在执行一定会失败，不用为它打扰用户
             if matches!(preview.outcome, Reply::Error(_)) {
@@ -805,7 +857,11 @@ impl Core {
         let mut rules = BTreeSet::new();
         // 不会再提交，只告诉它以前提交过了：没有给也不用问；选了不给的照样不行
         if q.tapped && matches!(asks, Asks::Already) {
-            let groups = q.items.iter().filter_map(|i| i.group.as_ref());
+            let groups = q
+                .items
+                .iter()
+                .filter(|i| i.later())
+                .filter_map(|i| i.group.as_ref());
             q.once = groups.map(|g| g.name.clone()).collect();
         }
         let asked = match asks {

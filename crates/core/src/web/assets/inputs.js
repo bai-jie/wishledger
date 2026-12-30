@@ -1,0 +1,99 @@
+// 填一项设置的输入框：应用的设置里、要权限的卡上共用。
+
+import { run } from "/api.js";
+import { button, chooseFolder, h, handIn, u } from "/dom.js";
+import { storing } from "/secret.js";
+
+/**
+ * `node` 放进页面；`value()` 是要存的（粘贴的密钥这时存进密钥库），`dirty()` 改过没有，
+ * `stored(v)` 告诉它存好了。密钥另有 `given()`：选的哪一条，或刚粘贴的值，什么都不存。
+ */
+export function settingInput(s, changed) {
+  if (s.spec.type === "secret") return secretInput(s, changed);
+  if (s.spec.type === "switch") {
+    const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
+    return { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on"), stored: (v) => { s.value = v; } };
+  }
+  // 重新选过的，即使是同一个名字也要交：那里可能换了位置。没动过就不交，免得外接盘不在时别的设置也存不了
+  let touched = false;
+  const props = {
+    value: s.value ?? "", name: s.key, autocomplete: "off", spellcheck: "false",
+    "aria-required": s.spec.required ? "true" : undefined,
+    inputmode: s.spec.type === "url" ? "url" : undefined,
+    placeholder: { url: "https://…", folder: "~/…" }[s.spec.type],
+    oninput: () => {
+      touched = true;
+      changed();
+    },
+  };
+  const input = h("input", props);
+  // 名称末尾可以有空格，不能去掉
+  if (s.spec.type !== "folder") return { node: input, value: () => input.value, dirty: () => input.value !== (s.value ?? ""), stored: (v) => { s.value = v; } };
+  const pick = button("选择…", async () => {
+    const chosen = await chooseFolder(`选择：${s.spec.title}`, input.value.trimStart(), (folder) => run("folders", { folder }));
+    if (chosen === null) return;
+    input.value = chosen;
+    touched = true;
+    changed();
+  }, { "aria-label": `选择${s.spec.title}` });
+  return { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched,
+    stored: (v) => {
+      s.value = v;
+      touched = input.value.trimStart() !== v;
+    } };
+}
+
+/** 这一项的说明；密钥的写明只发给谁。 */
+export const label = (s) => [s.spec.description && u(s.spec.description),
+  s.spec.type === "secret" && (whole(s) ? [" 粘贴完整的网址。它本身就是密钥：只会往 ", u(s.spec.send_to), " 提交，应用和记录里都看不到。",
+    Object.keys(whole(s)).length > 0 && ["发送时另加 ", u(Object.entries(whole(s)).map(([k, v]) => `${k}=${v}`).join("、")), "。"]]
+    : [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"])];
+
+/** 密钥库里这一项能用的。 */
+export const usable = (s, secrets) => secrets.filter((x) => x.send_to === s.spec.send_to && !!x.address === !!whole(s));
+
+/** 整个网址都是密钥的，发送时另加的固定参数；不是这种就没有。 */
+const whole = (s) => s.spec.send_as?.url;
+
+/** 密钥：选密钥库里已有的，或粘贴新的（保存时才存进去）。只传名字，不传值给应用。 */
+function secretInput(s, changed) {
+  const paste = h("input", {
+    type: "password", autocomplete: "off", spellcheck: "false", placeholder: whole(s) ? `粘贴 https://${s.spec.send_to}/… 的完整网址` : "粘贴到这里",
+    "aria-label": `粘贴${s.spec.title}`, oninput: changed,
+  });
+  let have = s.value ?? "";
+  const save = async () => {
+    if (!paste.value.trim()) return have;
+    const clear = handIn(paste);
+    const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim(), address: !!whole(s) });
+    // 后面的步骤失败再点一次时，不要又存一条
+    clear();
+    have = made.id;
+    return have;
+  };
+  const pasted = () => (paste.value.trim() ? { fresh: paste.value.trim() } : null);
+  // 选的那条不见了也要列出来，不然看不出填过
+  const lost = have && !s.choices.some((c) => c.id === have);
+  if (s.choices.length === 0 && !lost) return { node: paste, value: save, given: () => pasted() ?? { id: have }, dirty: () => paste.value !== "", stored: (v) => { s.value = v; } };
+  const pick = h("select", {
+    "aria-label": s.spec.title,
+    onchange: () => {
+      changed();
+      paste.hidden = pick.value !== "new";
+    },
+  },
+    h("option", { value: "" }, "不用密钥"),
+    lost && h("option", { value: have }, `${have}（用不了，请换一条）`),
+    s.choices.map((c) => h("option", { value: c.id }, c.title === c.id ? c.id : `${c.title}（${c.id}）`)),
+    h("option", { value: "new" }, "粘贴新的…"));
+  pick.value = have || (s.spec.required ? "new" : "");
+  paste.hidden = pick.value !== "new";
+  let first = pick.value;
+  const stored = (v) => {
+    s.value = v;
+    // 存的途中又改选了别的，仍算没存
+    first = pick.value === "new" ? "new" : v;
+  };
+  return { stored, dirty: () => pick.value !== first || paste.value !== "", node: h("div", { class: "secret" }, pick, paste), value: async () => (pick.value === "new" ? save() : pick.value),
+    given: () => (pick.value === "new" ? pasted() ?? { id: "" } : { id: pick.value }) };
+}

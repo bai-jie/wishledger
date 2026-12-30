@@ -210,6 +210,7 @@ fn probe(a: &LoadedApp, capability: &str, args: Value, resources: Vec<Resource>)
         contract: None,
         agreed: None,
         tapped: false,
+        live: true,
         once: Default::default(),
         raw_files: Default::default(),
     }
@@ -418,7 +419,7 @@ impl Core {
         if i.group.is_some() {
             let items = self.items_of(a)?;
             for q in &mut all {
-                q.tapped = true;
+                q.tapped = i.later();
                 q.items = items.clone();
             }
         }
@@ -611,7 +612,8 @@ impl Core {
             let group = (i.group.as_ref())
                 .and_then(|g| groups.iter().find(|n| n.name == g.name))
                 .cloned();
-            if (group.as_ref()).is_some_and(|g| g.choice != Some(OptionalChoice::Given)) {
+            let asked = |g: &OptionalNow| g.choice != Some(OptionalChoice::Given);
+            if i.later() && group.as_ref().is_some_and(asked) {
                 continue;
             }
             // 往网站提交的本来就要问，那不算收紧；选了“允许”的另外列，见 `send_items`
@@ -645,11 +647,11 @@ impl Core {
                 why: j.why,
                 partly: j.partly,
                 since: match &group {
-                    Some(g) => g.since,
-                    None => back.map(|r| r.time).or(enabled.map(|(_, t)| t)),
+                    Some(g) if i.later() => g.since,
+                    _ => back.map(|r| r.time).or(enabled.map(|(_, t)| t)),
                 },
                 how: match back {
-                    _ if group.is_some() => AgreedHow::Approving,
+                    _ if i.later() => AgreedHow::Approving,
                     Some(_) => AgreedHow::Permission,
                     None => AgreedHow::Enabling,
                 },

@@ -982,6 +982,8 @@ async function approving() {
   await askingHere();
   step("用到时才要的权限：给一次、给它、收回、不给");
   await optional();
+  step("在要权限的卡上填设置；开关打开、收回");
+  await filling();
 
   step("需要留意、设置、导出");
   await go("#/settings/command");
@@ -1380,6 +1382,93 @@ async function optional() {
   assert.equal((await sent()).length, 2);
   await click("打开它的权限", "#main");
   await until("写着不给", async () => (await choice().catch(() => "")) === "不给");
+}
+
+/** 要的权限还缺设置：在卡上填，看过再一起存；关掉就什么都不留。开关打开后自己运行也有，收回一起关。 */
+async function filling() {
+  const KEY = "not-a-real-key-e2e-fill";
+  const sent = async () => (await host.site_got()).filter((x) => x.path === "/fill").map((x) => JSON.parse(x.body));
+  const app = async () => JSON.parse(await cli("--json", "apps")).data.find((a) => a.app === "filler");
+  const card = () => page.$("dialog.asking[open]");
+  const closed = () => until("收起来了", async () => !(await card()));
+  const says = () => page.$eval("dialog.asking", (e) => e.innerText);
+  const armed = () => until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+  const press = async () => {
+    if (!page.url().endsWith("#/open/filler")) await go("#/open/filler");
+    await page.waitForSelector("#main button");
+    await click("记一条", "#main");
+    await until("弹出来问", card);
+    await armed();
+  };
+  const put = async () => {
+    await page.type('dialog.asking input[name="book"]', "小本子");
+    await page.type("dialog.asking input[type=password]", KEY);
+    await click("填好了，看它要什么", "dialog.asking");
+    await until("写着要给什么", async () => (await says()).includes("要给它的权限"));
+    await armed();
+  };
+
+  await host.filler();
+  await host.enable("filler");
+  // 没填齐的留在原处
+  await press();
+  assert.ok((await says()).includes("要先填好设置，才能用“记到网站”"), await says());
+  await page.type('dialog.asking input[name="book"]', "大");
+  await click("填好了，看它要什么", "dialog.asking");
+  await until("说还差什么", async () => (await says()).includes("还没有填：网站的密钥"));
+  await armed();
+  await page.$eval('dialog.asking input[name="book"]', (e) => { e.value = ""; });
+  await put();
+  const seen = await says();
+  for (const t of ["小本子", "刚才粘贴的", "往网站提交内容：notes.example.com", "用密钥：", "存好以后再点一次"]) assert.ok(seen.includes(t), `没有写：${t}\n${seen}`);
+  assert.ok(!seen.includes(KEY) && !(await cli("--json", "approvals")).includes(KEY));
+  await shot("在卡上填设置", { only: ["", "-深色", "-手机"] });
+  // 这次先不做：什么都没有留下
+  await click("这次先不做，下次再问我", "dialog.asking");
+  await closed();
+  assert.deepEqual((await app()).active.settings, {});
+  assert.ok(!(await cli("--json", "secrets")).includes("notes.example.com"));
+
+  await press();
+  await put();
+  await click("改填的", "dialog.asking");
+  await armed();
+  assert.equal(await page.$eval('dialog.asking input[name="book"]', (e) => e.value), "小本子", "填过的还在");
+  await click("填好了，看它要什么", "dialog.asking");
+  await until("又写着要给什么", async () => (await says()).includes("要给它的权限"));
+  await armed();
+  await click("存好并给它", "dialog.asking");
+  await closed();
+  await see("这一次没有做");
+  assert.equal((await app()).active.settings.book, "小本子");
+  assert.deepEqual(await sent(), []);
+  await press();
+  assert.ok((await says()).includes('"text": "点的"') && !(await says()).includes("要先给它权限"));
+  await click("批准", "dialog.asking");
+  await closed();
+  await until("发了", async () => (await sent()).length === 1);
+  assert.deepEqual((await sent())[0], { book: "小本子", text: "点的" });
+
+  // 打开开关：和改设置一样要确认；确认前自己运行仍然没有
+  const choice = () => page.$eval('select[name="optional post"]', (e) => e.selectedOptions[0].textContent);
+  await go("#/app/filler");
+  await see("打开以后，它自己运行时也有");
+  await page.$eval('input[name="auto"]', (e) => { e.closest("details").open = true; });
+  await page.click('input[name="auto"]');
+  await click("保存设置", "#main");
+  await see("和正在用的版本比，变大了的");
+  await until("新旧并排", () => page.$(".then-now"));
+  await shot("打开开关要确认", { only: ["", "-手机"] });
+  assert.ok(!(await app()).active.settings.auto);
+  await host.enable("filler");
+  await go("#/apps");
+  await go("#/app/filler");
+  await until("写着打开着", async () => (await choice()) === "开关打开着");
+  assert.ok((await app()).next_run);
+  // 收回：开关一起关，定时也停
+  await page.select('select[name="optional post"]', "ask");
+  await until("收回了", async () => (await choice()) === "用到时问我" && !(await page.$('select[name="optional post"] option[value=on]')));
+  assert.ok(!(await app()).active.settings.auto && !(await app()).next_run);
 }
 
 /** 往网站提交内容；网站是假的，收到什么由 run.py 记着。 */
@@ -2715,7 +2804,7 @@ async function appUi() {
   await go("#/app/panel");
   await see("权限和正在用的版本一样", 30000);
   await see("它的界面现在画不出来");
-  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "保存自己的数据", "放弃这个版本"]);
+  assert.deepEqual(await page.$$eval(".steps button", (all) => all.filter((e) => e.checkVisibility()).map((e) => e.innerText)), ["让模型修", "放弃这个版本"]);
   await shot("启用-画不出来", { only: ["", "-手机"] });
   await cli("discard", "panel");
   await go("#/open/todo");
