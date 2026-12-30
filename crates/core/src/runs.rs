@@ -4,7 +4,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
         mpsc::{Receiver, Sender, channel},
     },
     time::{Duration, Instant},
@@ -283,6 +283,8 @@ impl Core {
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
+            halted: Arc::default(),
+            unanswered: AtomicBool::new(false),
         });
         let context = to_value(&Context {
             settings: r.app.config.settings.clone(),
@@ -869,6 +871,7 @@ impl Core {
             .and_then(|r| r.body["app_id"].as_str().map(str::to_string))
             .unwrap_or_default();
         let cx = Cx {
+            chat: None,
             core: self,
             app_id: &app,
             app: None,

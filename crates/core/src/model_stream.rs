@@ -76,6 +76,16 @@ pub struct SoFar {
     pub settled: bool,
 }
 
+impl SoFar {
+    /// 输入、输出了多少词元；对方没有报告的按字数估算。
+    pub fn tokens(&self) -> (u64, u64) {
+        let told = |k: &str| self.usage.as_ref().and_then(|u| u[k].as_u64()).unwrap_or(0);
+        let input = Some(told("prompt_tokens")).filter(|n| *n > 0);
+        let output = told("completion_tokens").max(self.words.tokens());
+        (input.unwrap_or(self.input), output)
+    }
+}
+
 /// 什么也没有说的用量：没有词元数，也没有花费。
 fn is_blank(usage: &Value) -> bool {
     let none = |k: &str| usage[k].as_f64().unwrap_or(0.0) == 0.0;

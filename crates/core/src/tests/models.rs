@@ -1384,6 +1384,7 @@ fn a_question_goes_to_the_service_that_was_checked() {
         instructions: "问",
         content: None,
         images: &[],
+        messages: &[],
         untrusted: true,
         schema: None,
         fix: false,

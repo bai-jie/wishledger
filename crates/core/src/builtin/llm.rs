@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use super::{BuiltinActor, Cx};
 use crate::{
     capability::{LlmAskArgs, LlmAskReply, parse, to_value},
+    failure::HALTED,
     model_call::{Question, cannot_see},
     models::Model,
     picture::Picture,
@@ -116,12 +117,33 @@ impl BuiltinActor for LlmActor {
             instructions: &a.instructions,
             content: a.content.as_deref(),
             images: &pictures,
+            messages: a.messages.as_deref().unwrap_or_default(),
             untrusted: true,
             schema: a.schema.as_ref(),
             fix: true,
             timeout: left,
         };
-        let r = cx.core.ask_model(&t.model, &q, cx.cancelled)?;
+        let live = cx.chat.map(|c| c.live.clone());
+        let r = (cx.core).ask_model_live(&t.model, &q, cx.cancelled, live);
+        let halted = cx.chat.filter(|c| c.halted());
+        if let (Some(c), Err(e)) = (halted, &r)
+            && e.error.message == HALTED
+        {
+            let text = c.live.text();
+            if text.trim().is_empty() {
+                return Err(e.error.clone());
+            }
+            return Ok(to_value(&LlmAskReply {
+                text,
+                json: None,
+                model: t.model.config.model.clone(),
+                input_tokens: e.tokens.0,
+                output_tokens: e.tokens.1,
+                cost: e.cost.clone(),
+                stopped: Some(true),
+            }));
+        }
+        let r = r?;
         Ok(to_value(&LlmAskReply {
             text: r.text,
             json: r.json,
@@ -129,6 +151,8 @@ impl BuiltinActor for LlmActor {
             input_tokens: r.input_tokens,
             output_tokens: r.output_tokens,
             cost: r.cost,
+            // 刚好答完时才点的，后面的操作也不做，所以也要告诉应用
+            stopped: a.messages.is_some().then_some(halted.is_some()),
         }))
     }
 }

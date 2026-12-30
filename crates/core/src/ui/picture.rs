@@ -188,6 +188,7 @@ impl Core {
         };
         let (count, read) = (AtomicU64::new(0), OnceLock::new());
         let cx = Cx {
+            chat: None,
             core: self,
             app_id: app,
             app: Some(&loaded),

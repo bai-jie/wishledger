@@ -245,6 +245,7 @@ impl Core {
                     instructions: prompt::SYSTEM,
                     content: Some(&content),
                     images: &[],
+                    messages: &[],
                     untrusted: false,
                     schema: Some(&prompt::output_schema()),
                     fix: false,

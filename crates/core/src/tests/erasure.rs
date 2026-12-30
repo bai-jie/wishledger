@@ -146,6 +146,14 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
         ),
         (
             "llm.ask",
+            json!({"use": "u", "instructions": "说明", "messages": [
+                {"role": "user", "text": mark("req-chat-user")}, {"role": "model", "text": big("req-chat-model")},
+                {"role": "user", "text": "接着说"}]}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "llm.ask",
             json!({"use": "u", "instructions": "说明", "images": [big("req-image"), mark("req-image-short")]}),
             String::new(),
             Failed,
@@ -280,6 +288,7 @@ impl World {
         self.e.file("a.txt", "x");
         f.says(&mark("req-answer"));
         f.says(&big("req-answer-big"));
+        f.says(&mark("req-chat-answer"));
         let all = steps();
         let todo: Vec<_> = all.iter().map(|(c, a, r, _)| json!([c, a, r])).collect();
         self.todo(
@@ -661,7 +670,7 @@ impl World {
             text: mark("wish-reply"),
         });
         e.sys().wait_idle();
-        assert_eq!(f.asked().len(), 7);
+        assert_eq!(f.asked().len(), 8);
         // 已经结束的不能再答复：命令里的话也算
         let r = Command::ReplyWish {
             wish: w.id,

@@ -107,12 +107,20 @@ fn disabled(error: &str) -> Failure {
     }
 }
 
+/// 用户在对话里点了停止之后，不再做的操作这样写原因。
+pub(crate) const HALTED: &str = "你点了停止";
+
+fn halted() -> Failure {
+    other("你点了停止，后面的没有做。", "想接着做，就再说一次。", None)
+}
+
 /// 不是应用自己抛出的错。
 fn stopped(by: StoppedBy, error: &str) -> Option<Failure> {
     Some(match by {
         StoppedBy::App | StoppedBy::Input => return None,
         StoppedBy::Exit => other("运行到一半时系统退出了。", "再运行一次就行。", None),
         StoppedBy::Disabled => disabled(error),
+        StoppedBy::User => halted(),
         StoppedBy::System => other("系统自己出了问题，不是应用的错。", OURS, None),
         StoppedBy::Limit => {
             code("它用的时间、内存或请求数超过了上限，多半是代码做得太多，或者停不下来。")
@@ -443,6 +451,9 @@ pub(crate) fn allowed(a: &Asked) -> bool {
 
 fn denied(what: &str, o: &Operation, error: &str) -> Failure {
     let basis = o.basis.as_deref().unwrap_or_default();
+    if error == HALTED {
+        return halted();
+    }
     if error.contains(WITHDRAWN) {
         return other(
             format!("它正要“{what}”时，你收紧了它的权限或规则，没有做完。"),

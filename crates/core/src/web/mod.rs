@@ -302,6 +302,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | WishStatus { .. }
         | WishProgress { .. }
         | ExplainProgress { .. }
+        | ChatProgress { .. }
+        | StopChat { .. }
         | TrialProgress { .. }
         | Wishes { .. }
         | Explanations { .. }

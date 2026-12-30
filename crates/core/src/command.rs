@@ -33,7 +33,7 @@ use crate::{
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
-    progress::{ExplainProgress, TrialProgress, WishProgress},
+    progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -552,6 +552,20 @@ pub enum Command {
     ExplainProgress {
         app: String,
     },
+    /// 应用里的对话，模型的回答正写到哪里；没有在进行则为空。
+    /// `request`、`from`：上次拿到的 `request` 和 `next`，只给后面新写的
+    ChatProgress {
+        app: String,
+        #[serde(default)]
+        request: Option<i64>,
+        #[serde(default)]
+        from: usize,
+    },
+    /// 停止应用里正在进行的一次回答。已经答完了就什么也不做
+    StopChat {
+        app: String,
+        request: i64,
+    },
     /// 一次提问正在进行的试问
     TrialProgress {
         request: i64,
@@ -727,6 +741,7 @@ impl Command {
                 | RemoveRule { .. }
                 | AskInstead { .. }
                 | EndWholeRun { .. }
+                | StopChat { .. }
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
@@ -1082,6 +1097,7 @@ pub enum Response {
     Wishes(Vec<Wish>),
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
+    ChatProgress(Option<Box<ChatProgress>>),
     TrialProgress(Vec<TrialProgress>),
     FixCheck(Box<FixCheck>),
     VersionChanges {

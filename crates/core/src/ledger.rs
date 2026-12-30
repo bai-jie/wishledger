@@ -32,7 +32,7 @@ use crate::{
 /// 19：外观单独存，首页的固定、深浅、特效并进去。
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
 /// 21：例子的步骤里可以有 `canvas`。
-pub const FORMAT_VERSION: u32 = 23;
+pub const FORMAT_VERSION: u32 = 25;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

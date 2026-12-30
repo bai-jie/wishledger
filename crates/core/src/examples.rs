@@ -349,6 +349,9 @@ fn fill(r: &mut ExampleRequest) {
                 v,
                 json!({"text": text, "model": "某个模型", "input_tokens": 50, "output_tokens": 10}),
             );
+            if args.get("messages").is_some() {
+                put(v, json!({"stopped": false}));
+            }
         }
         "net.get" => put(
             v,
@@ -550,6 +553,12 @@ mod tests {
         let mut more = args("a", json!("甲 乙"));
         more["images"] = json!(["AAEC"]);
         assert!(!r.asks("llm.ask", &more));
+        // 对话：说的人和每一句都要一样，空白不计
+        let chat = |role: &str, text: &str| json!({"use": "a", "messages": [{"role": role, "text": text}]});
+        let r = request("llm.ask", chat("user", "你 好"), None);
+        assert!(r.asks("llm.ask", &chat("user", "你好\n")));
+        assert!(!r.asks("llm.ask", &chat("user", "你好呀")));
+        assert!(!r.asks("llm.ask", &chat("model", "你好")));
     }
 
     #[test]

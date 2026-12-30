@@ -423,6 +423,7 @@ fn pictures_count_towards_the_expected_cost() {
             instructions: "看",
             content: None,
             images,
+            messages: &[],
             untrusted: true,
             schema: None,
             fix: true,

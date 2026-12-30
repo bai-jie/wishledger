@@ -244,6 +244,12 @@ declare namespace llm {
     images?: string[] | null;
     /** 要求按这个 JSON Schema 回答，结果在回复的 `json` 里 */
     schema?: JsonValue;
+    /** 和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images` */
+    messages?: ({
+      /** 谁说的 */
+      role: "user" | "model";
+      text: string;
+    })[] | null;
   }, options?: RequestOptions): Promise<{
     /** 回答的原文 */
     text: string;
@@ -265,6 +271,8 @@ declare namespace llm {
       /** 只知道一部分，实际不止这些 */
       partial?: boolean;
     } | null;
+    /** 写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝 */
+    stopped?: boolean | null;
   }>;
 }
 

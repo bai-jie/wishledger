@@ -1393,6 +1393,9 @@ pub fn response(r: &Response) -> String {
         Response::ExplainProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
             format!("已写约 {} 字", p.answer.chars)
         }),
+        Response::ChatProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
+            format!("已写约 {} 字", p.answer.chars)
+        }),
         Response::TrialProgress(p) => format!("{} 次正在进行", p.len()),
         Response::FixCheck(c) => fix::check(c, &[], true),
         Response::VersionChanges { diff } if diff.is_empty() => "清单和代码一样".into(),

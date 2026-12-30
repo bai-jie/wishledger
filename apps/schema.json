@@ -1132,6 +1132,39 @@
           "schema": {
             "description": "要求按这个 JSON Schema 回答，结果在回复的 `json` 里",
             "default": null
+          },
+          "messages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "description": "谁说的",
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "model"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200000
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "text"
+              ]
+            },
+            "description": "和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images`",
+            "minItems": 1,
+            "maxItems": 100,
+            "default": null
           }
         },
         "required": [
@@ -1196,6 +1229,13 @@
               "estimated"
             ],
             "description": "花费；不知道时为 null"
+          },
+          "stopped": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝"
           }
         },
         "required": [
@@ -6405,6 +6445,61 @@
           "app"
         ],
         "description": "正在进行的解释说到哪里了；没有在进行则为空"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "chat_progress"
+          },
+          "app": {
+            "type": "string"
+          },
+          "request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "应用里的对话，模型的回答正写到哪里；没有在进行则为空。\n`request`、`from`：上次拿到的 `request` 和 `next`，只给后面新写的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "stop_chat"
+          },
+          "app": {
+            "type": "string"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "request"
+        ],
+        "description": "停止应用里正在进行的一次回答。已经答完了就什么也不做"
       },
       {
         "type": "object",
@@ -22674,6 +22769,126 @@
             "required": [
               "explanation",
               "answer"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "chat_progress"
+          },
+          "data": {
+            "description": "一次对话的回答正写到哪里。",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "request": {
+                "description": "哪个请求；停止时用它",
+                "type": "integer",
+                "format": "int64"
+              },
+              "model": {
+                "description": "在问的那套模型配置的名字",
+                "type": "string"
+              },
+              "asking": {
+                "description": "还没有得到允许：在等用户或模型审批",
+                "type": "boolean"
+              },
+              "stopping": {
+                "description": "已经点了停止，正在断开",
+                "type": "boolean"
+              },
+              "answer": {
+                "description": "正在出的回答到哪里了。",
+                "type": "object",
+                "properties": {
+                  "stage": {
+                    "description": "模型正在做什么。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "thinking",
+                          "writing"
+                        ]
+                      },
+                      {
+                        "description": "还没有发出去：等别的提问答完",
+                        "type": "string",
+                        "const": "queued"
+                      },
+                      {
+                        "description": "发出去了，还没有回音",
+                        "type": "string",
+                        "const": "waiting"
+                      }
+                    ]
+                  },
+                  "ms": {
+                    "description": "从发出去到现在多少毫秒",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "thinking_chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "again": {
+                    "description": "上一遍的格式不对，正在让它改",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "stage",
+                  "ms",
+                  "thinking_chars",
+                  "chars",
+                  "again"
+                ]
+              },
+              "from": {
+                "description": "`text` 从第几个字节开始；和要的不同时，前面的要换掉",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "text": {
+                "description": "新写出来的，还没有写完",
+                "type": "string"
+              },
+              "next": {
+                "description": "下次从这里接着要",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "request",
+              "model",
+              "asking",
+              "stopping",
+              "answer",
+              "from",
+              "text",
+              "next"
             ]
           }
         },
