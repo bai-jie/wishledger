@@ -3,7 +3,7 @@
   "templates": {
     "mail": { "address": "xiaoming@qq.com", "host": "imap.qq.com", "port": 993, "user": "xiaoming@qq.com", "problem": null, "used_by": ["mail-digest"] },
     "mail.work": { "$like": "mail", "address": "xiaoming@example.com", "host": "imap.exmail.qq.com", "user": "xiaoming@example.com", "used_by": [] },
-    "mail.shut": { "$like": "mail", "problem": "不让登录：授权码不对或过期了，或邮箱里没有打开 IMAP。邮箱说：“Login fail. Account is abnormal, service is not open, password is incorrect”" },
+    "mail.shut": { "$like": "mail", "problem": "登录不了：多半是授权码不对，或还没有打开 IMAP。对方说：Login fail. Account is abnormal, service is not open, password is incorrect" },
     "mails": {
       "accounts": [{ "$like": "mail" }, { "$like": "mail.work" }],
       "servers": [
@@ -44,7 +44,7 @@
     { "id": "mail-add-company", "title": "加一个：不认得，选是哪一家", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@example.com" }, { "fill": "which", "text": "1" }] },
     { "id": "mail-add-own", "title": "加一个：自己填服务器", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@example.com" }, { "fill": "which", "text": "own" }, { "fill": "host", "text": "imap.example.com" }, { "click": "端口和登录名" }] },
     { "id": "mail-add-blocked", "title": "加一个：加不了的", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@hotmail.com" }] },
-    { "id": "mail-add-wrong", "title": "加一个：不让登录", "page": "#/mail/add", "answers": { "set_mail_account": { "$error": "not_ready", "message": "不让登录：授权码不对或过期了，或邮箱里没有打开 IMAP。邮箱说：“Login fail. password is incorrect”" } }, "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }, { "click": "登录并保存" }] },
+    { "id": "mail-add-wrong", "title": "加一个：登录不了", "page": "#/mail/add", "answers": { "set_mail_account": { "$error": "not_ready", "message": "登录不了：多半是授权码不对，或还没有打开 IMAP。对方说：Login fail. password is incorrect" } }, "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }, { "click": "登录并保存" }] },
     { "id": "mail-add-waiting", "title": "加一个：正在登录", "page": "#/mail/add", "answers": { "set_mail_account": "$pending" }, "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }, { "click": "登录并保存" }, { "wait": 600 }] },
     { "id": "mail-one", "title": "一个邮箱", "page": "#/mail/xiaoming%40qq.com" },
     { "id": "mail-one-shut", "title": "一个邮箱：收不了，展开服务器", "page": "#/mail/xiaoming%40qq.com", "answers": { "mail_accounts": { "$like": "mails", "accounts": [{ "$like": "mail.shut" }] } }, "steps": [{ "click": "服务器和登录名" }] },

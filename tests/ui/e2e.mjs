@@ -677,7 +677,7 @@ async function mails() {
   await see("QQ 邮箱：");
   await type("input[name=code]", "wrong-code-1234");
   await click("登录并保存");
-  await see("不让登录");
+  await see("登录不了");
   await see("Login fail. <b>password</b> is incorrect");
   await shot("邮箱-不让登录", { only: ["", "-手机", "-手机深色"] });
   assert.equal(await page.$eval("input[name=address]", (e) => e.value), "xiaoming@qq.com");
@@ -724,7 +724,7 @@ async function mails() {
   await host.mail_code(next);
   await go("#/app/mails");
   await see("现在不会因新邮件运行", 40000);
-  await see("不让登录");
+  await see("登录不了");
   await go("#/mail");
   await see("收不了");
   await click("xiaoming@qq.com", "#main", false);

@@ -1227,6 +1227,416 @@
         ]
       }
     },
+    "mail.list": {
+      "description": "列出邮箱里的邮件：发件人、主题、时间，看不到正文",
+      "actor": "mail/main",
+      "permission": "mail.list",
+      "scope": "邮箱里的文件夹",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mailbox": {
+            "type": "string",
+            "description": "哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只列比这一封新的：写它的 `id`",
+            "default": null
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "接着往前列：写上次回复里的 `next`",
+            "default": null
+          },
+          "since_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "只列这个时刻起收到的（毫秒时间戳）",
+            "default": null
+          },
+          "until_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "只列这个时刻以前收到的（毫秒时间戳）",
+            "default": null
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "只列没读过的",
+            "default": false
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只列发件人的名字或地址里有这些字的，不分大小写",
+            "maxLength": 200,
+            "default": null
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "只列主题里有这些字的，不分大小写",
+            "maxLength": 200,
+            "default": null
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint32",
+            "minimum": 1,
+            "description": "最多列几封，默认 50",
+            "maximum": 200,
+            "default": null
+          }
+        },
+        "required": [
+          "mailbox"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mails": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "description": "编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`）",
+                  "type": "string"
+                },
+                "from": {
+                  "description": "发件人",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”",
+                      "type": "string"
+                    },
+                    "address": {
+                      "description": "地址；没有写就是空的",
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "name",
+                    "address"
+                  ]
+                },
+                "subject": {
+                  "description": "主题",
+                  "type": "string"
+                },
+                "received_ms": {
+                  "description": "收到的时间（毫秒时间戳）",
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "unread": {
+                  "description": "有没有读过。应用读信不会改它",
+                  "type": "boolean"
+                },
+                "size": {
+                  "description": "整封多大（字节），含附件",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "from",
+                "subject",
+                "received_ms",
+                "unread",
+                "size"
+              ]
+            },
+            "description": "新的在前"
+          },
+          "next": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null"
+          },
+          "hidden": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0,
+            "description": "像验证码、重置密码、登录提醒而没有列出来的有几封；不看 `from` 和 `subject`，这段时间里的都算"
+          }
+        },
+        "required": [
+          "mails",
+          "hidden"
+        ]
+      }
+    },
+    "mail.read": {
+      "description": "读一封邮件的正文，和它有哪些附件；不会改成已读",
+      "actor": "mail/main",
+      "permission": "mail.read",
+      "scope": "邮箱里的文件夹",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mailbox": {
+            "type": "string",
+            "description": "哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值"
+          },
+          "id": {
+            "type": "string",
+            "description": "`mail.list` 或 `mail.received` 给的编号"
+          }
+        },
+        "required": [
+          "mailbox",
+          "id"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "编号"
+          },
+          "from": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string",
+                "description": "名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”"
+              },
+              "address": {
+                "type": "string",
+                "description": "地址；没有写就是空的"
+              }
+            },
+            "required": [
+              "name",
+              "address"
+            ],
+            "description": "发件人"
+          },
+          "to": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”",
+                  "type": "string"
+                },
+                "address": {
+                  "description": "地址；没有写就是空的",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "address"
+              ]
+            },
+            "description": "收件人，最多 50 个"
+          },
+          "cc": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "description": "名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”",
+                  "type": "string"
+                },
+                "address": {
+                  "description": "地址；没有写就是空的",
+                  "type": "string"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "address"
+              ]
+            },
+            "description": "抄送，最多 50 个"
+          },
+          "subject": {
+            "type": "string",
+            "description": "主题"
+          },
+          "received_ms": {
+            "type": "integer",
+            "format": "int64",
+            "description": "收到的时间（毫秒时间戳）"
+          },
+          "unread": {
+            "type": "boolean",
+            "description": "有没有读过"
+          },
+          "text": {
+            "type": "string",
+            "description": "正文转成的文字，网页格式的只取文字（账本里只记校验和）"
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "正文太长，只有前 200 KB"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "description": "第几个，取它时用；不一定从 1 开始，也不一定连着",
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                },
+                "name": {
+                  "description": "文件名，可能是空的",
+                  "type": "string"
+                },
+                "type": {
+                  "description": "类型，如 `application/pdf`；是发信的人写的，不一定对",
+                  "type": "string"
+                },
+                "size": {
+                  "description": "大小（字节），大的信里是估的",
+                  "type": "integer",
+                  "format": "uint64",
+                  "minimum": 0
+                },
+                "inline": {
+                  "description": "插在正文里的，如签名里的小图",
+                  "type": "boolean"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "number",
+                "name",
+                "type",
+                "size",
+                "inline"
+              ]
+            },
+            "description": "附件的名称、类型、大小；内容用 `mail.attachment` 取"
+          },
+          "more_attachments": {
+            "type": "boolean",
+            "description": "附件没有列全"
+          }
+        },
+        "required": [
+          "id",
+          "from",
+          "to",
+          "cc",
+          "subject",
+          "received_ms",
+          "unread",
+          "text",
+          "truncated",
+          "attachments",
+          "more_attachments"
+        ]
+      }
+    },
+    "mail.attachment": {
+      "description": "取一封邮件里的一个附件，最大 3 MB",
+      "actor": "mail/main",
+      "permission": "mail.read",
+      "scope": "邮箱里的文件夹",
+      "undoable": false,
+      "request": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mailbox": {
+            "type": "string",
+            "description": "哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值"
+          },
+          "id": {
+            "type": "string",
+            "description": "哪封邮件"
+          },
+          "number": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 1,
+            "description": "第几个附件：`mail.read` 给的 `number`"
+          }
+        },
+        "required": [
+          "mailbox",
+          "id",
+          "number"
+        ]
+      },
+      "reply": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "string",
+            "description": "原样的内容，用标准的 base64 写（账本里只记校验和）"
+          },
+          "size": {
+            "type": "integer",
+            "format": "uint64",
+            "minimum": 0,
+            "description": "大小（字节）"
+          },
+          "name": {
+            "type": "string",
+            "description": "文件名"
+          },
+          "type": {
+            "type": "string",
+            "description": "类型"
+          }
+        },
+        "required": [
+          "data",
+          "size",
+          "name",
+          "type"
+        ]
+      }
+    },
     "llm.ask": {
       "description": "问模型；用哪个模型由用户决定",
       "actor": "llm/main",
@@ -1634,6 +2044,94 @@
         "files",
         "remaining"
       ]
+    },
+    "mail.received": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mailbox": {
+          "type": "string",
+          "description": "哪个邮箱的哪个文件夹，和设置里的一样"
+        },
+        "mails": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "description": "编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`）",
+                "type": "string"
+              },
+              "from": {
+                "description": "发件人",
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "description": "名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”",
+                    "type": "string"
+                  },
+                  "address": {
+                    "description": "地址；没有写就是空的",
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "address"
+                ]
+              },
+              "subject": {
+                "description": "主题",
+                "type": "string"
+              },
+              "received_ms": {
+                "description": "收到的时间（毫秒时间戳）",
+                "type": "integer",
+                "format": "int64"
+              },
+              "unread": {
+                "description": "有没有读过。应用读信不会改它",
+                "type": "boolean"
+              },
+              "size": {
+                "description": "整封多大（字节），含附件",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              }
+            },
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "from",
+              "subject",
+              "received_ms",
+              "unread",
+              "size"
+            ]
+          },
+          "description": "新来的，先到的在前，一次最多 50 封。看过后可能又被移走"
+        },
+        "remaining": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "还有几封没列出来，会在下一批里"
+        },
+        "hidden": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0,
+          "description": "像验证码、重置密码、登录提醒而没有列出来的有几封"
+        }
+      },
+      "required": [
+        "mailbox",
+        "mails",
+        "remaining",
+        "hidden"
+      ]
     }
   },
   "manifest": {
@@ -1800,6 +2298,11 @@
                   "type": "string",
                   "const": "switch",
                   "description": "开关：开着是 \"on\"，关着是空的"
+                },
+                {
+                  "type": "string",
+                  "const": "mailbox",
+                  "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里"
                 }
               ],
               "default": "text"
@@ -1975,8 +2478,50 @@
                 }
               ]
             },
+            "mailbox": {
+              "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+              "anyOf": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "description": "引用一个设置的值",
+                      "type": "object",
+                      "properties": {
+                        "setting": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "setting"
+                      ]
+                    },
+                    {
+                      "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                      "type": "object",
+                      "properties": {
+                        "picked": {
+                          "type": "string",
+                          "enum": [
+                            "file"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "picked"
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "only_if": {
-              "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+              "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
               "type": [
                 "string",
                 "null"
@@ -2789,6 +3334,11 @@
                               "type": "string",
                               "const": "switch",
                               "description": "开关：开着是 \"on\"，关着是空的"
+                            },
+                            {
+                              "type": "string",
+                              "const": "mailbox",
+                              "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里"
                             }
                           ],
                           "default": "text"
@@ -2964,8 +3514,50 @@
                             }
                           ]
                         },
+                        "mailbox": {
+                          "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "only_if": {
-                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -3860,6 +4452,11 @@
                               "type": "string",
                               "const": "switch",
                               "description": "开关：开着是 \"on\"，关着是空的"
+                            },
+                            {
+                              "type": "string",
+                              "const": "mailbox",
+                              "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里"
                             }
                           ],
                           "default": "text"
@@ -4035,8 +4632,50 @@
                             }
                           ]
                         },
+                        "mailbox": {
+                          "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "only_if": {
-                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -6184,6 +6823,156 @@
           "to"
         ],
         "description": "换一种存法，已有的也换过去"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "mail_accounts"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "用户加的邮箱，不含授权码"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_mail_account"
+          },
+          "account": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "host": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "服务器，如 `imap.example.com`；常见的邮箱可以不写"
+              },
+              "port": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535,
+                "description": "不写就是 993"
+              },
+              "user": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "登录名和地址不一样时才写"
+              }
+            },
+            "required": [
+              "address"
+            ],
+            "description": "用户填的一个邮箱。"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "授权码；已有的邮箱不写就用原来的。记账时去掉",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "account"
+        ],
+        "description": "加一个邮箱，或改已有的。会真的登录一次，登录得了才存"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "try_mail_account"
+          },
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "address"
+        ],
+        "description": "用存着的授权码再登录一次；以前登录不了的，登录得了就接着用"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "mail_folders"
+          },
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "address"
+        ],
+        "description": "这个邮箱里有哪些文件夹，要登录一次"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "remove_mail_account"
+          },
+          "address": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "address"
+        ],
+        "description": "不再用这个邮箱，授权码一起删掉；邮箱里的邮件不受影响"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_mail_sensitive"
+          },
+          "app": {
+            "type": "string"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "on"
+        ],
+        "description": "让不让一个应用看像验证码、重置密码的邮件。默认不让，马上生效"
       },
       {
         "type": "object",
@@ -10470,6 +11259,13 @@
                       "type": "string"
                     }
                   },
+                  "sensitive_mail": {
+                    "description": "要读邮件的才有：用户让不让它看像验证码、重置密码的，用 `SetMailSensitive` 改",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
                   "digest": {
                     "type": "string"
                   },
@@ -11269,6 +12065,13 @@
                   "type": "string"
                 }
               },
+              "sensitive_mail": {
+                "description": "要读邮件的才有：用户让不让它看像验证码、重置密码的，用 `SetMailSensitive` 改",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
+              },
               "digest": {
                 "type": "string"
               },
@@ -12012,6 +12815,23 @@
                                   "kind",
                                   "value"
                                 ]
+                              },
+                              {
+                                "description": "一个邮箱里的一个文件夹，写法见 `mail::Place`",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "mailbox"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "value"
+                                ]
                               }
                             ]
                           }
@@ -12309,6 +13129,11 @@
                           "description": "开关：开着是 \"on\"，关着是空的",
                           "type": "string",
                           "const": "switch"
+                        },
+                        {
+                          "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                          "type": "string",
+                          "const": "mailbox"
                         }
                       ],
                       "default": "text"
@@ -13596,6 +14421,11 @@
                               "description": "开关：开着是 \"on\"，关着是空的",
                               "type": "string",
                               "const": "switch"
+                            },
+                            {
+                              "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                              "type": "string",
+                              "const": "mailbox"
                             }
                           ],
                           "default": "text"
@@ -13771,8 +14601,50 @@
                             }
                           ]
                         },
+                        "mailbox": {
+                          "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "only_if": {
-                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -15527,6 +16399,13 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "sensitive_mail": {
+                        "description": "要读邮件的才有：用户让不让它看像验证码、重置密码的，用 `SetMailSensitive` 改",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
                       },
                       "digest": {
                         "type": "string"
@@ -20323,6 +21202,23 @@
                           "kind",
                           "value"
                         ]
+                      },
+                      {
+                        "description": "一个邮箱里的一个文件夹，写法见 `mail::Place`",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "mailbox"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
                       }
                     ]
                   }
@@ -20882,6 +21778,11 @@
                                     "description": "开关：开着是 \"on\"，关着是空的",
                                     "type": "string",
                                     "const": "switch"
+                                  },
+                                  {
+                                    "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                                    "type": "string",
+                                    "const": "mailbox"
                                   }
                                 ],
                                 "default": "text"
@@ -21451,6 +22352,23 @@
                               "kind",
                               "value"
                             ]
+                          },
+                          {
+                            "description": "一个邮箱里的一个文件夹，写法见 `mail::Place`",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "mailbox"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ]
                           }
                         ]
                       }
@@ -22010,6 +22928,11 @@
                                         "description": "开关：开着是 \"on\"，关着是空的",
                                         "type": "string",
                                         "const": "switch"
+                                      },
+                                      {
+                                        "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                                        "type": "string",
+                                        "const": "mailbox"
                                       }
                                     ],
                                     "default": "text"
@@ -23873,6 +24796,13 @@
                     "type": "string"
                   }
                 },
+                "mail": {
+                  "description": "是哪个邮箱的授权码；只能在邮箱那里改、那里删",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "missing": {
                   "description": "值不见了，要重新填",
                   "type": "boolean"
@@ -23943,6 +24873,13 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "mail": {
+                "description": "是哪个邮箱的授权码；只能在邮箱那里改、那里删",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "missing": {
                 "description": "值不见了，要重新填",
@@ -24038,6 +24975,212 @@
               "lost",
               "sealed"
             ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "mail_accounts"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "address": {
+                      "type": "string"
+                    },
+                    "host": {
+                      "type": "string"
+                    },
+                    "port": {
+                      "type": "integer",
+                      "format": "uint16",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "problem": {
+                      "description": "现在登录不了的原因",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "used_by": {
+                      "description": "哪些应用在用（含待启用的）",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "notice": {
+                      "description": "刚存完时要告诉用户的话：授权码存成了明文",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "address",
+                    "host",
+                    "port",
+                    "user",
+                    "used_by"
+                  ]
+                }
+              },
+              "servers": {
+                "description": "各家邮箱怎么填",
+                "type": "array",
+                "items": {
+                  "description": "一家邮箱。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "domains": {
+                      "description": "地址 `@` 后面的 → 服务器。空的是企业邮箱，域名是各公司自己的",
+                      "type": "array",
+                      "items": {
+                        "type": "array",
+                        "prefixItems": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "string"
+                          }
+                        ],
+                        "minItems": 2,
+                        "maxItems": 2
+                      }
+                    },
+                    "host": {
+                      "description": "企业邮箱的服务器",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "help": {
+                      "description": "授权码怎么来",
+                      "type": "string"
+                    },
+                    "blocked": {
+                      "description": "有就是加不了，和原因",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "domains",
+                    "help"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "accounts",
+              "servers"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "mail_account"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "format": "uint16",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "user": {
+                "type": "string"
+              },
+              "problem": {
+                "description": "现在登录不了的原因",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "used_by": {
+                "description": "哪些应用在用（含待启用的）",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "notice": {
+                "description": "刚存完时要告诉用户的话：授权码存成了明文",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "address",
+              "host",
+              "port",
+              "user",
+              "used_by"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "mail_folders"
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -28683,6 +29826,11 @@
                               "description": "开关：开着是 \"on\"，关着是空的",
                               "type": "string",
                               "const": "switch"
+                            },
+                            {
+                              "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                              "type": "string",
+                              "const": "mailbox"
                             }
                           ],
                           "default": "text"
@@ -28858,8 +30006,50 @@
                             }
                           ]
                         },
+                        "mailbox": {
+                          "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+                          "anyOf": [
+                            {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "description": "引用一个设置的值",
+                                  "type": "object",
+                                  "properties": {
+                                    "setting": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
+                                }
+                              ]
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
                         "only_if": {
-                          "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+                          "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
                           "type": [
                             "string",
                             "null"
@@ -32384,6 +33574,11 @@
                                 "description": "开关：开着是 \"on\"，关着是空的",
                                 "type": "string",
                                 "const": "switch"
+                              },
+                              {
+                                "description": "用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里",
+                                "type": "string",
+                                "const": "mailbox"
                               }
                             ],
                             "default": "text"
@@ -32559,8 +33754,50 @@
                               }
                             ]
                           },
+                          "mailbox": {
+                            "description": "只用于 mail.received：看哪个邮箱的哪个文件夹，如 {\"setting\": \"inbox\"}；要和 mail.list 权限里的一项相同",
+                            "anyOf": [
+                              {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "description": "引用一个设置的值",
+                                    "type": "object",
+                                    "properties": {
+                                      "setting": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "setting"
+                                    ]
+                                  },
+                                  {
+                                    "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                    "type": "object",
+                                    "properties": {
+                                      "picked": {
+                                        "type": "string",
+                                        "enum": [
+                                          "file"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "picked"
+                                    ]
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
                           "only_if": {
-                            "description": "只用于 timer、fs.added：一个 \"type\": \"switch\" 的设置，开着才定时或因新文件运行；不写就是一直开着",
+                            "description": "只用于 timer、fs.added、mail.received：一个 \"type\": \"switch\" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着",
                             "type": [
                               "string",
                               "null"

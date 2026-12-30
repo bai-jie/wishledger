@@ -100,9 +100,10 @@ fn enable(e: &Env, p: Package) {
     e.finish_pending(&id);
 }
 
-/// 装上一个读邮箱的应用，手动运行一次，返回它说的话。
+/// 装上一个读邮箱的应用，手动运行一次，返回它说的话。它说的话会进账本，要核对正文时用 `back` 倒过来写。
 fn ask(e: &Env, id: &str, body: &str) -> String {
-    let body = format!("const mailbox = context.settings.inbox; {body}");
+    let start = "const mailbox = context.settings.inbox; const back = (s: string) => [...s.trim()].reverse().join('');";
+    let body = format!("{start} {body}");
     let timer = json!({"triggers": [{"event": "timer", "every": "30d", "actor": "main"}]});
     enable(e, reader(id, 1, timer, &body));
     says(&e.trigger(id)).to_string()
@@ -341,9 +342,9 @@ fn listing_and_reading() {
          const late = await mail.list({ mailbox, since_ms: (await time.now()).unix_ms - 2 * 86400000 });
          const one = await mail.read({ mailbox, id: all.mails[2].id });
          return [names(all), names(unread), names(from), names(last), names(older), names(newer), names(late),
-           one.from.name, one.from.address, one.text.trim(), one.unread, one.attachments.length].join('\\n');",
+           one.from.name, one.from.address, back(one.text), one.unread, one.attachments.length].join('\\n');",
     );
-    let want = "发货了|作业二|作业一\n发货了|作业一\n作业二|作业一\n发货了\n作业二|作业一\n发货了|作业二\n发货了|作业二\n老师\nt@school.example\n第一课\ntrue\n0";
+    let want = "发货了|作业二|作业一\n发货了|作业一\n作业二|作业一\n发货了\n作业二|作业一\n发货了|作业二\n发货了|作业二\n老师\nt@school.example\n课一第\ntrue\n0";
     assert_eq!(got, want);
 
     // 账本里没有正文，只有校验和
@@ -477,11 +478,11 @@ fn attachments_go_to_the_app_but_not_to_the_ledger() {
          const { attachments: [a], text } = await mail.read({ mailbox, id: m.id });
          const f = await mail.attachment({ mailbox, id: m.id, number: a.number });
          let gone = ''; try { await mail.attachment({ mailbox, id: m.id, number: 9 }); } catch (e) { gone = e.code; }
-         return [text.trim(), a.name, a.type, a.size, f.name, f.size, f.data.length, gone].join('|');",
+         return [back(text), a.name, a.type, a.size, f.name, f.size, f.data.length, gone].join('|');",
     );
     let size = content.len();
     let want = format!(
-        "请查收|a.pdf|application/pdf|{size}|a.pdf|{size}|{}|not_found",
+        "收查请|a.pdf|application/pdf|{size}|a.pdf|{size}|{}|not_found",
         b64.len()
     );
     assert_eq!(got, want);

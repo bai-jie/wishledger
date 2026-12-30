@@ -121,6 +121,7 @@ MAILS = {
         "permissions": {"mail.list": [{"setting": "inbox"}], "mail.read": [{"setting": "inbox"}], "notify": True},
     }),
     "main.ts": """export default async function main(message: Message, context: Context) {
+  if (message.kind !== "event") return "";
   const { mails, hidden } = message.payload as MailReceivedPayload;
   for (const m of mails) {
     const { text } = await mail.read({ mailbox: context.settings.inbox, id: m.id }, { reason: "看看说了什么" });

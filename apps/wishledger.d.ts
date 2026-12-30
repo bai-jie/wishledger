@@ -265,6 +265,129 @@ declare namespace net {
   }>;
 }
 
+declare namespace mail {
+  /** 列出邮箱里的邮件：发件人、主题、时间，看不到正文。权限：邮箱里的文件夹。 */
+  function list(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** 只列比这一封新的：写它的 `id` */
+    after?: string | null;
+    /** 接着往前列：写上次回复里的 `next` */
+    before?: string | null;
+    /** 只列这个时刻起收到的（毫秒时间戳） */
+    since_ms?: number | null;
+    /** 只列这个时刻以前收到的（毫秒时间戳） */
+    until_ms?: number | null;
+    /** 只列没读过的 */
+    unread?: boolean;
+    /** 只列发件人的名字或地址里有这些字的，不分大小写 */
+    from?: string | null;
+    /** 只列主题里有这些字的，不分大小写 */
+    subject?: string | null;
+    /** 最多列几封，默认 50 */
+    limit?: number | null;
+  }, options?: RequestOptions): Promise<{
+    /** 新的在前 */
+    mails: {
+      /** 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`） */
+      id: string;
+      /** 发件人 */
+      from: {
+        /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+        name: string;
+        /** 地址；没有写就是空的 */
+        address: string;
+      };
+      /** 主题 */
+      subject: string;
+      /** 收到的时间（毫秒时间戳） */
+      received_ms: number;
+      /** 有没有读过。应用读信不会改它 */
+      unread: boolean;
+      /** 整封多大（字节），含附件 */
+      size: number;
+    }[];
+    /** 前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null */
+    next?: string | null;
+    /** 像验证码、重置密码、登录提醒而没有列出来的有几封；不看 `from` 和 `subject`，这段时间里的都算 */
+    hidden: number;
+  }>;
+  /** 读一封邮件的正文，和它有哪些附件；不会改成已读。权限：邮箱里的文件夹。 */
+  function read(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** `mail.list` 或 `mail.received` 给的编号 */
+    id: string;
+  }, options?: RequestOptions): Promise<{
+    /** 编号 */
+    id: string;
+    /** 发件人 */
+    from: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    };
+    /** 收件人，最多 50 个 */
+    to: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    }[];
+    /** 抄送，最多 50 个 */
+    cc: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    }[];
+    /** 主题 */
+    subject: string;
+    /** 收到的时间（毫秒时间戳） */
+    received_ms: number;
+    /** 有没有读过 */
+    unread: boolean;
+    /** 正文转成的文字，网页格式的只取文字（账本里只记校验和） */
+    text: string;
+    /** 正文太长，只有前 200 KB */
+    truncated: boolean;
+    /** 附件的名称、类型、大小；内容用 `mail.attachment` 取 */
+    attachments: {
+      /** 第几个，取它时用；不一定从 1 开始，也不一定连着 */
+      number: number;
+      /** 文件名，可能是空的 */
+      name: string;
+      /** 类型，如 `application/pdf`；是发信的人写的，不一定对 */
+      type: string;
+      /** 大小（字节），大的信里是估的 */
+      size: number;
+      /** 插在正文里的，如签名里的小图 */
+      inline: boolean;
+    }[];
+    /** 附件没有列全 */
+    more_attachments: boolean;
+  }>;
+  /** 取一封邮件里的一个附件，最大 3 MB。权限：邮箱里的文件夹。 */
+  function attachment(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** 哪封邮件 */
+    id: string;
+    /** 第几个附件：`mail.read` 给的 `number` */
+    number: number;
+  }, options?: RequestOptions): Promise<{
+    /** 原样的内容，用标准的 base64 写（账本里只记校验和） */
+    data: string;
+    /** 大小（字节） */
+    size: number;
+    /** 文件名 */
+    name: string;
+    /** 类型 */
+    type: string;
+  }>;
+}
+
 declare namespace llm {
   /** 问模型；用哪个模型由用户决定。权限：开 / 关。 */
   function ask(args: {
@@ -394,6 +517,36 @@ type FsAddedPayload = {
   }[];
   /** 还有几个没列出来，会在下一批里 */
   remaining: number;
+};
+
+/** 事件 mail.received 的内容 */
+type MailReceivedPayload = {
+  /** 哪个邮箱的哪个文件夹，和设置里的一样 */
+  mailbox: string;
+  /** 新来的，先到的在前，一次最多 50 封。看过后可能又被移走 */
+  mails: {
+    /** 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`） */
+    id: string;
+    /** 发件人 */
+    from: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    };
+    /** 主题 */
+    subject: string;
+    /** 收到的时间（毫秒时间戳） */
+    received_ms: number;
+    /** 有没有读过。应用读信不会改它 */
+    unread: boolean;
+    /** 整封多大（字节），含附件 */
+    size: number;
+  }[];
+  /** 还有几封没列出来，会在下一批里 */
+  remaining: number;
+  /** 像验证码、重置密码、登录提醒而没有列出来的有几封 */
+  hidden: number;
 };
 
 /** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */
