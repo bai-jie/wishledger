@@ -4650,6 +4650,42 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "update_bundled"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "mute_bundled"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "附带的这一版不再在首页提醒"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "permissions"
           },
           "app": {
@@ -30399,6 +30435,34 @@
                     "skipped",
                     "skipped_total"
                   ]
+                },
+                "bundled_update": {
+                  "description": "它是附带的，程序里带的比正在用的新",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "description": "装上后的版本号；它自己写的号用过了就往后排",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    },
+                    "changed": {
+                      "description": "正在用的是用户让模型改过的，换成附带的，改过的地方就没有了（能换回）",
+                      "type": "boolean"
+                    },
+                    "remind": {
+                      "description": "要不要在首页说：改过的、说过“不再提醒”的、换上又换回来的都不说",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "changed",
+                    "remind"
+                  ]
                 }
               },
               "required": [
@@ -30984,6 +31048,34 @@
                   "to_fill",
                   "skipped",
                   "skipped_total"
+                ]
+              },
+              "bundled_update": {
+                "description": "它是附带的，程序里带的比正在用的新",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "version": {
+                    "description": "装上后的版本号；它自己写的号用过了就往后排",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  },
+                  "changed": {
+                    "description": "正在用的是用户让模型改过的，换成附带的，改过的地方就没有了（能换回）",
+                    "type": "boolean"
+                  },
+                  "remind": {
+                    "description": "要不要在首页说：改过的、说过“不再提醒”的、换上又换回来的都不说",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "version",
+                  "changed",
+                  "remind"
                 ]
               }
             },
@@ -31581,6 +31673,34 @@
                       "to_fill",
                       "skipped",
                       "skipped_total"
+                    ]
+                  },
+                  "bundled_update": {
+                    "description": "它是附带的，程序里带的比正在用的新",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "装上后的版本号；它自己写的号用过了就往后排",
+                        "type": "integer",
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "changed": {
+                        "description": "正在用的是用户让模型改过的，换成附带的，改过的地方就没有了（能换回）",
+                        "type": "boolean"
+                      },
+                      "remind": {
+                        "description": "要不要在首页说：改过的、说过“不再提醒”的、换上又换回来的都不说",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "version",
+                      "changed",
+                      "remind"
                     ]
                   }
                 },

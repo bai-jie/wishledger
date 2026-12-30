@@ -113,6 +113,10 @@
       ],
       "problems": [{ "kind": "failing", "app": "evil", "text": "连续失败 3 次，最近一次：Error: \u202egpj.exe <b>没有失败</b>", "run_id": null }] } },
     { "id": "apps-loading", "title": "正在读取", "page": "#/apps", "answers": { "apps": "$pending" } },
+    { "id": "home-newer", "title": "附带的有新版，只有一行", "page": "#/apps", "answers": { "apps": [
+      { "$like": "app.expense", "bundled_update": { "version": 2, "changed": false, "remind": true } }, { "$like": "app.tidy" },
+      { "$like": "app.digest", "bundled_update": { "version": 3, "changed": true, "remind": false } }
+    ] } },
     { "id": "apps-error", "title": "读取出错", "page": "#/apps", "answers": { "apps": { "$error": "internal", "message": "账本出错：database disk image is malformed" } } },
     { "id": "offline", "title": "连不上常驻进程", "page": "#/apps", "answers": { "last_record": { "$error": "offline", "message": "连不上常驻进程，不知道操作有没有完成。恢复后先看时间线" } } },
     { "id": "logged-out", "title": "要重新打开", "page": "#/apps", "answers": { "last_record": { "$error": "logged-out", "message": "登录已失效" } } }

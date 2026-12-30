@@ -14,10 +14,11 @@ use crate::{
 
 pub(crate) fn packages() -> &'static [Package] {
     static ALL: OnceLock<Vec<Package>> = OnceLock::new();
-    ALL.get_or_init(read)
+    ALL.get_or_init(|| read(cfg!(target_os = "android")))
 }
 
-fn read() -> Vec<Package> {
+/// 安卓的下载文件夹叫 Download，不叫 Downloads。
+pub(crate) fn read(phone: bool) -> Vec<Package> {
     macro_rules! app {
         ($name:literal) => {
             (
@@ -46,22 +47,28 @@ fn read() -> Vec<Package> {
         app!("word-digest"),
     ]
     .into_iter()
-    .filter_map(|(manifest, source, examples)| {
-        // 安卓的下载文件夹叫 Download
-        let here = |s: &str| match cfg!(target_os = "android") {
-            true => s.replace("/Downloads", "/Download"),
-            false => s.into(),
-        };
-        let mut p = Package {
-            manifest: serde_json::from_str(&here(manifest)).ok()?,
-            sources: [("main".to_string(), source.to_string())].into(),
-            examples: serde_json::from_str(&here(examples)).ok()?,
-            contracts: Default::default(),
-        };
-        p.fill(Catalog::bundled());
-        Some(p)
-    })
+    .filter_map(|(manifest, source, examples)| package(phone, manifest, source, examples))
     .collect()
+}
+
+pub(crate) fn package(
+    phone: bool,
+    manifest: &str,
+    source: &str,
+    examples: &str,
+) -> Option<Package> {
+    let here = |s: &str| match phone {
+        true => s.replace("/Downloads", "/Download"),
+        false => s.into(),
+    };
+    let mut p = Package {
+        manifest: serde_json::from_str(&here(manifest)).ok()?,
+        sources: [("main".to_string(), source.to_string())].into(),
+        examples: serde_json::from_str(&here(examples)).ok()?,
+        contracts: Default::default(),
+    };
+    p.fill(Catalog::bundled());
+    Some(p)
 }
 
 /// 只算数据、供别的应用请求的那些：可以建议用户和用到它的应用一起启用。

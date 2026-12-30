@@ -530,6 +530,7 @@ async function appPages() {
   await album();
   step("应用自己画的");
   await canvases();
+  await newer();
 }
 
 /** 读文件、和附带的应用一起启用、密钥。接着 basics。 */
@@ -2931,6 +2932,35 @@ const spot = (label) => page.evaluate((l) => {
 }, label);
 const painted = () => page.waitForSelector(".page-open .ui-canvas > canvas[data-drawn]");
 
+/** 附带的应用有新版：首页一行、应用页和“现成的应用”里都有，点了也要看过、同意才换。 */
+async function newer() {
+  const now = () => page.evaluate(async () => (await (await import("/api.js")).run("apps")).find((a) => a.app === "quick-notes"));
+  await host.old_sample("quick-notes");
+  await go("#/wish");
+  await see("有新版（版本 2）");
+  await go("#/apps");
+  await see("附带的“随手记”有新版。");
+  await shot("附带的有新版-首页", { only: ["", "-手机"] });
+  await click("看看", ".newer");
+  await see("附带的有新版（版本 2）");
+  await click("更新", ".app-newer");
+  await until("装成待启用的", async () => (await now()).pending?.version === 2);
+  assert.equal((await now()).active.version, 1);
+  await see("权限和正在用的版本一样");
+  await shot("附带的有新版-看过再换", { only: ["", "-手机"] });
+  await click("启用", ".steps", true);
+  await until("换上了", async () => (await now()).active.version === 2);
+  assert.equal((await now()).active.settings.folder, "~/笔记");
+
+  // 换回旧的：还能更新，首页不说；说过不提醒的也不说
+  await cli("rollback", "quick-notes", "1");
+  await go("#/apps");
+  await see("随手记");
+  assert.equal(await page.$(".newer"), null);
+  await go("#/app/quick-notes");
+  await see("附带的有新版（版本 2）");
+}
+
 /** 应用自己画的：点、拖、键盘都和真的操作一样；停不下来的拆掉，页面不受影响。 */
 async function canvases() {
   await sample("board", "看板", "画布-启用前");
@@ -2982,7 +3012,19 @@ async function canvases() {
   await tap("发球");
   await until("球在飞", () => spot("正在玩"));
   await until("没接住，回到发球", () => spot("发球"), 30000);
+  // 自己记下的不弹提示，动态里有
+  await until("记下了", () => page.evaluate(async () => (await (await import("/api.js")).run("app_data", { app: "breakout" })).items > 0));
+  await sleep(500);
+  assert.equal(await page.evaluate(() => document.querySelector(".ui-result .ui-told")?.innerText), undefined);
   await shot("画布-打砖块", { only: ["", "-手机"] });
+  // 中途离开，回来能接着玩
+  await go("#/apps");
+  await go("#/open/breakout");
+  await painted();
+  await until("能接着玩", () => spot("接着玩"));
+  await shot("画布-打砖块-接着玩", { only: ["", "-手机"] });
+  await tap("接着玩");
+  await until("接着上次的", () => spot("发球"));
 
   await host.stuck();
   await enable(page, "stuck");

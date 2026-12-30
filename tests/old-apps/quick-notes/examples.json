@@ -1,0 +1,31 @@
+[
+  {
+    "name": "记第一句：新建这个月的文件",
+    "settings": { "folder": "~/笔记" },
+    "now": "2026-01-15T10:05:00+08:00",
+    "steps": [
+      { "shows": ["还没有记过", "~/笔记"] },
+      {
+        "act": { "name": "add" },
+        "values": { "text": " 牛奶  喝完了 " },
+        "requests": [
+          {
+            "capability": "fs.append",
+            "args": { "path": "~/笔记/随手记-2026-01.md", "content": "- 2026-01-15 10:05 牛奶 喝完了\n" },
+            "reply": { "ok": { "path": "/home/me/笔记/随手记-2026-01.md", "created": true } }
+          }
+        ],
+        "shows": ["2026-01-15 10:05 牛奶 喝完了"],
+        "hides": ["还没有记过"]
+      }
+    ]
+  },
+  {
+    "name": "只有空格的不记",
+    "settings": { "folder": "~/笔记" },
+    "data": { "recent": [{ "at": 1768352400000, "text": "2026-01-14 09:00 交电费" }] },
+    "steps": [
+      { "act": { "name": "add" }, "values": { "text": "  " }, "input_error": "写点什么", "shows": ["交电费"] }
+    ]
+  }
+]

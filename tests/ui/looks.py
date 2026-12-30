@@ -121,8 +121,8 @@ class Side:
 
     def fill(self, app, data):
         with sqlite3.connect(self.data / "ledger.db", timeout=30) as db:
-            db.executemany("INSERT OR REPLACE INTO app_data(app, key, value) VALUES (?, ?, ?)",
-                           [(app, k, json.dumps(v, ensure_ascii=False)) for k, v in data.items()])
+            db.executemany("INSERT OR REPLACE INTO app_data(app, key, value, time) VALUES (?, ?, ?, ?)",
+                           [(app, k, json.dumps(v, ensure_ascii=False), int(time.time() * 1000)) for k, v in data.items()])
 
     def url(self):
         r = self.run("ui", "--no-open")

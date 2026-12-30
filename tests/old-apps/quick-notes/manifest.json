@@ -1,0 +1,16 @@
+{
+  "id": "quick-notes",
+  "version": 1,
+  "name": "随手记",
+  "description": "写一句，就在你选的文件夹里记一行，一个月一个文件",
+  "icon": "note",
+  "color": "amber",
+  "settings": {
+    "folder": { "title": "记在哪个文件夹", "description": "只在末尾加，不改已有的内容", "type": "folder", "required": true }
+  },
+  "ui": { "actor": "main" },
+  "permissions": {
+    "fs.append": [{ "setting": "folder" }],
+    "state": true
+  }
+}

@@ -333,6 +333,11 @@ impl System {
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
+            Command::UpdateBundled { app } => Response::Installed(c.update_bundled(&app)?),
+            Command::MuteBundled { app } => {
+                c.mute_bundled(&app)?;
+                Response::Done
+            }
             Command::Permissions { app, active: true } => {
                 let a = c.known(&app)?;
                 let config = a.active.ok_or(not_ready("还没有启用过任何版本"))?;
@@ -995,7 +1000,7 @@ impl Core {
         run_examples(p, code, self.options.helper.as_ref(), self.limits(), stop)
     }
 
-    fn install(&self, p: Package) -> CommandResult<InstallResult> {
+    pub(crate) fn install(&self, p: Package) -> CommandResult<InstallResult> {
         let checked = self.check(&p, &|| self.closing_reason())?;
         self.install_with(p, checked, None)
     }
@@ -2280,6 +2285,7 @@ impl Core {
                 })
             }
         };
+        let bundled_update = self.bundled_update(&a)?;
         let (glance, glance_stale) = self.glance(&a, ui && a.active.is_some())?;
         Ok(AppInfo {
             name,
@@ -2317,6 +2323,7 @@ impl Core {
             asks_models,
             records_input: self.records_input(Some(&a.app))?,
             from_file: self.came_from_file(&a.app)?,
+            bundled_update,
             app: a.app,
         })
     }

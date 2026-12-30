@@ -302,6 +302,8 @@ CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NUL
 -- 重新运行的事件、中断了的计划，原来是哪一次
 CREATE TABLE IF NOT EXISTS sent_from(
   what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);
+-- 附带的应用有新版，用户说这一版（内容的校验和）不再提醒，见 bundled_updates.rs
+CREATE TABLE IF NOT EXISTS muted_updates(app TEXT PRIMARY KEY, digest TEXT NOT NULL);
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，

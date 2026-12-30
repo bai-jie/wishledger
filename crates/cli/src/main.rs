@@ -91,6 +91,8 @@ enum Sub {
         /// 应用目录，或应用文件：export-app 的备份、别人用 share 分享的
         dir: PathBuf,
     },
+    /// 附带的应用有新版时（在 apps 里写着），装成待启用的版本；在终端里会接着引导完成确认
+    Update { app: String },
     /// 接着做待启用版本的下一步：确认权限、预演、确认计划；只有界面的应用一步启用
     Next { app: String },
     /// 列出应用
@@ -863,6 +865,14 @@ fn run(args: Args) -> Result<(), String> {
             let package = read_package(&dir)?;
             let app = package.manifest.id.clone();
             let r = c.run(Command::Install { package })?;
+            if guided {
+                println!("{}", show::response(&r));
+                return guide(&c, &app);
+            }
+            return print(&r, true);
+        }
+        Sub::Update { app } => {
+            let r = c.run(Command::UpdateBundled { app: app.clone() })?;
             if guided {
                 println!("{}", show::response(&r));
                 return guide(&c, &app);

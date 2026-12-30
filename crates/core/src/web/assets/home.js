@@ -231,6 +231,24 @@ export async function show(root, { shared }) {
       all.length > first && h("details", {}, h("summary", {}, `还有 ${all.length - first} 件`), list(all.slice(first))));
   }
 
+  /** 附带的有新版：只有一行，不算要你处理的。 */
+  function newer() {
+    const all = data.apps.filter((a) => a.bundled_update?.remind);
+    if (all.length === 0) return null;
+    const [one] = all;
+    const quiet = async () => {
+      try {
+        for (const a of all) await run("mute_bundled", { app: a.app });
+        await draw(true);
+        toast("这一版不再提醒了。想更新时，到应用自己的页面，或“许愿”下面的“现成的应用”");
+      } catch (e) {
+        toast(e.message);
+      }
+    };
+    return h("p", { class: "hint newer" }, all.length === 1 ? ["附带的“", u(one.name), "”有新版。"] : `附带的应用里，${all.length} 个有新版。`,
+      h("a", { href: all.length === 1 ? page(one.app) : "#/wish" }, "看看"), "，或", button("不再提醒这一版", quiet, { class: "link" }));
+  }
+
   /** 宽屏右边：刚发生的。手机上看“动态”。 */
   const recent = () => data.recent.length > 0 && h("section", { class: "just-now", "aria-labelledby": "just-now" },
     h("div", { class: "heading" }, h("h2", { id: "just-now" }, "刚刚"), h("a", { href: "#/timeline" }, "全部动态")),
@@ -281,7 +299,7 @@ export async function show(root, { shared }) {
         fill(root, h("header", { class: "home-head" }, h("h1", {}, "应用"),
           h("a", { class: "button round", href: "#/wish", "aria-label": "添加应用" }, icon("plus"))),
         h("div", { class: "home-side" }, attention(), !look().sections.includes("recent") && recent()),
-        h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), first));
+        h("div", { class: "home-main" }, look().sections.map((name) => blocks[name]()), newer(), first));
         find();
       }
     });

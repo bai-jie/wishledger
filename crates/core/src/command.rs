@@ -19,6 +19,7 @@ use crate::{
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
+    bundled_updates::BundledUpdate,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
@@ -64,6 +65,14 @@ pub enum Command {
     /// 安装一个版本，成为待启用版本；例子不通过则拒绝
     Install {
         package: Box<Package>,
+    },
+    /// 附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变
+    UpdateBundled {
+        app: String,
+    },
+    /// 附带的这一版不再在首页提醒
+    MuteBundled {
+        app: String,
     },
     /// 查看待启用（没有则为正在用的）版本的权限
     Permissions {
@@ -770,6 +779,8 @@ impl Command {
         matches!(
             self,
             Install { .. }
+                | UpdateBundled { .. }
+                | MuteBundled { .. }
                 | SetPermission { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
@@ -912,6 +923,9 @@ pub struct AppInfo {
     /// 由应用文件装的，还没启用过；可能是别人给的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_file: Option<FromFile>,
+    /// 它是附带的，程序里带的比正在用的新
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundled_update: Option<BundledUpdate>,
 }
 
 /// 一起启用做了什么。

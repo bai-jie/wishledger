@@ -577,6 +577,15 @@ class Host:
             assert r["code"] == 0, r
             self.enable(app)
 
+    def old_sample(self, app):
+        """装上附带的应用以前的一版（tests/old-apps），选好文件夹，启用。"""
+        (HOME / "笔记").mkdir(exist_ok=True)
+        r = self.cli("install", str(ROOT / "tests/old-apps" / app))
+        assert r["code"] == 0, r
+        r = self.cli("settings", app, "folder=~/笔记")
+        assert r["code"] == 0, r
+        self.enable(app)
+
     def drink(self):
         """许愿做出“喝水提醒”并启用。"""
         self.wish_command()

@@ -22,6 +22,7 @@
 
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。
 - 会自己重画的页面用 `turns` 只认最后一次回答，用 `refill` 留下没保存的表单；保存后要清空的输入框用 `handIn`，等结果时又填的不能丢。
+- 改了 `apps/` 里附带的应用：清单里的 `version` 加 1，在 `bundled_versions.txt` 末尾加一行（`cargo test` 会写出是哪一行），装着旧版的人才知道有新版。
 - 新增 `Command` 要在 `web/mod.rs` 的白名单里表态。
 - 换页、弹出、展开、列表、字号和间隔照 `docs/interaction.md`，不另做一种。
 - 改界面后跑 `tests/ui/run.py` 并看截图。
@@ -43,6 +44,7 @@
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 升级旧格式的数据：`migrate/`（怎么加一步写在 `mod.rs` 开头，升级前的备份在 `backup.rs`，核对在 `check.rs`；新加存 JSON 的表或设置，在 `check.rs` 的 `readable` 里也加一行），测试数据在 `tests/migrate/`。
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`；在数据目录以外新留下东西时，要在这里列出来。
+- 附带的应用有新版：`bundled_updates.rs`（怎么认、装哪一版），网页在 `samples.js` 的 `update`、`apps.js` 的 `newer`、首页的一行。
 - 关于、检查更新：`updates.rs`（对方的回答不可信；下载页的网址只由 `version.rs` 的 `release_page` 拼），网页在 `about.js`。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
 - 卸载、清除应用保存的数据：`uninstall.rs`（新加按应用存的东西，在它的 `remove` 里也要删；按应用 ID 找以前的运行、许愿时，用 `is_gone` 排除已经卸载的）。
 - 系统时间不对时怎么办：`clock.rs`，按时间删除东西、算“最近多久”用 `steady_now`，不用 `now`。

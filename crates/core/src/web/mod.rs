@@ -230,6 +230,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
         Permissions { .. }
+        | UpdateBundled { .. }
+        | MuteBundled { .. }
         | SetPermission { .. }
         | SetOptional { .. }
         | Contract { .. }

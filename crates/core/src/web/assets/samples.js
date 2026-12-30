@@ -1,7 +1,7 @@
-// 随程序带的样例：没装的列出来，点了就装。
+// 附带的应用：没装的列出来，点了就装；装着的有新版，点了装成待启用的版本。两种都要看过、同意才启用。
 
-import { installSample } from "/api.js";
-import { action, failed, h, message, thenGo } from "/dom.js";
+import { installSample, run } from "/api.js";
+import { action, failed, h, message, thenGo, u } from "/dom.js";
 import { tile } from "/icons.js";
 
 /** 装一个；没装上就说清楚，可以接着再试。 */
@@ -23,14 +23,21 @@ async function install(s) {
   }
 }
 
-/** `apps`：已经装了的，不再列。都装了就什么也没有。 */
+/** 装上新版，到它的页面看多要什么、改了什么；正在用的这时还没有换。 */
+export const update = (a, props = {}) => action("更新", () => thenGo(() => run("update_bundled", { app: a.app }), () => `#/app/${encodeURIComponent(a.app)}`),
+  { "aria-label": `更新${a.name}`, ...props }, "正在检查…");
+
+/** `apps`：已经装了的，有新版才列。没有可列的就什么也没有。 */
 export function samples(all, apps, title = "或者先装一个现成的") {
   // 打开就能用的在前：不用先选文件夹、接模型
   const left = all.filter((s) => !apps.some((a) => a.app === s.id)).sort((a, b) => Number(b.ui) - Number(a.ui));
-  return left.length > 0 && h("section", { class: "samples", "aria-labelledby": "samples" },
+  const newer = apps.filter((a) => a.bundled_update);
+  return left.length + newer.length > 0 && h("section", { class: "samples", "aria-labelledby": "samples" },
     h("h2", { id: "samples" }, title),
     h("p", { class: "hint" }, "装好后不会马上运行：先给你看它能做什么，你同意才启用。"),
-    h("ul", { class: "rows" }, left.map((s) => h("li", {}, h("div", { class: "row" }, tile(s, "store"),
+    h("ul", { class: "rows" }, newer.map((a) => h("li", {}, h("div", { class: "row" }, tile(a),
+      h("div", { class: "row-main" }, h("strong", {}, u(a.name)), h("p", {}, `有新版（版本 ${a.bundled_update.version}）`, a.bundled_update.changed && "，你改过它")),
+      update(a)))), left.map((s) => h("li", {}, h("div", { class: "row" }, tile(s, "store"),
       h("div", { class: "row-main" }, h("strong", {}, s.name), h("p", {}, s.description)),
       action("安装", () => install(s),
         { "aria-label": `安装${s.name}` }, "正在检查…"))))));

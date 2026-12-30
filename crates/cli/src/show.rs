@@ -944,6 +944,19 @@ fn app(a: &AppInfo) -> String {
     if a.from_file.is_some() {
         out += "，从应用文件装的";
     }
+    if let Some(u) = &a.bundled_update {
+        let _ = write!(
+            out,
+            "\n  附带的有新版（版本 {}）：wishledger update {}{}",
+            u.version,
+            a.app,
+            if u.changed {
+                "。你让模型改过它，更新会换成附带的，改过的版本还能换回"
+            } else {
+                ""
+            }
+        );
+    }
     if let Some(p) = &a.watch_problem {
         let _ = write!(out, "\n  现在不会因新文件运行：{}", esc(p));
     }
