@@ -1264,6 +1264,7 @@ async function sending() {
 
   // 撤销前说清楚，撤销后也说
   await go("#/timeline?app=poster");
+  await page.waitForSelector(".timeline .entry-undo:not([hidden]) button");
   await page.click(".timeline .entry-undo:not([hidden]) button");
   await until("说清收不回的", () => page.$eval("dialog[open]", (e) => e.innerText.includes("提交的内容收不回，撤销后还在") && e.innerText.includes("notes.example.com")));
   await shot("提交-撤销确认", { only: ["", "-手机"] });
