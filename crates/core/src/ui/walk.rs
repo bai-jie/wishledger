@@ -882,7 +882,7 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
         }
         FoundKind::Order(keys) if !values.is_empty() => {
             filled = moved(keys, values)
-                .ok_or("换先后的 values 里，order 要是原来那些 key 换了一条的位置，一行一个；key 是挪动的那一条")?;
+                .ok_or_else(|| NotDone::Impossible("换先后的 values 里，order 要是原来那些 key 换了一条的位置，一行一个；key 是挪动的那一条".into()))?;
         }
         _ if !values.is_empty() && *values != filled => {
             let p = format!("{} 不是表单，不用写 values", name(act));
