@@ -572,6 +572,8 @@ type View = {
   data?: JsonValue;
   /** 画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限 `fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字 */
   images?: Record<string, string>;
+  /** 用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做， 画布收到的位置已经换算好 */
+  zoom?: number | null;
 } | /** 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管； `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里 */ {
   type: "chat";
   /** 存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来 */
@@ -884,6 +886,8 @@ interface ShapeProps {
   pointer?: boolean;
   /** 自己跟着手指或鼠标，如游戏的挡板；位置从 follow 事件得到；手指没在动时也听 put 里写的 */
   follow?: "x" | "y";
+  /** 部件写了 zoom 时：放大后也留在原处、不变大，如工具条、分数。x、y 照没有放大时的写 */
+  fixed?: boolean;
   /** 在这里放一个真的输入框 */
   input?: { value?: string; placeholder?: string; focus?: boolean };
 }
@@ -892,7 +896,7 @@ type CanvasEvent =
   | { type: "tap"; id: string; x: number; y: number }
   /** move 的 over 是手指现在在哪个图形上 */
   | { type: "down" | "move" | "up"; id: string; x: number; y: number; over: string | null }
-  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了 */
+  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了。能放大时，pointer 的图形在两指落下时也收到 back：正画的这一笔不算，去掉它，不会再有 up */
   | { type: "grab" | "drag" | "drop" | "back" | "follow"; id: string; x: number; y: number; cx: number; cy: number }
   /** id 是焦点在哪个图形上，没有就是 null */
   | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }

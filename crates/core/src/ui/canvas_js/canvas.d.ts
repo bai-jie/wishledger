@@ -92,6 +92,8 @@ interface ShapeProps {
   pointer?: boolean;
   /** 自己跟着手指或鼠标，如游戏的挡板；位置从 follow 事件得到；手指没在动时也听 put 里写的 */
   follow?: "x" | "y";
+  /** 部件写了 zoom 时：放大后也留在原处、不变大，如工具条、分数。x、y 照没有放大时的写 */
+  fixed?: boolean;
   /** 在这里放一个真的输入框 */
   input?: { value?: string; placeholder?: string; focus?: boolean };
 }
@@ -100,7 +102,7 @@ type CanvasEvent =
   | { type: "tap"; id: string; x: number; y: number }
   /** move 的 over 是手指现在在哪个图形上 */
   | { type: "down" | "move" | "up"; id: string; x: number; y: number; over: string | null }
-  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了 */
+  /** cx、cy 是它的中心现在在哪；back 是拖到一半取消了。能放大时，pointer 的图形在两指落下时也收到 back：正画的这一笔不算，去掉它，不会再有 up */
   | { type: "grab" | "drag" | "drop" | "back" | "follow"; id: string; x: number; y: number; cx: number; cy: number }
   /** id 是焦点在哪个图形上，没有就是 null */
   | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }

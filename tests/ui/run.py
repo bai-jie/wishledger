@@ -294,6 +294,7 @@ export const pad: Canvas = {
       g.strokeStyle = env.theme.accent; g.lineWidth = 4;
       for (const l of now ? [...lines, now] : lines) { g.beginPath(); l.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.stroke(); }
     });
+    stage.put('tool', { x: 8, y: 8, w: 60, h: 44, z: 2, fixed: true, tap: true, label: '工具' }, (g, w, h) => { g.fillStyle = env.theme.surface; g.fillRect(0, 0, w, h); });
     ['gone', 'far'].forEach((n, i) => stage.put(n, { x: i * w / 2, y: 210, w: w / 2 - 8, h: 80, label: n }, (g, w, h) => g.image(n, 0, 0, w, h)));
   },
 };
@@ -301,7 +302,7 @@ export async function view(context: Context): Promise<View> {
   const at = (n: string) => context.settings.folder + '/' + n;
   const lines = ((await state.get({ key: 'lines' })).value ?? []) as Point[][];
   return { type: 'column', children: [
-    { type: 'canvas', name: 'pad', label: '图上画', data: { lines }, images: { photo: at('2.png'), gone: at('没有.png'), far: '~/别处的.png' } },
+    { type: 'canvas', name: 'pad', label: '图上画', data: { lines }, zoom: 4, images: { photo: at('2.png'), gone: at('没有.png'), far: '~/别处的.png' } },
     { type: 'text', text: '画了 ' + lines.length + ' 笔，最后一笔从 ' + (lines.at(-1)?.[0]?.join() ?? '无') + ' 起' },
   ] };
 }

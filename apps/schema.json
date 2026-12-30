@@ -17897,6 +17897,14 @@
                         "additionalProperties": {
                           "type": "string"
                         }
+                      },
+                      "zoom": {
+                        "description": "用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，\n画布收到的位置已经换算好",
+                        "type": [
+                          "number",
+                          "null"
+                        ],
+                        "format": "double"
                       }
                     },
                     "additionalProperties": false,
@@ -43669,6 +43677,14 @@
                   "type": "string"
                 },
                 "description": "画布里要画的图片，最多 12 张：名字（字母、数字、下划线）→ 文件，写法和 `image` 的 `path` 一样，也要权限\n`fs.read_image`。画布的代码里用 `g.image(名字, …)` 画，只认名字"
+              },
+              "zoom": {
+                "type": [
+                  "number",
+                  "null"
+                ],
+                "format": "double",
+                "description": "用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，\n画布收到的位置已经换算好"
               }
             },
             "required": [

@@ -132,8 +132,8 @@ async function shot(name, { only } = {}) {
       // 换了宽度，底栏正滑到新的地方；机器忙时等不到它停
       for (const a of document.querySelector("#nav")?.getAnimations() ?? []) a.finish();
       const w = document.documentElement.clientWidth;
-      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，不算
-      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *") && e.getBoundingClientRect().right > w + 1)
+      // 自己能左右滚的一排，和收在行外面、往左滑才出来的操作，放大后画布裁掉的，不算
+      return [...document.querySelectorAll("body *")].filter((e) => e.checkVisibility() && !e.matches(".skip, #light *, .look-choice .look-presets *, .ui-pills *, .ui-form.with .ui-chips *, .ui-swipe, .ui-swipe *, .ui-canvas-over, .ui-canvas-over *") && e.getBoundingClientRect().right > w + 1)
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
@@ -2820,17 +2820,98 @@ async function sketching() {
   await until("不许看的", async () => (await says("far")) === "far（图片没有权限看）");
   const drawn = await color(30);
   const box = await (await page.$(".ui-canvas > canvas")).boundingBox();
-  await page.mouse.move(box.x + 40, box.y + 50);
+  await page.mouse.move(box.x + 90, box.y + 50);
   await page.mouse.down();
   await page.mouse.move(box.x + 140, box.y + 90, { steps: 6 });
   await page.mouse.up();
-  await see("画了 1 笔，最后一笔从 40,50 起");
+  await see("画了 1 笔，最后一笔从 90,50 起");
   assert.equal(await color(30), drawn, "画了一笔，图还在");
   await shot("画布-图片", { only: ["", "-手机", "-深色"] });
-  // 代码那一边收不到路径、图多大、取到没有
+  await zooming();
   await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "deny");
   await until("图收起来了", async () => (await says("地图")) === "地图（图片没有权限看）" && (await color(30)) !== drawn);
   await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 放大由系统做：应用收到的位置照旧是画布上的；工具条留在原处；有办法还原。接着 sketching。 */
+async function zooming() {
+  const eye = () => page.evaluate(() => {
+    const m = new DOMMatrix(getComputedStyle(document.querySelector(".ui-canvas-over")).transform);
+    const r = document.querySelector(".ui-canvas > canvas").getBoundingClientRect();
+    return { k: m.a, x: m.e, y: m.f, left: r.left, top: r.top, scroll: scrollY };
+  });
+  const still = async () => {
+    await sleep(350);
+    return eye();
+  };
+  const large = () => page.$eval(".ui-canvas-bar output", (e) => e.value);
+  const tool = await spot("工具");
+  await page.focus(".ui-canvas");
+  await page.keyboard.press("+");
+  await until("放大了", async () => (await large()) === "150%");
+  assert.deepEqual(await spot("工具"), tool, "工具条不动");
+  await page.$eval(".ui-canvas > canvas", (c) => c.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, ctrlKey: true, clientX: 300, clientY: 200, cancelable: true, bubbles: true })));
+  await until("滚轮再放大", async () => parseInt(await large()) > 190);
+  // 画一笔：存下的是画布上的位置
+  let at = await still();
+  const [x, y] = [at.left + 200, at.top + 110];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 50, y + 20, { steps: 4 });
+  await page.mouse.up();
+  await see(`最后一笔从 ${Math.round((200 - at.x) / at.k)},${Math.round((110 - at.y) / at.k)} 起`);
+  await shot("画布-放大", { only: ["", "-手机"] });
+  at = await still();
+  await page.focus(".ui-canvas");
+  await page.keyboard.down("Shift");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  await until("挪了", async () => Math.abs((await eye()).x - at.x) > 20);
+  await click("还原", ".ui-canvas-bar");
+  await until("还原了", async () => (await large()) === "100%" && (await eye()).k === 1);
+  if (NAME !== "chromium") return;
+
+  // 真的手指：两指捏开，正画着的那一笔不算；放大后一指挪动，到头了接着滚动页面
+  await page.setViewport({ width: 390, height: 420, isMobile: true, hasTouch: true });
+  await go("#/open/sketch");
+  await painted();
+  const cdp = await page.createCDPSession();
+  const touch = (type, ...points) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+  const count = () => page.$eval(".app-ui", (e) => e.innerText.match(/画了 (\d+) 笔/)[1]);
+  const [had, from] = [await count(), await still()];
+  const [cx, cy] = [from.left + 180, from.top + 110];
+  await touch("touchStart", [cx, cy]);
+  await touch("touchMove", [cx + 4, cy]);
+  await touch("touchStart", [cx, cy], [cx + 40, cy]);
+  for (const by of [20, 40, 60]) await touch("touchMove", [cx - by, cy], [cx + 40 + by, cy]);
+  await touch("touchEnd");
+  const big = await still();
+  assert.ok(big.k > 2 && big.scroll === from.scroll, JSON.stringify(big));
+  assert.equal(await count(), had, "捏的时候没有画上");
+  // 两指一起往上，挪到最下面空着的地方
+  for (let i = 0; i < 4; i++) {
+    const pair = (y) => [[from.left + 60, y], [from.left + 160, y]];
+    await touch("touchStart", ...pair(280));
+    for (const y of [220, 160, 110]) await touch("touchMove", ...pair(y));
+    await touch("touchEnd");
+  }
+  const low = await still();
+  assert.ok(low.y === 300 - 300 * low.k && low.scroll === from.scroll, JSON.stringify(low));
+  // 一指按在空处：能挪就挪，到头了接着滚页面
+  const line = async (a, b) => {
+    await touch("touchStart", [from.left + 60, a]);
+    for (let i = 1; i <= 8; i++) await touch("touchMove", [from.left + 60, a + ((b - a) * i) / 8]);
+    await touch("touchEnd");
+    return still();
+  };
+  const down = await line(200, 240);
+  assert.ok(down.y > low.y + 30 && down.scroll === from.scroll, JSON.stringify([low, down]));
+  const end = await line(260, 120);
+  assert.ok(end.y === low.y && end.scroll > from.scroll, JSON.stringify([down, end]));
+  await cdp.detach();
+  await page.setViewport({ width: 1200, height: 860 });
+  await go("#/open/sketch");
+  await painted();
 }
 
 async function trickyUi() {

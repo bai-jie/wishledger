@@ -82,6 +82,12 @@
         if (p.pointer) tell(["event", { type: "down", ...at }]);
         if (p.pointer) tell(["event", { type: "up", ...at }]);
         if (p.tap) tell(["event", { type: "tap", ...at }]);
+      } else if (t.half !== undefined) {
+        // 画到一半，第二根手指落下来放大：这一笔不算
+        const at = { id: t.half, ...middle(has(t.half, "画")) };
+        for (const type of ["down", "move"]) tell(["event", { type, id: t.half, x: at.cx, y: at.cy, over: t.half }]);
+        tell(["event", { type: "back", ...at }]);
+        if (sends.length > 0) problems.add(`${name(t.half)} 上画到一半变成两指放大（收到 back）时，不能发操作：这一笔不算`);
       } else if (t.drag !== undefined) {
         const n = has(t.drag, "拖");
         if (!n.props.drag) throw new Error(`${name(t.drag)} 没有写 drag，拖不动`);
@@ -122,6 +128,12 @@
     const problems = new Set();
     // 窄的、宽的都画一遍
     for (const width of job.widths.slice(1)) for (const p of look(widget, { ...job, past: [], width }).problems) problems.add(`宽 ${width} 时，${p}`);
+    if (job.zoom) {
+      const half = look(widget, { ...job, width: job.widths[0] });
+      const id = [...half.nodes].find(([, n]) => n.props.pointer)?.[0];
+      if (id !== undefined) half.touch({ half: id });
+      for (const p of half.problems) problems.add(p);
+    }
     const l = look(widget, { ...job, width: job.widths[0] });
     for (const t of job.touches) l.touch(t);
     for (const p of l.problems) problems.add(p);

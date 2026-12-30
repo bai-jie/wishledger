@@ -97,6 +97,7 @@ pub(crate) fn look(
     let job = json!({
         "data": c.on.data,
         "images": c.on.images,
+        "zoom": c.on.zoom,
         "past": c.past,
         "now": c.now,
         "widths": WIDTHS,
@@ -131,13 +132,14 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::view::MAX_ZOOM;
 
     /// 网页里的上限和检查时用的要一样。
     #[test]
     fn limits_match_the_page() {
         let js = include_str!("../web/assets/canvas.js");
         let want = format!(
-            "const MAX = {{ nodes: {MAX_NODES}, commands: {MAX_COMMANDS}, height: {MAX_HEIGHT}, batch: {MAX_BATCH}, images: {MAX_IMAGES},"
+            "const MAX = {{ nodes: {MAX_NODES}, commands: {MAX_COMMANDS}, height: {MAX_HEIGHT}, batch: {MAX_BATCH}, images: {MAX_IMAGES}, zoom: {MAX_ZOOM},"
         );
         assert!(js.contains(&want), "{want}");
     }
