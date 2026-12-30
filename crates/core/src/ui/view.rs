@@ -165,6 +165,7 @@ pub enum Tone {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Tag {
+    /// 最多 12 个字
     pub text: String,
     /// 是好事、坏事还是要留意；只是分类就不写
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -502,7 +503,8 @@ pub enum View {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         style: Option<ButtonStyle>,
     },
-    /// 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹
+    /// 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。
+    /// 里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas`
     Popup {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -564,7 +566,8 @@ pub enum View {
         /// 一件都没有时显示的话
         empty: String,
     },
-    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏
+    /// 应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。
+    /// 不能放在 `popup` 和 `detail` 里
     Canvas {
         /// 用哪块画布：`main.ts` 里 `export const 名字: Canvas` 的名字
         name: String,
@@ -979,12 +982,13 @@ impl Walk {
             View::Tabs { style, start, .. } => {
                 let tabs =
                     self.each::<Tab>(o, nested, at, "{ label: \"…\", children: [部件…] }")?;
-                let (says, least, most) = match style {
-                    Some(TabsStyle::Pages) => ("一", 1, MAX_PAGES),
-                    None => ("两", 2, MAX_TABS),
+                let most = match style {
+                    Some(TabsStyle::Pages) => MAX_PAGES,
+                    None => MAX_TABS,
                 };
-                if tabs.len() < least {
-                    return Err(format!("{at} 至少要有{says}页"));
+                // 按数据分页时可能刚好只有一页
+                if tabs.is_empty() {
+                    return Err(format!("{at} 至少要有一页"));
                 }
                 count(at, "页", tabs.len(), most)?;
                 if let Some(x) = &start
@@ -1729,10 +1733,7 @@ mod tests {
                 json!({"type": "tabs", "start": "三月", "tabs": [{"label": "一月", "children": []}, {"label": "二月", "children": []}]}),
                 "start 要是其中一页的 label",
             ),
-            (
-                json!({"type": "tabs", "tabs": [{"label": "一月", "children": []}]}),
-                "至少要有两页",
-            ),
+            (json!({"type": "tabs", "tabs": []}), "至少要有一页"),
             (
                 json!({"type": "calendar", "month": "2026-12", "from": "2027-01", "days": []}),
                 "month 在它们之间",
@@ -1894,8 +1895,8 @@ mod tests {
                 "只能写一样",
             ),
             (
-                json!({"type": "tabs", "tabs": [{"label": "一", "children": []}]}),
-                "至少要有两页",
+                json!({"type": "tabs", "style": "pages", "tabs": []}),
+                "至少要有一页",
             ),
             (
                 json!({"type": "tabs", "tabs": [{"label": "一", "children": []}, {"label": "一", "children": []}]}),

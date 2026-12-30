@@ -1896,7 +1896,7 @@
               },
               "args": true,
               "reply": {
-                "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                 "oneOf": [
                   {
                     "type": "object",
@@ -1973,14 +1973,16 @@
                     ],
                     "additionalProperties": false
                   }
-                ]
+                ],
+                "default": {
+                  "ok": {}
+                }
               }
             },
             "additionalProperties": false,
             "required": [
               "capability",
-              "args",
-              "reply"
+              "args"
             ]
           },
           "default": []
@@ -2118,7 +2120,7 @@
                     },
                     "args": true,
                     "reply": {
-                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                       "oneOf": [
                         {
                           "type": "object",
@@ -2195,14 +2197,16 @@
                           ],
                           "additionalProperties": false
                         }
-                      ]
+                      ],
+                      "default": {
+                        "ok": {}
+                      }
                     }
                   },
                   "additionalProperties": false,
                   "required": [
                     "capability",
-                    "args",
-                    "reply"
+                    "args"
                   ]
                 }
               },
@@ -2706,7 +2710,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -2783,14 +2787,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -2928,7 +2934,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -3005,14 +3011,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -3591,7 +3599,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -3668,14 +3676,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -3813,7 +3823,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -3890,14 +3900,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -11655,7 +11667,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -11732,14 +11744,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -11877,7 +11891,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -11954,14 +11968,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -14276,6 +14292,7 @@
                         ],
                         "properties": {
                           "text": {
+                            "description": "最多 12 个字",
                             "type": "string"
                           },
                           "tone": {
@@ -14557,6 +14574,7 @@
                                 "type": "object",
                                 "properties": {
                                   "text": {
+                                    "description": "最多 12 个字",
                                     "type": "string"
                                   },
                                   "tone": {
@@ -14971,7 +14989,7 @@
                     ]
                   },
                   {
-                    "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹",
+                    "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。\n里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas`",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -15773,7 +15791,7 @@
                     ]
                   },
                   {
-                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏",
+                    "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。\n不能放在 `popup` 和 `detail` 里",
                     "type": "object",
                     "properties": {
                       "type": {
@@ -19976,7 +19994,7 @@
                                   },
                                   "args": true,
                                   "reply": {
-                                    "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                    "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                     "oneOf": [
                                       {
                                         "type": "object",
@@ -20053,14 +20071,16 @@
                                         ],
                                         "additionalProperties": false
                                       }
-                                    ]
+                                    ],
+                                    "default": {
+                                      "ok": {}
+                                    }
                                   }
                                 },
                                 "additionalProperties": false,
                                 "required": [
                                   "capability",
-                                  "args",
-                                  "reply"
+                                  "args"
                                 ]
                               },
                               "default": []
@@ -20198,7 +20218,7 @@
                                         },
                                         "args": true,
                                         "reply": {
-                                          "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                           "oneOf": [
                                             {
                                               "type": "object",
@@ -20275,14 +20295,16 @@
                                               ],
                                               "additionalProperties": false
                                             }
-                                          ]
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
                                         }
                                       },
                                       "additionalProperties": false,
                                       "required": [
                                         "capability",
-                                        "args",
-                                        "reply"
+                                        "args"
                                       ]
                                     }
                                   },
@@ -20348,7 +20370,7 @@
                                   },
                                   "args": true,
                                   "reply": {
-                                    "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                    "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                     "oneOf": [
                                       {
                                         "type": "object",
@@ -20425,14 +20447,16 @@
                                         ],
                                         "additionalProperties": false
                                       }
-                                    ]
+                                    ],
+                                    "default": {
+                                      "ok": {}
+                                    }
                                   }
                                 },
                                 "additionalProperties": false,
                                 "required": [
                                   "capability",
-                                  "args",
-                                  "reply"
+                                  "args"
                                 ]
                               },
                               "default": []
@@ -20570,7 +20594,7 @@
                                         },
                                         "args": true,
                                         "reply": {
-                                          "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                           "oneOf": [
                                             {
                                               "type": "object",
@@ -20647,14 +20671,16 @@
                                               ],
                                               "additionalProperties": false
                                             }
-                                          ]
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
                                         }
                                       },
                                       "additionalProperties": false,
                                       "required": [
                                         "capability",
-                                        "args",
-                                        "reply"
+                                        "args"
                                       ]
                                     }
                                   },
@@ -21230,7 +21256,7 @@
                                     },
                                     "args": true,
                                     "reply": {
-                                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                       "oneOf": [
                                         {
                                           "type": "object",
@@ -21307,14 +21333,16 @@
                                           ],
                                           "additionalProperties": false
                                         }
-                                      ]
+                                      ],
+                                      "default": {
+                                        "ok": {}
+                                      }
                                     }
                                   },
                                   "additionalProperties": false,
                                   "required": [
                                     "capability",
-                                    "args",
-                                    "reply"
+                                    "args"
                                   ]
                                 },
                                 "default": []
@@ -21452,7 +21480,7 @@
                                           },
                                           "args": true,
                                           "reply": {
-                                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                             "oneOf": [
                                               {
                                                 "type": "object",
@@ -21529,14 +21557,16 @@
                                                 ],
                                                 "additionalProperties": false
                                               }
-                                            ]
+                                            ],
+                                            "default": {
+                                              "ok": {}
+                                            }
                                           }
                                         },
                                         "additionalProperties": false,
                                         "required": [
                                           "capability",
-                                          "args",
-                                          "reply"
+                                          "args"
                                         ]
                                       }
                                     },
@@ -21602,7 +21632,7 @@
                                     },
                                     "args": true,
                                     "reply": {
-                                      "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                      "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                       "oneOf": [
                                         {
                                           "type": "object",
@@ -21679,14 +21709,16 @@
                                           ],
                                           "additionalProperties": false
                                         }
-                                      ]
+                                      ],
+                                      "default": {
+                                        "ok": {}
+                                      }
                                     }
                                   },
                                   "additionalProperties": false,
                                   "required": [
                                     "capability",
-                                    "args",
-                                    "reply"
+                                    "args"
                                   ]
                                 },
                                 "default": []
@@ -21824,7 +21856,7 @@
                                           },
                                           "args": true,
                                           "reply": {
-                                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                             "oneOf": [
                                               {
                                                 "type": "object",
@@ -21901,14 +21933,16 @@
                                                 ],
                                                 "additionalProperties": false
                                               }
-                                            ]
+                                            ],
+                                            "default": {
+                                              "ok": {}
+                                            }
                                           }
                                         },
                                         "additionalProperties": false,
                                         "required": [
                                           "capability",
-                                          "args",
-                                          "reply"
+                                          "args"
                                         ]
                                       }
                                     },
@@ -24285,7 +24319,7 @@
                           },
                           "args": true,
                           "reply": {
-                            "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                            "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                             "oneOf": [
                               {
                                 "type": "object",
@@ -24362,14 +24396,16 @@
                                 ],
                                 "additionalProperties": false
                               }
-                            ]
+                            ],
+                            "default": {
+                              "ok": {}
+                            }
                           }
                         },
                         "additionalProperties": false,
                         "required": [
                           "capability",
-                          "args",
-                          "reply"
+                          "args"
                         ]
                       },
                       "default": []
@@ -24507,7 +24543,7 @@
                                 },
                                 "args": true,
                                 "reply": {
-                                  "description": "回复：`{\"ok\": 内容}` 或 `{\"error\": {code, message}}`。",
+                                  "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
                                   "oneOf": [
                                     {
                                       "type": "object",
@@ -24584,14 +24620,16 @@
                                       ],
                                       "additionalProperties": false
                                     }
-                                  ]
+                                  ],
+                                  "default": {
+                                    "ok": {}
+                                  }
                                 }
                               },
                               "additionalProperties": false,
                               "required": [
                                 "capability",
-                                "args",
-                                "reply"
+                                "args"
                               ]
                             }
                           },
@@ -34763,7 +34801,8 @@
                 "additionalProperties": false,
                 "properties": {
                   "text": {
-                    "type": "string"
+                    "type": "string",
+                    "description": "最多 12 个字"
                   },
                   "tone": {
                     "type": [
@@ -35045,6 +35084,7 @@
                         "type": "object",
                         "properties": {
                           "text": {
+                            "description": "最多 12 个字",
                             "type": "string"
                           },
                           "tone": {
@@ -35591,7 +35631,7 @@
               "label",
               "children"
             ],
-            "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。里面不能再弹"
+            "description": "一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。\n里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas`"
           },
           {
             "type": "object",
@@ -36285,7 +36325,7 @@
               "name",
               "label"
             ],
-            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏"
+            "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。\n不能放在 `popup` 和 `detail` 里"
           },
           {
             "type": "object",

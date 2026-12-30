@@ -676,7 +676,10 @@ fn examples_walk_through_the_ui() {
     let good = json!([
         {"shows": ["还没有"]},
         {"act": {"name": "add"}, "values": {"text": " "}, "input_error": "写点什么"},
-        {"act": {"name": "add"}, "values": {"text": "牛奶"}, "shows": ["牛奶"], "hides": ["还没有"]},
+        // 网页自己就不让交的，也算没有收
+        {"act": {"name": "add"}, "values": {"text": ""}, "input_error": "写点什么", "shows": ["还没有"]},
+        {"act": {"name": "add"}, "values": {"text": "a", "n": "多"}, "input_error": "个数"},
+        {"act": {"name": "add"}, "values": {"text": "牛奶"}, "shows": ["牛奶", "记下了牛奶"], "hides": ["还没有", "记下了"]},
     ]);
     assert!(problems_of(&e, NOTES, vec![walk("记一条", good)]).is_empty());
     for (steps, want) in [
@@ -719,9 +722,63 @@ fn examples_walk_through_the_ui() {
                 {"capability": "notify", "args": {"title": "a", "body": "b"}, "reply": {"ok": {"delivered": true}}}]}]),
             "没有发出请求：notify",
         ),
+        // 保存的数据不用列；列了又不对的要说
+        (
+            json!([{"act": {"name": "add"}, "values": {"text": "a"}, "requests": [
+                {"capability": "state.set", "args": {"key": "没有的", "value": 1}, "reply": {"ok": {}}}]}]),
+            "没有发出请求：state.set",
+        ),
     ] {
         let found = problems_of(&e, NOTES, vec![walk("例", steps.clone())]).join("\n");
         assert!(found.contains(want), "{steps} → {found}");
+    }
+}
+
+/// 定时运行的应用没有写走界面的例子时，自动在例子的数据上打开、把按钮都点一遍。
+#[test]
+fn screens_no_example_walks_through_are_tried_anyway() {
+    let e = Env::new();
+    let check = |button: &str| {
+        let source = format!(
+            "export default async function () {{}}
+             export async function view(): Promise<View> {{
+               const on = (await state.get({{ key: 'on' }})).value;
+               return on ? {{ type: 'button', label: '看', action: {{ name: 'see' }} }} : {{ type: 'text', text: '空的' }}; }}
+             export async function act(a: UiAction) {{ {button} }}"
+        );
+        let m = json!({"ui": {"actor": "main"}, "permissions": {"state": true}});
+        let mut p = package("x", 1, m, &source);
+        p.examples =
+            vec![serde_json::from_value(json!({"name": "例", "data": {"on": 1}})).unwrap()];
+        match e.run(Command::Check { package: p.into() }) {
+            Response::Checked(c) => json!(c.examples).to_string(),
+            r => panic!("{r:?}"),
+        }
+    };
+    assert!(!check("").contains("自动检查"));
+    let found = check("throw new Error('坏了');");
+    assert!(
+        found.contains("在“例”的数据上") && found.contains("坏了"),
+        "{found}"
+    );
+}
+
+/// 提示里举例用的词和删掉的那条同名，不算没删掉；数据还在界面上的仍算。
+#[test]
+fn a_word_in_a_hint_is_not_something_left_on_the_screen() {
+    let e = Env::new();
+    let check = |rest: &str| {
+        let source = view_only(&format!(
+            "const kept = (await state.get({{ key: 'on' }})).value;
+             return {{ type: 'column', children: [{{ type: 'text', text: '写一件事，如 换工作' }}{rest}] }};"
+        ));
+        let v = json!({"name": "例", "data": {"on": "换工作"}, "steps": [{"hides": ["换工作"]}]});
+        problems_of(&e, &source, vec![serde_json::from_value(v).unwrap()]).join("\n")
+    };
+    assert_eq!(check(""), "");
+    for left in ["String(kept)", "`还有：${kept}`"] {
+        let found = check(&format!(", {{ type: 'text', text: {left} }}"));
+        assert!(found.contains("不应当有“换工作”"), "{found}");
     }
 }
 

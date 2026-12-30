@@ -6,6 +6,7 @@
 
 pub mod fix;
 pub(crate) mod prompt;
+mod repair;
 
 use std::{
     collections::HashMap,
@@ -942,7 +943,10 @@ impl Core {
         };
         let live = self.wish_live(w.id, model).map_err(db)?;
         let a = match self.ask_model_live(model, &q, stopped, Some(live)) {
-            Ok(a) => a,
+            Ok(mut a) => {
+                a.json = a.json.or_else(|| repair::read(&a.text));
+                a
+            }
             Err(e) => {
                 let m = e.error.message;
                 self.record_wish(w.id, "reply", json!({"error": m, "counted": e.cost}))
@@ -1090,6 +1094,12 @@ impl Core {
             _ => (None, None),
         };
         let example_changes = self.run_old_examples(&package, &checked.code, changes, stop);
+        let message = match &checked.crashed {
+            None => message,
+            Some(_) => format!(
+                "{message}\n（检查代码类型的程序这次自己出了错，所以只用例子检查过。用的时候请多留意结果。）"
+            ),
+        };
         let ready = Box::new(Ready {
             package,
             checked,
@@ -1228,6 +1238,12 @@ fn package(
 ) -> Result<(Package, Vec<ExampleChange>), Vec<String>> {
     let mut problems = vec![];
     let mut manifest = o.manifest;
+    if manifest.is_null() {
+        return Err(vec![
+            "只有 message，没有 manifest、source、examples：要和 message 写在同一个 JSON 对象里"
+                .into(),
+        ]);
+    }
     if let Some(m) = manifest.as_object_mut() {
         m.insert("version".into(), json!(version));
     }
@@ -1320,8 +1336,9 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     if p.examples.iter().all(|e| e.requests.is_empty() && !acts(e)) {
         out.push("至少要有一个例子会发出请求，或在界面上做一次操作".into());
     }
-    if m.ui.is_some() && !p.examples.iter().any(acts) {
-        out.push("有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
+    // 还会定时运行的，界面多半只是看结果和“现在运行”，由系统自动试（examples.rs）
+    if m.ui.is_some() && m.triggers.is_empty() && !p.examples.iter().any(acts) {
+        out.push("只有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
     }
     for (key, spec) in &m.permissions {
         let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =

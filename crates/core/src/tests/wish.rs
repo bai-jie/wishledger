@@ -182,7 +182,7 @@ fn problems_go_back_to_the_llm() {
     f.says(4, water(GOOD));
     let w = f.wish("提醒我喝水", None);
     assert_eq!(w.status, WishStatus::Installed, "{w:?}");
-    let want = ["漏写了 await", "'text' does not exist", "多出的请求"];
+    let want = ["漏写了 await", "'text' does not exist", "/body 例子写的是"];
     for (i, want) in want.iter().enumerate() {
         assert!(w.calls[i].problems.join("").contains(want), "{w:?}");
         // 下一次的提示里有问题和上次的输出
@@ -694,6 +694,14 @@ fn type_errors_and_lost_promises_are_found() {
     let p = package("x", 1, json!({}), "export default 1;");
     let e = e.fail(Command::Install { package: p.into() });
     assert!(e.message.contains("不能当 actor"), "{e}");
+}
+
+/// 部件里常这样简写。找图片时曾经以为 `type` 后面总有值，整个检查跟着出错。
+#[test]
+fn shorthand_type_is_checked() {
+    let e = Env::with(|o| o.check_types = true);
+    let body = "const type = 'image'; await state.set({ key: 'a', value: { type } });";
+    assert_eq!(problems(&e, json!({"state": true}), body).0, [""; 0]);
 }
 
 /// 用 `interface` 声明的数据不能存进 `state`，报错要说改成 `type`；别的错误不能乱说。
