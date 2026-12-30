@@ -284,6 +284,7 @@ export const pad: Canvas = {
     if (e.type === 'down') now = [[Math.round(e.x), Math.round(e.y)]];
     if (e.type === 'move' && now) now.push([Math.round(e.x), Math.round(e.y)]);
     if (e.type === 'back') now = null;
+    if (e.type === 'leave') env.send('left', { pen: !!now });
     if (e.type === 'up' && now) { env.send('line', { line: now }); now = null; }
   },
   draw(stage, env) {
@@ -303,10 +304,15 @@ export async function view(context: Context): Promise<View> {
   const lines = ((await state.get({ key: 'lines' })).value ?? []) as Point[][];
   return { type: 'column', children: [
     { type: 'canvas', name: 'pad', label: '图上画', data: { lines }, zoom: 4, images: { photo: at('2.png'), gone: at('没有.png'), far: '~/别处的.png' } },
+    { type: 'text', text: '离开过 ' + ((await state.get({ key: 'left' })).value ?? 0) + ' 次' },
     { type: 'text', text: '画了 ' + lines.length + ' 笔，最后一笔从 ' + (lines.at(-1)?.[0]?.join() ?? '无') + ' 起' },
   ] };
 }
 export async function act(a: UiAction): Promise<void> {
+  if (a.name === 'left') {
+    await state.set({ key: 'left', value: Number((await state.get({ key: 'left' })).value ?? 0) + 1 });
+    return;
+  }
   const lines = ((await state.get({ key: 'lines' })).value ?? []) as Point[][];
   await state.set({ key: 'lines', value: [...lines, a.data.line] });
 }

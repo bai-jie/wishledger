@@ -384,10 +384,12 @@ impl Walker<'_> {
         };
         for t in touches {
             let what = [&t.tap, &t.drag, &t.key, &t.input];
-            let n = what.iter().filter(|x| x.is_some()).count() + usize::from(t.wait.is_some());
+            let n = what.iter().filter(|x| x.is_some()).count()
+                + usize::from(t.wait.is_some())
+                + usize::from(t.leave == Some(true));
             if n != 1 || t.drag.is_some() != t.to.is_some() {
                 return Err(
-                    "canvas 的每一项只写 tap、drag（和 to）、key、input、wait 中的一样".into(),
+                    "canvas 的每一项只写 tap、drag（和 to）、key、input、wait、leave: true 中的一样".into(),
                 );
             }
         }
@@ -813,13 +815,18 @@ impl Walker<'_> {
                     return;
                 }
                 let at = match (&t.tap, &t.drag) {
-                    (Some(id), _) => format!("在画布 {name} 上点“{}”", clip(id, 60)),
+                    (Some(id), _) => format!("在画布 {name} 上点“{}”，再离开", clip(id, 60)),
                     (_, id) => format!(
-                        "在画布 {name} 上拖“{}”",
+                        "在画布 {name} 上拖“{}”，再离开",
                         clip(id.as_deref().unwrap_or_default(), 60)
                     ),
                 };
-                let sends = match limited.canvas(world, on, &[t]) {
+                // 接着离开：那时发出的也要做得成
+                let away = Touch {
+                    leave: Some(true),
+                    ..Default::default()
+                };
+                let sends = match limited.canvas(world, on, &[t, away]) {
                     Ok(l) => l.sends(),
                     Err(_) if limited.time_left().is_none() => return,
                     Err(p) => {

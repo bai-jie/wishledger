@@ -1337,6 +1337,7 @@ fn wrong_sounds_and_zooming_are_told_before_enabling() {
                 if (e.type === "down") { on = true; env.sound([{ pitch: 440 }, { pitch: 880, to: 440, ms: 200, after: 100, tone: "bell", volume: 1 }]); }
                 if (e.type === "back") on = false;
                 if (e.type === "up" && on) env.send("line");
+                if (e.type === "leave") { env.send("line"); /*离开*/ }
             },
         };
         export async function view(): Promise<View> {
@@ -1345,7 +1346,12 @@ fn wrong_sounds_and_zooming_are_told_before_enabling() {
         export async function act(): Promise<void> {}
     "#;
     let e = Env::new();
-    let step = || vec![walk("画", json!([{"canvas": [{"tap": "one"}]}]))];
+    let step = || {
+        vec![walk(
+            "画",
+            json!([{"canvas": [{"tap": "one"}, {"leave": true}]}]),
+        )]
+    };
     assert_eq!(problems_of(&e, source, step()), Vec::<String>::new());
     for (from, to, want) in [
         (", sound: true", "", "要写 sound: true"),
@@ -1363,6 +1369,8 @@ fn wrong_sounds_and_zooming_are_told_before_enabling() {
             r#""back") env.send("line");"#,
             "这一笔不算",
         ),
+        ("/*离开*/", r#"env.send("line");"#, "只能发 1 个"),
+        ("/*离开*/", "throw new Error(\"没存上\");", "没存上"),
     ] {
         let source = source.replace(from, to);
         let p = problems_of(&e, &source, step());

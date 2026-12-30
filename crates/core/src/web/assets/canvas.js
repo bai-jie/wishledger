@@ -20,6 +20,8 @@ const PAD = 36;
 /** 多久没有回应就拆掉；打开时可以久一些。 */
 const PATIENCE = 1500;
 const OPENING = 10000;
+/** 离开这一页时，最多再等应用这么久，好发出最后一个操作。 */
+const LEAVING = 500;
 /** 用户碰一下，最多发出几个操作。 */
 const CREDIT = 5;
 const MEMORY = 64 << 20;
@@ -263,6 +265,10 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
   let [seq, waiting, since] = [0, 0, 0];
   let credit = 0;
   let touchedAt = -Infinity;
+  /** 上次离开以后，用户又碰过；没碰过就没有什么要存的 */
+  let used = false;
+  /** 说过要离开了，还没有答 */
+  let parting = false;
   let followedAt = -Infinity;
   let kept = 0;
   let count = 0;
@@ -288,8 +294,11 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
 
   const stop = (why) => {
     if (dead) return;
+    // 是用户离开了，不是出错：让它来得及存一次。页面不等它
+    if (typeof why !== "string") lastly();
     dead = true;
-    running?.terminate();
+    if (parting) farewell();
+    else running?.terminate();
     cancelAnimationFrame(raf);
     clearInterval(watch);
     size.disconnect();
@@ -323,6 +332,35 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
     if (events.length < 200) events.push(["event", e]);
     flush();
   };
+  /** 用户要离开了。一次离开只说一次，这时多让它发一个操作。 */
+  function lastly() {
+    if (dead || !ready || !used) return;
+    used = false;
+    parting = true;
+    credit++;
+    tell({ type: "leave" });
+  }
+  /** 画布已经拆了，只等它答完，把发出的交出去；不等太久。 */
+  function farewell() {
+    const mine = running;
+    const late = setTimeout(() => mine.terminate(), LEAVING);
+    const over = () => {
+      clearTimeout(late);
+      mine.terminate();
+    };
+    mine.onerror = over;
+    mine.onmessage = ({ data: m }) => {
+      try {
+        const b = m.out.length <= MAX.batch && JSON.parse(m.out).done;
+        if (Array.isArray(b?.send)) hand(b.send);
+      } catch {
+        // 出错了就当没有要存的
+      }
+      waiting = 0;
+      if (events.length === 0) return over();
+      flush();
+    };
+  }
   const inform = (again = false) => {
     if (dead || !ready) return;
     const before = events.find(([what]) => what === "env");
@@ -560,13 +598,16 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
     }
     opened = true;
     voices?.play(b.sound);
-    for (const [what, given] of b.send.slice(0, MAX.sends)) {
+    hand(b.send);
+    want();
+  }
+  function hand(sends) {
+    for (const [what, given] of sends.slice(0, MAX.sends)) {
       // 用户没有碰过，就不是用户做的
       if (credit <= 0) continue;
       credit--;
       if (!send(String(what), given)) inform(true);
     }
-    want();
   }
 
   // ---- 每一帧 ----
@@ -580,6 +621,8 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
     voices?.check();
     if (paused()) {
       hidden = true;
+      // 只是滚出去的，用户还在这一页
+      if (document.hidden) lastly();
       return;
     }
     if (hidden) tell({ type: "resume" });
@@ -701,6 +744,7 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
 
   const touched = () => {
     credit = CREDIT;
+    used = true;
     touchedAt = performance.now();
     voices?.touched();
   };
@@ -1110,6 +1154,7 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
         return;
       }
       waiting = 0;
+      if (events.length === 0) parting = false;
       if (!ready) {
         ready = true;
         w = Math.round(box.clientWidth);

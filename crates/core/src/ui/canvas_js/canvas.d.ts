@@ -125,6 +125,8 @@ type CanvasEvent =
   | { type: "key"; key: string; down: boolean; repeat: boolean; id: string | null }
   | { type: "input" | "submit" | "blur"; id: string; value: string }
   | { type: "cancel" | "arrived"; id: string }
+  /** 用户要离开了：去别的页面、切到后台、锁屏。还没存的进度这时用 env.send 存，只发一次；只有短短一会儿，不保证存得上，要紧的平时就存。只是滚出去看不见，不会收到 */
+  | { type: "leave" }
   /** 刚才看不见，停过；游戏这时该先暂停 */
   | { type: "resume" }
   /** dt 是离上一帧多少秒 */

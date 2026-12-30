@@ -76,6 +76,7 @@
       if ((p.tap || p.drag) && (p.x + p.w <= 0 || p.x >= width)) problems.add(`${name(id)} 在画布外面，按不到（宽 ${width}）`);
     }
     let touched = false;
+    let away = false;
     tell(env());
     const has = (id, what) => nodes.get(id) ?? (() => { throw new Error(`画布上没有图形${name(id)}，不能${what}；有的是：${some(nodes.keys())}`); })();
     const middle = ({ props: p }) => ({ x: p.x, y: p.y, cx: p.x + p.w / 2, cy: p.y + p.h / 2 });
@@ -88,7 +89,14 @@
     };
     const touch = (t) => {
       touched = true;
-      if (t.tap !== undefined) {
+      if (away) tell(["event", { type: "resume" }]);
+      away = false;
+      if (t.leave) {
+        const before = sends.length;
+        tell(["event", { type: "leave" }]);
+        if (sends.length - before > 1) throw new Error(`收到 leave 时发了 ${sends.length - before} 个操作，只能发 1 个：要存的放在一起`);
+        away = true;
+      } else if (t.tap !== undefined) {
         const n = has(t.tap, "点");
         const p = n.props;
         if (!p.tap && !p.pointer) throw new Error(`${name(t.tap)} 没有写 tap 或 pointer，点不动`);

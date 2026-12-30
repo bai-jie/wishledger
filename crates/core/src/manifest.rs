@@ -319,7 +319,7 @@ pub struct ExampleStep {
 }
 
 /// 在画布上做的一下，写一样，如 {"tap": "card/1"}、{"drag": "card/1", "to": "column/done"}、{"key": "ArrowLeft"}、
-/// {"input": "买菜"}、{"wait": 500}。
+/// {"input": "买菜"}、{"wait": 500}、{"leave": true}。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Touch {
@@ -347,6 +347,9 @@ pub struct Touch {
     /// 等多少毫秒
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<u32>,
+    /// 写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub leave: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]

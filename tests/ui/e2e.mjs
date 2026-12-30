@@ -2903,7 +2903,10 @@ async function canvases() {
   await tap("开始");
   await lose();
   const some = await heard();
-  assert.ok(some.open === 1 && some.notes > 0, JSON.stringify(some));
+  // 没有声卡时 Firefox 的声音不会开始（别的浏览器照样走），那时一个也不该攒着
+  const mute = NAME === "firefox" && await page.evaluate(() => [...window.heard.open][0]?.state === "suspended");
+  if (mute) console.log("这里的 Firefox 没有声卡，不数响了几个");
+  assert.ok(some.open === 1 && (mute ? some.notes === 0 : some.notes > 0), JSON.stringify(some));
   await shot("画布-打砖块", { only: ["", "-手机"] });
   await click("静音", ".ui-canvas-bar");
   assert.equal((await heard()).open, 0, "静音就停");
@@ -3031,6 +3034,7 @@ async function sketching() {
   await see("画了 1 笔，最后一笔从 90,50 起");
   assert.equal(await color(30), drawn, "画了一笔，图还在");
   await shot("画布-图片", { only: ["", "-手机", "-深色"] });
+  await parted();
   await zooming();
   await cli("permissions", "sketch", "--set", "fs.read_image:@folder", "deny");
   await until("图收起来了", async () => (await says("地图")) === "地图（图片没有权限看）" && (await color(30)) !== drawn);
@@ -3038,6 +3042,39 @@ async function sketching() {
 }
 
 /** 放大由系统做：应用收到的位置照旧是画布上的；工具条留在原处；有办法还原。接着 sketching。 */
+/** 离开时让它存一次：换页、切到后台，同一次离开只给一次，没有碰过就不给。 */
+async function parted() {
+  const back = async () => {
+    await go("#/open/sketch");
+    await painted();
+  };
+  const away = async () => {
+    await go("#/apps");
+    await sleep(900);
+  };
+  const behind = (yes) => page.evaluate((yes) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => yes });
+    document.dispatchEvent(new Event("visibilitychange"));
+    if (!yes) delete document.hidden;
+  }, yes);
+  await see("离开过 0 次");
+  await away();
+  await back();
+  await see("离开过 1 次");
+  await away();
+  await back();
+  await see("离开过 1 次");
+  const [tx, ty] = await spot("工具");
+  await page.mouse.click(tx, ty);
+  await behind(true);
+  await sleep(900);
+  // 在后台又被关掉，还是同一次
+  await away();
+  await behind(false);
+  await back();
+  await see("离开过 2 次");
+}
+
 async function zooming() {
   const eye = () => page.evaluate(() => {
     const m = new DOMMatrix(getComputedStyle(document.querySelector(".ui-canvas-over")).transform);
