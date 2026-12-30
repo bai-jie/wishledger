@@ -422,6 +422,17 @@ export async function thenGo(f, where, jump = (to) => { location.hash = to; }) {
 /** 等新的一页换上来：其间按钮一直转着，不变回能点的样子。一直没换上就不等了。 */
 export const untilNext = () => new Promise((done) => setTimeout(done, 3000));
 
+/** 复制一段字；不能复制时选中 `shown`。`say`：怎么告诉用户。 */
+export async function copy(text, shown, say = toast) {
+  try {
+    await navigator.clipboard.writeText(text);
+    say("复制了");
+  } catch {
+    getSelection().selectAllChildren(shown);
+    say("没能复制。已经选中了，请自己按复制的快捷键");
+  }
+}
+
 /** 让浏览器存成文件。 */
 export function download(name, parts, type) {
   const url = URL.createObjectURL(new Blob(parts, { type }));

@@ -685,6 +685,7 @@ fn secrets_are_never_among_the_materials() {
         title: "令牌".into(),
         send_to: "a.example.com".into(),
         value: Some(crate::secrets::SecretValue("sk-very-secret-value".into())),
+        address: false,
     };
     let Response::Secret(s) = w.e.run(made) else {
         panic!()

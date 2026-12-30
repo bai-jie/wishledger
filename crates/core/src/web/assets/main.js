@@ -6,6 +6,7 @@ import { seat } from "/bar.js";
 import * as moves from "/moves.js";
 import { small } from "/touch.js";
 import * as effects from "/effects.js";
+import * as about from "/about.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
@@ -46,6 +47,7 @@ const pages = [
   ["look", "外观", looks.show],
   ["phone", "在手机上", phone.show],
   ["help", "帮助", me.help],
+  ["about", "关于", about.show],
   ["resources", "模型", resources.show],
   ["settings", "记录", settings.show],
   ["place", "数据在哪", place.show],
@@ -57,7 +59,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "look", "phone", "help"];
+const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "look", "phone", "help", "about"];
 let current = {};
 let wishes = 0;
 

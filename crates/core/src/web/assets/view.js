@@ -8,6 +8,7 @@ import { run } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, hush, message, turns, u } from "/dom.js";
 import { firstReminder, hearing } from "/phone.js";
 import { board } from "/widgets.js";
+import { watchTap } from "/asking.js";
 import { skipped } from "/apps.js";
 import { cannotDraw, failedRun } from "/fix.js";
 import { flick, moving } from "/touch.js";
@@ -34,11 +35,11 @@ const REFUSED = ["not_ready", "invalid", "stale"];
 
 /**
  * 每个应用的操作排一队，按点的顺序做。离开这一页后排着的照样做，再回来还看得到、
- * 同一个操作不能重复点。`doing`：部件的名字 → 上面的字，最前面的是正在做的；`page`：正开着的那一页。
+ * 同一个操作不能重复点。`doing`：部件的名字 → 上面的字，最前面的是正在做的；`page`：正开着的那一页；`tap`：看着正在做的那一下有没有要问用户的。
  */
 const queues = new Map();
 const queueOf = (id) => {
-  if (!queues.has(id)) queues.set(id, { doing: new Map(), tail: Promise.resolve(), page: null });
+  if (!queues.has(id)) queues.set(id, { doing: new Map(), tail: Promise.resolve(), page: null, tap: null });
   return queues.get(id);
 };
 let unsent = 0;
@@ -112,7 +113,7 @@ function guardDoubleClicks(root, placeOf) {
   return () => end.abort();
 }
 
-export async function show(root, { id, reload }) {
+export async function show(root, { id, reload, shared }) {
   let info;
   try {
     info = await run("app_view", { app: id });
@@ -152,6 +153,11 @@ export async function show(root, { id, reload }) {
   const begin = turns();
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, look: searchFor, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
     // 面板弹出时，下面的都点不了：没做成的要在面板里说
+    chat: {
+      progress: (request, from) => run("chat_progress", { app: id, request, from }),
+      stop: (request) => run("stop_chat", { app: id, request }),
+      refresh: () => refresh(true),
+    },
     onsheet: (place) => {
       if (place && result.querySelector(".brief")) say();
       (place ?? root).append(result);
@@ -243,7 +249,8 @@ export async function show(root, { id, reload }) {
       rouse();
       const was = broken;
       broken = false;
-      if (!turn.must() && picking()) return later();
+      // 正问着用户时不换下面的东西，也不会有面板弹到它上面
+      if (queue.tap?.open() || (!turn.must() && picking())) return later();
       draw(turn.must() || was);
       turn.drawn();
       askOnce();
@@ -305,8 +312,23 @@ export async function show(root, { id, reload }) {
   const unknown = (e) => [h("strong", {}, "不知道有没有做完："), h("span", {}, u(message(e)), "。"),
     h("a", { href: `#/timeline?app=${encodeURIComponent(id)}` }, "去“动态”里核对")];
 
-  function done(d) {
+  /** 在对话里说了一句：回答就在上面，没有别的要说就不说。返回还要不要照平常的说。 */
+  function chatted(d) {
     const e = d.entry;
+    const asked = d.operations.findLast((o) => o.capability === "llm.ask");
+    const answered = asked?.status === "succeeded";
+    if (e.input_error) return true;
+    if (!e.error) return d.operations.some((o) => o.status === "succeeded" && !o.capability.startsWith("state.") && !NOTHING_TO_UNDO.includes(o.capability));
+    if (answered) return !asked.reply?.stopped || !!d.failure?.code;
+    const f = d.failure;
+    paint.unanswered([f && !f.code ? h("p", {}, u(f.reason), f.advice && ` ${escape(f.advice)}`) : h("p", {}, failure(e)),
+      h("p", {}, link(e.run_id, "看详情"), " ", f?.code && failedRun(e))]);
+    return false;
+  }
+
+  function done(d, chat) {
+    const e = d.entry;
+    if (chat && !chatted(d)) return waited();
     const lost = e.lasting?.length > 0 && `${e.lasting.join("、")}收不回`;
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
@@ -322,21 +344,38 @@ export async function show(root, { id, reload }) {
     }
     feel("done");
     const odd = e.flags.filter((f) => f !== "first_seen");
+    // 刚看着内容批准过的，不用停下来再说一遍
+    const agreed = queue.tap?.approved();
     const lasting = d.operations.filter((o) => o.status === "succeeded" && !o.undoable && !NOTHING_TO_UNDO.includes(o.capability));
-    if (odd.length === 0 && lasting.length === 0) {
-      return brief(e.run_id, e.app_says ? it(e.app_says) : ["做好了：", u(e.summary)], e.undoable > 0 && undo);
+    const refused = lasting.some((o) => o.capability === "net.send" && o.reply?.status >= 400);
+    const sent = !refused && agreed && lasting.length > 0 && lasting.every((o) => o.capability === "net.send");
+    if (odd.length === 0 && (lasting.length === 0 || sent)) {
+      return brief(e.run_id, [sent && "提交了，收不回。", e.app_says ? it(e.app_says) : !sent && ["做好了：", u(e.summary)]], e.undoable > 0 && undo);
     }
-    tell("", h("strong", {}, "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "], odd.map((f) => tag(flags[f])),
+    tell(refused ? "bad" : "", h("strong", {}, refused ? "发出去了，对方没有收下。" : "✓ 做好了"), " ", e.app_says && [it(e.app_says), " "], odd.map((f) => tag(flags[f])),
       lasting.length > 0 && h("span", {}, "不能撤销：", line(lasting[0].summary, SAYS), lasting.length > 1 && ` 等 ${lasting.length} 项`),
       e.undoable > 0 && undo, link(e.run_id, "看做了什么"));
   }
 
+  /** 不等了：收起“在等你批准”那一行。 */
+  const waited = () => result.querySelector("[data-working]") && say();
+
   /** 正在做哪个，后面还排着几个。 */
-  function working() {
-    const [first, ...more] = queue.doing.values();
-    say(h("div", { class: "ui-told" }, h("p", {}, "正在处理“", line(first, LABEL), "”",
-      more.length > 0 && `，后面还排着 ${more.length} 个`, "…如果停住了，看看",
-      h("a", { href: "#/approvals" }, "有没有等你批准的请求"))));
+  function working(mine = 0, others = 0, quiet = false) {
+    // 多半马上就做完，先不说
+    if (quiet && mine + others === 0 && !result.querySelector("[data-working]")) return;
+    const all = [...queue.doing.values()];
+    // 对话自己会说在做什么，这里只说它在等批准
+    const [first, ...more] = mine > 0 ? [all[0], ...all.slice(1).filter(Boolean)] : all.filter(Boolean);
+    if (first === undefined) return waited();
+    const now = `${first} ${more.length} ${mine > 0} ${others > 0}`;
+    // 每隔一会儿来说一次，一样的不重画，按钮才点得着
+    if (result.querySelector("[data-working]")?.dataset.working === escape(now)) return;
+    const behind = more.length > 0 && `，后面还排着 ${more.length} 个`;
+    say(h("div", { class: "ui-told", "data-working": now }, mine > 0
+      ? [h("p", {}, first ? ["“", line(first, LABEL), "”"] : "你刚说的", "在等你批准，还没有做", behind, "。"), button("看它要做什么", () => queue.tap?.again(), { class: "link" })]
+      : h("p", {}, "正在处理“", line(first, LABEL), "”", behind, "…",
+        others > 0 && ["它可能在等前面的事：", h("a", { href: "#/approvals" }, "有别的请求等你批准")])));
   }
 
   /** 正开着的这一页怎么更新；离开后换成再打开的那一页，或没有。 */
@@ -353,30 +392,36 @@ export async function show(root, { id, reload }) {
   };
 
   /** 一次一个，按点的顺序；等着的时候别的还能点。 */
-  function act(a, values, label, key) {
+  function act(a, values, label, key, chat = false) {
     if (queue.doing.has(key)) return;
     const back = paint.remember();
-    queue.doing.set(key, label);
+    // 对话自己会说在做什么
+    queue.doing.set(key, chat ? "" : label);
     paint.disable(key);
     const { version, name } = drawn;
     unsent++;
     const late = (...content) => tellLater("应用“", line(name, LABEL), "”（", u(id), "）里，它写着“", line(label, LABEL), "”的操作：", content);
     queue.tail = queue.tail.then(async () => {
       unsent--;
-      const slow = setTimeout(() => queue.page?.working(), 700);
+      const slow = chat ? undefined : setTimeout(() => queue.page?.working(), 700);
+      const tap = crypto.randomUUID();
+      queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true) });
       try {
-        const d = await run("app_act", { app: id, version, action: a.name, data: a.data ?? null, values, label });
+        const d = await run("app_act", { app: id, version, action: a.name, data: a.data ?? null, values, label, tap });
         clearTimeout(slow);
+        queue.tap.end();
         if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values);
-        if (queue.page) queue.page.done(d);
+        if (queue.page) queue.page.done(d, chat);
         else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {
         clearTimeout(slow);
+        queue.tap.end();
         const what = REFUSED.includes(e.code) ? [h("strong", {}, "没有做："), u(message(e))] : unknown(e);
         if (queue.page) queue.page.tell("bad", what);
         else late(what);
       } finally {
         queue.doing.delete(key);
+        queue.tap = null;
         await queue.page?.renew(queue.page === page ? back : undefined);
       }
     });
@@ -398,6 +443,7 @@ export async function show(root, { id, reload }) {
     stop: () => {
       stopped = true;
       if (queue.page === page) queue.page = null;
+      queue.tap?.leave();
       paint.stop();
       unguard();
       lifting.disconnect();

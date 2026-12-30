@@ -1272,3 +1272,32 @@ fn tightening_text_reads_also_tightens_raw_reads() {
     set(&e, "r", text, Choice::Allow);
     assert_eq!(says(&e.trigger("r")), "{\"conte,{\"data\"");
 }
+
+/// 整理类应用先看目标文件夹在不在：不在不算没做成。别的失败照样要标出来。
+#[test]
+fn looking_for_a_missing_folder_is_not_a_failure() {
+    let e = Env::new();
+    e.file("a.md", "x");
+    let look = "const r = await tried(() => fs.list({ dir: folder + '/图片' }));
+         await fs.move({ from: folder + '/a.md', to: folder + '/图片/a.md' });
+         return r;";
+    e.install(reader("tidy", json!({}), look));
+    choose(&e, "tidy", "~/Downloads").unwrap();
+    e.finish_pending("tidy");
+    let plan = e.preview("tidy");
+    assert_eq!((plan.items.len(), plan.problems.len()), (1, 0), "{plan:?}");
+    let d = e.trigger("tidy");
+    assert!(says(&d).starts_with("not_found"), "{}", says(&d));
+    assert!(!d.entry.flags.contains(&Flag::RequestFailed));
+    assert!(!d.entry.summary.contains("失败"), "{}", d.entry.summary);
+    let looked = (d.operations.iter()).find(|o| o.capability == "fs.list");
+    assert_eq!(
+        looked.unwrap().code,
+        Some(crate::types::ErrorCode::NotFound)
+    );
+
+    let bad = "return await tried(() => fs.move({ from: folder + '/没有', to: folder + '/b' }));";
+    let d = read_in(&e, "bad", "~/Downloads", bad);
+    assert!(d.entry.flags.contains(&Flag::RequestFailed));
+    assert!(d.entry.summary.contains("1 个请求失败"));
+}

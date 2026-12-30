@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -23,16 +23,18 @@ use crate::{
     asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
-    capability::{self, CapabilitySpec, Effect, NetSendArgs},
+    capability::{self, CapabilitySpec, Effect, LLM, NetSendArgs, ScopeKind},
     contract_file::{Agreed, is_versioned},
     contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
-    failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
-    ledger::{NewRecord, RecordType, append},
+    failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
+    ledger::{DbResult, NewRecord, RecordType, append},
+    progress::Chat,
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
     text::clip,
+    timeline,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
     uninstall::is_cleared,
 };
@@ -97,6 +99,10 @@ pub struct Run {
     pub session: Option<Arc<Session>>,
     /// 是一次界面操作
     pub action: bool,
+    /// 用户在对话里点了停止：之后只能读写自己的数据、看时间
+    pub halted: Arc<AtomicBool>,
+    /// 停止时模型一个字都没有写：应用没有什么可接着做的
+    pub unanswered: AtomicBool,
 }
 
 /// 请求出这次运行的一个应用。它停用或卸载了，这次运行也就不用做了。
@@ -166,6 +172,9 @@ impl Host for Run {
         if self.core.stops(self.app.id()) != self.stops {
             return Some(Stopped::new(StoppedBy::Disabled, "应用已停用，运行中止"));
         }
+        if self.unanswered.load(Ordering::Relaxed) {
+            return Some(Stopped::new(StoppedBy::User, "你停止了"));
+        }
         (self.core.asker_stopped(&self.askers))
             .map(|why| Stopped::new(StoppedBy::Disabled, format!("{why}，运行中止")))
     }
@@ -184,6 +193,8 @@ struct Step<'a> {
     reason: Option<&'a str>,
     session: Option<&'a Session>,
     action: bool,
+    halted: Option<&'a AtomicBool>,
+    chat: Option<&'a Chat>,
     /// 不要求应用已启用
     any_state: bool,
     /// 开始时的 `Core::stops`
@@ -303,7 +314,7 @@ impl Core {
             body["preview"] = json!(true);
         }
         let apart: &[&str] = match body["input_recorded"] == true {
-            true => &["/args/instructions", "/args/content"],
+            true => &["/args/instructions", "/args/content", "/args/messages"],
             false => &[],
         };
         let request_id = self
@@ -314,6 +325,16 @@ impl Core {
                     .apart(apart),
             )
             .map_err(|e| self.stop(run, e))?;
+        let chat = match (&handler, args["messages"].is_array()) {
+            (Ok(_), true) if capability == LLM && run.action => {
+                let what = args["use"].as_str().unwrap_or_default();
+                let m = self.model_for_app(run.app.id(), what).ok().flatten();
+                let title = m.map_or(String::new(), |m| m.config.title);
+                let halted = run.halted.clone();
+                Some((self.progress).chatting(run.app.id(), request_id, title, halted))
+            }
+            _ => None,
+        };
         let step = Step {
             run_id: run.id,
             request_id,
@@ -328,6 +349,8 @@ impl Core {
             reason: reason.as_deref(),
             session: run.session.as_deref(),
             action: run.action,
+            halted: Some(&run.halted),
+            chat: chat.as_ref().map(|c| &*c.chat),
             any_state: run.preview.is_some(),
             stops: run.stops,
             askers: &run.askers,
@@ -345,7 +368,12 @@ impl Core {
             Ok(h) => self.process(run, &step, h),
             Err(e) => self.finish(&step, Err(e.clone()), None),
         };
-        if let (Some(c), Err(e)) = (&run.preview, &result) {
+        if chat.is_some_and(|c| c.chat.halted()) && result.is_err() {
+            run.unanswered.store(true, Ordering::Relaxed);
+        }
+        if let (Some(c), Err(e)) = (&run.preview, &result)
+            && !timeline::no_folder(capability, e.code)
+        {
             let line = format!("{capability}：{}", e.message);
             c.problems.lock().unwrap().push(line);
         }
@@ -362,7 +390,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app.id(), &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);
@@ -387,6 +415,9 @@ impl Core {
             }
         }) {
             return self.finish(step, Err(e), None);
+        }
+        if let Some(c) = step.chat {
+            c.allow();
         }
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
@@ -545,9 +576,11 @@ impl Core {
             depth: step.depth,
             overlay: c.map(|c| &c.overlay),
             approve,
+            chat: step.chat,
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            in_run: step.asked.map(|a| &a.sends),
             sending: step.sending.get(),
             read: &step.read,
             session: step.session,
@@ -555,8 +588,8 @@ impl Core {
         }
     }
 
-    fn question(&self, step: &Step, preview: &Preview) -> DecideRequest {
-        DecideRequest {
+    fn question(&self, step: &Step, preview: &Preview) -> DbResult<DecideRequest> {
+        Ok(DecideRequest {
             request_id: step.request_id,
             app_id: step.app.id().into(),
             app_version: step.app.config.version,
@@ -569,7 +602,7 @@ impl Core {
             ask_by_default: step.capability == "cmd.run"
                 && step.session.is_some_and(|s| !s.allow_commands),
             workdir: step.session.map(|s| s.workdir.clone()),
-            items: (step.app.manifest).items(&step.app.config.settings),
+            items: self.items_of(step.app)?,
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
             raw_files: (step.raw_files)
@@ -589,12 +622,12 @@ impl Core {
                 by_app: step.to.map(|a| a.id().into()),
                 by_version: step.to.map(|a| a.config.version),
             }),
-        }
+        })
     }
 
     /// 已经允许、还没做完的请求，现在是不是不允许了，或多了一条要问的规则。查不了也算不允许。
     fn withdrawn(&self, step: &Step, preview: &Preview) -> Option<String> {
-        let now = self.approver().check(&self.question(step, preview));
+        let now = (self.question(step, preview)).and_then(|q| self.approver().check(&q));
         match now {
             Ok(Verdict::Final(d)) if !d.allowed => {
                 Some(format!("没有得到允许：{}，{WITHDRAWN}", step.capability))
@@ -621,7 +654,7 @@ impl Core {
 
     /// 送审并记账。得到“拒绝”时返回错误；给应用的说明里不含实际路径。
     fn decide(&self, step: &Step, preview: &Preview, asks: Asks) -> RequestResult<()> {
-        let q = self.question(step, preview);
+        let q = self.question(step, preview).map_err(internal)?;
         let mut pointless = false;
         let mut rules = BTreeSet::new();
         let mut verdict = self.approver().check(&q).map_err(internal)?;
@@ -740,6 +773,13 @@ impl Core {
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
     fn stopped(&self, step: &Step) -> Option<String> {
+        // 停止前说的话、已经写出的回答要存得下来
+        let harmless = capability::find(step.capability).is_some_and(|c| {
+            c.scope == ScopeKind::OwnData || matches!(c.name, "time.now" | "random.bytes")
+        });
+        if !harmless && step.halted.is_some_and(|h| h.load(Ordering::Relaxed)) {
+            return Some(HALTED.into());
+        }
         if let Some(why) = self.asker_stopped(step.askers) {
             return Some(why);
         }
@@ -950,6 +990,8 @@ impl Core {
             reason: item.reason.as_deref(),
             session: None,
             action: false,
+            halted: None,
+            chat: None,
             any_state: true,
             stops,
             askers,
@@ -979,8 +1021,14 @@ impl Core {
         };
         // 是哪件事在预演时就定了
         if step.capability == capability::SEND {
-            let key = item.preview.check["key"].as_str().unwrap_or_default();
-            let s = self.sent_before(app.id(), key.into()).map_err(internal)?;
+            let was = |k: &str| {
+                item.preview.check[k]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let s = self.sent_before(app.id(), was("key"), was("origin"));
+            let s = s.map_err(internal)?;
             step.sending.get_or_init(|| s);
         }
         let now = self.preview(&step, &handler, None);

@@ -698,6 +698,13 @@ impl Walker<'_> {
                         tries.push((f.clone(), sample, fill(fields, sample, world)));
                     }
                 }
+                FoundKind::Chat { again } => {
+                    let say = BTreeMap::from([("text".into(), "你好".into())]);
+                    tries.push((f.clone(), Sample::Good, say));
+                    if again {
+                        tries.push((f.clone(), Sample::Empty, BTreeMap::new()));
+                    }
+                }
                 _ => tries.push((f.clone(), Sample::Good, values_of(&f))),
             }
         }
@@ -884,6 +891,18 @@ fn pick(view: &View, act: &Action, values: &BTreeMap<String, String>) -> Result<
                 return Err(NotDone::Stopped(p));
             }
         }
+        FoundKind::Chat { again } => {
+            let said = values.get("text").map_or("", |t| t.trim());
+            if values.keys().any(|k| k != "text") || (said.is_empty() && !again) {
+                return Err(NotDone::Impossible(format!(
+                    "在对话里说话，values 写 {{\"text\": \"说的话\"}}；最后一条是用户说的、还没有回答时，不写 values 就是点“再试一次”。这一步的操作是 {}",
+                    name(act)
+                )));
+            }
+            if !said.is_empty() {
+                filled.insert("text".into(), said.into());
+            }
+        }
         FoundKind::Order(keys) if !values.is_empty() => {
             filled = moved(keys, values)
                 .ok_or_else(|| NotDone::Impossible("换先后的 values 里，order 要是原来那些 key 换了一条的位置，一行一个；key 是挪动的那一条".into()))?;
@@ -926,7 +945,7 @@ fn moved(keys: &[&str], values: &BTreeMap<String, String>) -> Option<BTreeMap<St
 /// 用户什么都不改时交出去的内容。
 fn values_of(f: &Found) -> BTreeMap<String, String> {
     match &f.kind {
-        FoundKind::Button => BTreeMap::new(),
+        FoundKind::Button | FoundKind::Chat { .. } => BTreeMap::new(),
         // 最后一条挪到最前面
         FoundKind::Order(keys) => {
             let (last, rest) = keys.split_last().expect("至少两条");

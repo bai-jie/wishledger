@@ -45,7 +45,8 @@
         "diff": "--- src/lib.rs\n+++ src/lib.rs\n@@ -1,3 +1,3 @@\n fn add(a: i32, b: i32) -> i32 {\n-    a+b\n+    a + b\n }\n"
       }, "undoable": true
     },
-    "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件", "lasting": true }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
+    "op.absent": { "$like": "op", "request_id": 114, "capability": "fs.list", "args": { "dir": "~/Downloads/图片" }, "summary": "列出 ~/Downloads/图片", "status": "failed", "code": "not_found", "basis": "清单的 fs.list 权限", "reason": "看看“图片”里有没有同名文件", "error": "打开目录：/home/me/Downloads/图片 不存在", "reply": null },
+    "run": { "entry": { "$like": "entry.files" }, "cause": "定时", "operations": [{ "$like": "op.absent" }, { "$like": "op.move" }, { "$like": "op.move2" }, { "$like": "op", "args": { "title": "整理下载文件夹", "body": "移动了 2 个文件" }, "summary": "通知“整理下载文件夹”：移动了 2 个文件", "lasting": true }], "logs": "看到 5 个文件\n跳过 notes.txt\n" },
     "trial": {
       "id": 401, "time": "@-2m", "config": "careful", "with": { "title": "仔细", "service": "router-example-com", "model": "acme/deep-4", "params": { "effort": "high", "temperature": 0.2, "other": { "seed": 7 } } },
       "changed": false, "service": "router.example.com", "model": "acme/deep-4", "ms": 8420, "input_tokens": 312, "output_tokens": 236, "cost": { "$like": "cost", "amount": 0.0045 },

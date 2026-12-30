@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::{autostart, core::Core, ledger::DbResult};
+use crate::{autostart, core::Core, ledger::DbResult, migrate::backup::UpgradeBackup};
 
 /// 最多数多少个文件：agent 的工作目录副本可能很大。
 const MOST: usize = 50_000;
@@ -22,6 +22,9 @@ pub struct DataPlace {
     pub secrets: u64,
     /// 其余的，主要是命令行 agent 还没处理完的改动
     pub other: u64,
+    /// 升级数据之前的备份，到期自动删，也可以现在删
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upgrade_backup: Option<UpgradeBackup>,
     /// 文件太多，没有数完：实际更大
     pub partial: bool,
     /// 不在数据目录里、卸载后也会留下的
@@ -84,6 +87,7 @@ impl Core {
             let to = match () {
                 _ if name.starts_with("ledger.db") => &mut ledger,
                 _ if name.starts_with("secrets.json") => &mut secrets,
+                _ if p == self.store.backup_dir() => continue,
                 _ => &mut other,
             };
             *to += weigh(&p, &mut left);
@@ -115,6 +119,7 @@ impl Core {
             contents: self.storage()?.bytes,
             secrets,
             other,
+            upgrade_backup: self.upgrade_backup()?,
             partial: left == 0,
             elsewhere,
             mac: cfg!(target_os = "macos"),

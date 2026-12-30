@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
+    builtin::net::send::beyond_limits,
     capability::{self, check_schema, event_problem, format_problems, to_value},
     contract_file::{ContractExample, ContractFile},
     core::Limits,
@@ -129,7 +130,8 @@ pub fn run_examples(
         let time = walker.time_left();
         if time.is_some() && !e.steps.is_empty() {
             let bad: Vec<_> = (e.steps.iter())
-                .flat_map(|s| bad_formats(package, &s.requests))
+                .flat_map(|s| bad_formats(package, e, &s.requests))
+                .chain(too_many(package, e.steps.iter().map(|s| &s.requests)))
                 .collect();
             match bad.is_empty() {
                 true => out.extend(walker.example(e)),
@@ -223,7 +225,17 @@ fn wrong_reply(c: &ContractFile, same: Option<&ContractExample>, reply: &Value) 
 }
 
 /// 请求和回复里不符合格式的地方。
-fn bad_formats(package: &Package, requests: &[ExampleRequest]) -> Vec<String> {
+fn bad_formats(package: &Package, e: &Example, requests: &[ExampleRequest]) -> Vec<String> {
+    let mut settings = package.manifest.default_settings();
+    settings.extend(e.settings.clone());
+    // 超出限定的真运行时会被拒绝
+    let beyond = (requests.iter())
+        .filter(|r| r.capability == capability::SEND)
+        .filter_map(|r| {
+            let a = capability::parse(&r.args).ok()?;
+            let why = beyond_limits(&package.manifest, &settings, &a)?;
+            Some(format!("net.send：{why}"))
+        });
     requests
         .iter()
         .flat_map(|r| {
@@ -238,9 +250,33 @@ fn bad_formats(package: &Package, requests: &[ExampleRequest]) -> Vec<String> {
                 None => format_problems(&r.capability, &r.args, reply),
             }
         })
+        .chain(beyond)
         .take(20)
         .map(|p| clip(&p, 300))
         .collect()
+}
+
+/// 一个例子，或界面上的一步，是一次运行：提交的次数不能超过限定里写的。
+fn too_many<'a>(
+    package: &Package,
+    runs: impl Iterator<Item = &'a Vec<ExampleRequest>>,
+) -> Option<String> {
+    let mut all = package.manifest.limits.values();
+    // 只有一条时才说得准算在哪一条上
+    let (Some(l), None) = (all.next(), all.next()) else {
+        return None;
+    };
+    let most = l.per_run?;
+    // 以前提交过的不再提交，不算
+    let again =
+        |r: &ExampleRequest| matches!(&r.reply, Reply::Ok(v) if v["result"] == "already_sent");
+    let sends = |all: &'a Vec<ExampleRequest>| {
+        let mine = |r: &&ExampleRequest| r.capability == capability::SEND && !again(r);
+        all.iter().filter(mine).count()
+    };
+    let n = runs.map(sends).max()?;
+    (n > most as usize)
+        .then(|| format!("net.send：一次运行提交了 {n} 次，超出 limits 的 per_run（{most}）"))
 }
 
 fn run_example(
@@ -274,7 +310,8 @@ fn run_example(
         return (vec![format!("例子里的 message：{p}")], None);
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
-    let bad = bad_formats(package, &e.requests);
+    let mut bad = bad_formats(package, e, &e.requests);
+    bad.extend(too_many(package, std::iter::once(&e.requests)));
     if !bad.is_empty() {
         return (bad, None);
     }
@@ -349,6 +386,9 @@ fn fill(r: &mut ExampleRequest) {
                 v,
                 json!({"text": text, "model": "某个模型", "input_tokens": 50, "output_tokens": 10}),
             );
+            if args.get("messages").is_some() {
+                put(v, json!({"stopped": false}));
+            }
         }
         "net.get" => put(
             v,
@@ -550,6 +590,12 @@ mod tests {
         let mut more = args("a", json!("甲 乙"));
         more["images"] = json!(["AAEC"]);
         assert!(!r.asks("llm.ask", &more));
+        // 对话：说的人和每一句都要一样，空白不计
+        let chat = |role: &str, text: &str| json!({"use": "a", "messages": [{"role": role, "text": text}]});
+        let r = request("llm.ask", chat("user", "你 好"), None);
+        assert!(r.asks("llm.ask", &chat("user", "你好\n")));
+        assert!(!r.asks("llm.ask", &chat("user", "你好呀")));
+        assert!(!r.asks("llm.ask", &chat("model", "你好")));
     }
 
     #[test]

@@ -142,6 +142,45 @@ POSTER = {
 }
 """,
 }
+# 整个网址都是密钥，会自己运行（事件没有人发，测试里用手动触发）
+WEBHOOK = {
+    "manifest.json": json.dumps({
+        "id": "webhook", "version": 1, "name": "开播提醒", "ui": {"actor": "main"},
+        "triggers": [{"event": "manual", "actor": "main"}, {"event": "stream.started", "actor": "main"}],
+        "settings": {"to": {"title": "频道的网址", "type": "secret", "required": True,
+                            "send_to": "hooks.example.com", "send_as": {"url": {"wait": "true"}}}},
+        "permissions": {"net.send": [{"setting": "to"}], "state": True},
+        "limits": {"net.send:@to": {"ways": [{"title": "发一条消息", "method": "POST",
+                                              "json": {"content": {"any": "text", "title": "消息", "max": 50}}}], "per_run": 1}},
+    }),
+    "main.ts": """async function tell(context: Context) {
+  const r = await net.send({ secret: context.settings.to, method: "POST", json: { content: "开播了" } });
+  await state.set({ key: "last", value: r.body });
+  return `对方说 ${r.body}`;
+}
+export async function view(): Promise<View> { return { type: "button", label: "告诉大家", action: { name: "tell" } }; }
+export async function act(_a: UiAction, context: Context) { await tell(context); return "说了"; }
+export default async function main(_m: Message, context: Context) { return tell(context); }
+""",
+}
+# 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
+JOTTER = {
+    "manifest.json": json.dumps({
+        "id": "jotter", "version": 1, "name": "随手发", "icon": "note", "color": "pink",
+        "ui": {"actor": "main"}, "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"net.send": ["notes.example.com"]},
+    }),
+    "main.ts": """const send = (text: string) => net.send({ url: "http://notes.example.com/jot", method: "POST", json: { text } });
+export async function view(): Promise<View> {
+  const button = (label: string): View => ({ type: "button", label, action: { name: "send", data: label } });
+  return { type: "column", children: [button("发第一条"), button("发第二条"),
+    { type: "popup", label: "wishledger 在问你", children: [
+      { type: "text", text: "请点“批准”继续" }, button("从面板里发")] }] };
+}
+export async function act(a: UiAction) { await send(String(a.data)); return "发好了"; }
+export default async function main(m: Message) { if ((m as any).source === "manual/main") await send("自己发的"); }
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -301,6 +340,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     slow = threading.Event()
     go_on = threading.Semaphore(0)
     broken = False
+    no_key = False
     hung_up = threading.Event()
 
     def reply(self, status, v):
@@ -332,7 +372,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.hung_up.set()
 
     def allowed(self):
-        ok = self.headers["Authorization"] == f"Bearer {KEY}"
+        ok = Model.no_key or self.headers["Authorization"] == f"Bearer {KEY}"
         if not ok:
             self.reply(401, {"error": {"message": "bad key"}})
         return ok
@@ -362,6 +402,11 @@ class Model(http.server.BaseHTTPRequestHandler):
                     n = len(text) // 6 + 1
                     return self.stream([("reasoning", "先看看", 0.3), *(("content", text[i:i + n], 0.3) for i in range(0, len(text), n))],
                                        {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
+            if "陪用户聊天" in system:
+                if Model.broken:
+                    return self.reply(500, {"error": {"message": "坏了<b>"}})
+                parts = [("reasoning", "想", None), ("content", f"第 {len(q['messages']) // 2} 答<b>粗</b>\n\n```js\nlet a", None), ("content", " = 1;\n```\n**完了** [点我](https://evil.invalid/x)", 0)]
+                return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
                 lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
@@ -387,15 +432,17 @@ class Site(http.server.BaseHTTPRequestHandler):
     broken = False
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self.got.append({"host": self.headers["Host"], "path": self.path, "body": body, "once": self.headers["Idempotency-Key"]})
+        sent = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.got.append({"host": self.headers["Host"], "path": self.path, "body": sent, "once": self.headers["Idempotency-Key"]})
         if Site.broken:  # 收下了，但没有回复就断开
             self.close_connection = True
             return
         self.send_response(200)
-        self.send_header("Content-Length", "2")
+        body = self.path.encode() if self.path.startswith("/api/webhooks/") else b"ok"
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b"ok")
+        # 像真的网站那样，把收到的网址送回来
+        self.wfile.write(body)
 
     def log_message(self, *a):
         pass
@@ -558,6 +605,12 @@ class Host:
     def poster(self):
         self.install("poster", POSTER)
 
+    def webhook(self):
+        self.install("webhook", WEBHOOK)
+
+    def jotter(self):
+        self.install("jotter", JOTTER)
+
     def site_got(self):
         return Site.got
 
@@ -585,6 +638,11 @@ class Host:
     def slow_model_answers(self):
         Model.slow.set()
 
+    def chat_service(self):
+        """不用密钥的假模型服务，给“聊天”用。"""
+        Model.no_key = True
+        return self.model_service()
+
     def model_goes_on(self):
         """停在半路的回答接着写。"""
         Model.go_on.release()
@@ -594,7 +652,7 @@ class Host:
         return Model.hung_up.wait(5)
 
     def model_broken(self, yes):
-        """解释应用时报错。"""
+        """解释应用、聊天时报错。"""
         Model.broken = yes
 
     def wish_command(self):

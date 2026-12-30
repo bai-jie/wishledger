@@ -180,7 +180,8 @@ fn limits(s: &StorageInfo) -> String {
 }
 
 pub fn place(p: &DataPlace) -> String {
-    let total = size(p.ledger + p.secrets + p.other);
+    let backup = p.upgrade_backup.as_ref().map_or(0, |b| b.bytes);
+    let total = size(p.ledger + p.secrets + p.other + backup);
     let mut out = format!(
         "数据目录：{}\n占 {}{total}：账本 {}（其中大块内容 {}），密钥文件 {}，其余 {}",
         show::esc(&p.dir),
@@ -190,6 +191,12 @@ pub fn place(p: &DataPlace) -> String {
         size(p.secrets),
         size(p.other)
     );
+    if backup > 0 {
+        out += &format!(
+            "\n升级数据之前的备份 {}，几天后自动删；你删除内容、应用或数据时会一起删",
+            size(backup)
+        );
+    }
     for e in &p.elsewhere {
         out += &match e {
             Elsewhere::MasterKey { name } => format!(

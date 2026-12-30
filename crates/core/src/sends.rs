@@ -9,6 +9,8 @@
 //!
 //! 没有逐条问过用户的提交另外数次数（`auto_sends`），到了用户定的上限就回到每次都问；
 //! 他选了不限就不问，特别多时通知他一声（`many_sends`）。
+//! 清单写了一次运行最多几次的（`per_run`），不管问没问过都数（`run_sends`）：自动提交的在上面那个
+//! 事务里先占一次，问过的在 `claim_send` 里占；同一次运行（`origin`）重新运行、重启以后接着数。
 //! 行里只有校验和，没有内容，所以清除应用的数据、删除内容时留着，卸载时删掉。
 
 use std::{collections::BTreeMap, sync::Mutex};
@@ -21,8 +23,9 @@ use serde_json::{Value, json};
 use crate::{
     approver::{Approver, Choice, DecideRequest, rules_in},
     capability::{self, NetSendArgs, NetSendReply, SendResult, to_value},
-    core::Core,
+    core::{Core, LoadedApp},
     ledger::DbResult,
+    limits::{self, LimitsNow},
     manifest::{ItemNow, PermissionItem},
     news::SYSTEM,
     review::hash,
@@ -59,12 +62,24 @@ impl Default for PerDay {
     }
 }
 
+/// 用户给待启用的版本选的“自动提交”。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StagedSend {
+    pub of: PermissionItem,
+    /// 选的时候看到的是哪些网站
+    pub sites: Vec<String>,
+    pub per_day: PerDay,
+    /// 选的时候清单里写的限定
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<LimitsNow>,
+}
+
 /// 一次运行里往网站提交的情况。它请求别的应用引起的运行共用。
 #[derive(Default)]
 pub(crate) struct InRun {
     /// 最初是哪一次：`event:编号` 或 `plan:编号`
     origin: String,
-    /// 一样的内容到现在有几个
+    /// 一样的内容到现在有几个；各条权限提交过几次
     same: Mutex<BTreeMap<String, u32>>,
 }
 
@@ -96,6 +111,8 @@ pub(crate) enum Before {
 
 #[derive(Debug, Clone)]
 pub(crate) struct Sending {
+    /// 算在哪一次运行里
+    pub origin: String,
     pub key: String,
     pub before: Before,
 }
@@ -108,6 +125,8 @@ pub(crate) enum Claim {
     Done(i64),
     /// 刚刚有一次不知道有没有成功，或正在发
     Unknown,
+    /// 这次运行里的次数用完了
+    Full(String),
 }
 
 /// 提交的结局。
@@ -186,20 +205,31 @@ impl Core {
     /// 这个请求是哪件事，以前提交过没有。每个请求只能算一次。
     pub(crate) fn sending(
         &self,
-        app: &str,
+        from: &LoadedApp,
         a: &NetSendArgs,
         run: &InRun,
     ) -> RequestResult<Sending> {
-        let url = url::Url::parse(&a.url).map_or_else(|_| a.url.clone(), |u| u.to_string());
+        let app = from.id();
+        // 网址是密钥的，用它的编号代替：换了网址就是另一件事，又不会在这里留下网址
+        let mark = self.address_of(from, a.secret.as_deref());
+        let mark = mark.map_err(crate::broker::internal)?;
+        let url = a.url.clone().unwrap_or_default();
+        let url = url::Url::parse(&url).map_or(url, |u| u.to_string());
+        let url = mark.clone().unwrap_or(url);
         let s = match &a.once {
             Some(once) => {
                 let what = json!([a.method, url, once]);
-                self.sent_before(app, format!("{ONCE}{}", hash(&what)))
+                self.sent_before(app, format!("{ONCE}{}", hash(&what)), run.origin.clone())
             }
             None => {
-                let what = format!("{}:{}:", run.origin, hash(&to_value(a)));
+                // 普通网址的算法不能改：改了，以前的行就对不上，会不问就再交一次
+                let what = match &mark {
+                    Some(m) => hash(&json!([to_value(a), m])),
+                    None => hash(&to_value(a)),
+                };
+                let what = format!("{}:{what}:", run.origin);
                 let n = run.nth(&format!("{app}:{what}"));
-                self.sent_before_like(app, &what, n)
+                self.sent_before_like(app, &what, n, &run.origin)
             }
         }
         .map_err(crate::broker::internal)?;
@@ -216,6 +246,7 @@ impl Core {
         let now = self.steady_now()?;
         let approver = self.approver();
         let items = items(&approver, q);
+        let origin = q.preview.check["origin"].as_str().unwrap_or_default();
         let (said, many) = self.store.tx(|tx| {
             let rules = rules_in(tx)?;
             let mut said = String::new();
@@ -227,6 +258,9 @@ impl Core {
                 let Some(rule) = rule.filter(|r| r.choice_for(i) == Choice::Allow) else {
                     return Ok((Err(ASKS.into()), None));
                 };
+                if let Some(why) = run_full(tx, &q.app_id, origin, i, 0)? {
+                    return Ok((Err(why), None));
+                }
                 let most = rule.per_day.unwrap_or_default().most;
                 let used = auto_sent(tx, &q.app_id, &i.of, now)?;
                 if most.is_some_and(|most| used >= most) {
@@ -240,6 +274,9 @@ impl Core {
             }
             if items.is_empty() {
                 return Ok((Err(ASKS.into()), None));
+            }
+            for i in &items {
+                note_run(tx, &q.app_id, origin, i, request, now)?;
             }
             let many = self.note(tx, &q.app_id, &items, request, now)?;
             Ok((Ok(said), many))
@@ -314,16 +351,39 @@ impl Core {
         })
     }
 
-    pub(crate) fn sent_before(&self, app: &str, key: String) -> DbResult<Sending> {
+    /// 再提交一次，会不会超过清单写的“一次运行最多几次”；会的话返回原因。
+    /// `run`：这次运行里请求过几次也算，这样预演时、几个一起请求时就知道。
+    pub(crate) fn run_full(
+        &self,
+        app: &str,
+        s: &Sending,
+        items: &[&ItemNow],
+        run: Option<&InRun>,
+    ) -> DbResult<Option<String>> {
+        let asked: Vec<_> = (items.iter())
+            .map(|i| run.map_or(0, |r| r.nth(&format!("{app} {}", i.of)) - 1))
+            .collect();
+        self.store.tx(|tx| {
+            for (i, asked) in items.iter().zip(&asked) {
+                if let Some(why) = run_full(tx, app, &s.origin, i, *asked)? {
+                    return Ok(Some(why));
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    pub(crate) fn sent_before(&self, app: &str, key: String, origin: String) -> DbResult<Sending> {
         let before = self.store.tx(|tx| row(tx, app, &key))?;
         Ok(Sending {
             before: before.map_or(Before::No, |r| r.before()),
+            origin,
             key,
         })
     }
 
     /// 没写 `once` 的：同一次里一样的内容，只要有一个不知道有没有成功，就先弄清它。
-    fn sent_before_like(&self, app: &str, what: &str, n: u32) -> DbResult<Sending> {
+    fn sent_before_like(&self, app: &str, what: &str, n: u32, origin: &str) -> DbResult<Sending> {
         // `what` 以冒号结尾，后面是第几个
         let end = format!("{what}:");
         let unknown: Option<(String, i64)> = self.store.tx(|tx| {
@@ -336,21 +396,24 @@ impl Core {
         })?;
         match unknown {
             Some((key, request)) => Ok(Sending {
+                origin: origin.into(),
                 key,
                 before: Before::Unknown(request),
             }),
-            None => self.sent_before(app, format!("{what}{n}")),
+            None => self.sent_before(app, format!("{what}{n}"), origin.into()),
         }
     }
 
-    /// 连接之前占住。`again`：用户知道那一次不知道有没有成功，同意再来。
+    /// 连接之前占住。`again`：用户知道那一次不知道有没有成功，同意再来。`items`：算在哪几条权限上。
     pub(crate) fn claim_send(
         &self,
         app: &str,
-        key: &str,
+        s: &Sending,
         request: i64,
         again: Option<i64>,
+        items: &[&ItemNow],
     ) -> DbResult<Claim> {
+        let key = &s.key;
         let now = self.steady_now()?;
         let mut new = [0; 16];
         getrandom::fill(&mut new).map_err(|e| {
@@ -369,6 +432,15 @@ impl Core {
                 },
                 None => new,
             };
+            // 自动提交的已经占过；占不下的，前面几条占的留着也不会多发
+            for i in items {
+                if !noted(tx, app, &s.origin, i, request)? {
+                    if let Some(why) = run_full(tx, app, &s.origin, i, 0)? {
+                        return Ok(Claim::Full(why));
+                    }
+                    note_run(tx, app, &s.origin, i, request, now)?;
+                }
+            }
             tx.execute(
                 "INSERT INTO sends(app, key, request, time, state, service_key)
                  VALUES(?1, ?2, ?3, ?4, 'unknown', ?5)
@@ -439,6 +511,7 @@ impl Core {
                 params![before, ONCE],
             )?;
             tx.execute("DELETE FROM sent_from WHERE time < ?1", [before])?;
+            tx.execute("DELETE FROM run_sends WHERE time < ?1", [before])?;
             tx.execute(
                 "DELETE FROM auto_sends WHERE time < ?1",
                 [before + KEEP - DAY],
@@ -446,6 +519,51 @@ impl Core {
             Ok(())
         })
     }
+}
+
+/// 清单写的一次运行最多几次，用完了的话返回原因。`asked`：这次运行里已经请求过几次。
+fn run_full(
+    tx: &Transaction,
+    app: &str,
+    origin: &str,
+    i: &ItemNow,
+    asked: u32,
+) -> DbResult<Option<String>> {
+    let Some(most) = i.limits.as_ref().and_then(|l| l.per_run) else {
+        return Ok(None);
+    };
+    let used: u32 = tx
+        .prepare_cached(
+            "SELECT count(*) FROM run_sends WHERE app = ?1 AND origin = ?2 AND item = ?3",
+        )?
+        .query_row([app, origin, &i.of.to_string()], |r| r.get(0))?;
+    Ok((used.max(asked) >= most)
+        .then(|| format!("{}：一次运行最多提交 {most} 次，已经够了", limits::OVER)))
+}
+
+fn note_run(
+    tx: &Transaction,
+    app: &str,
+    origin: &str,
+    i: &ItemNow,
+    request: i64,
+    now: i64,
+) -> DbResult<()> {
+    if i.limits.as_ref().is_some_and(|l| l.per_run.is_some()) {
+        tx.execute(
+            "INSERT OR IGNORE INTO run_sends(app, origin, item, request, time)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
+            params![app, origin, i.of.to_string(), request, now],
+        )?;
+    }
+    Ok(())
+}
+
+fn noted(tx: &Transaction, app: &str, origin: &str, i: &ItemNow, request: i64) -> DbResult<bool> {
+    tx.prepare_cached(
+        "SELECT 1 FROM run_sends WHERE app = ?1 AND origin = ?2 AND item = ?3 AND request = ?4",
+    )?
+    .exists(params![app, origin, i.of.to_string(), request])
 }
 
 struct Row {

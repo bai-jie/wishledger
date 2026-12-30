@@ -17,6 +17,8 @@ let shown;
 let answers = {};
 let asking = 0;
 let forever = false;
+/** 最近在应用界面里点的那一下的名字，见 `$tap` */
+let tap;
 const ready = (async () => {
   const id = new URLSearchParams(location.search).get("state");
   shown = find(await load(), id);
@@ -27,8 +29,17 @@ ready.then(steps).catch((e) => problems.push(e.message)).finally(() => { window.
 // 前端一开始就要知道是不是在安卓版里
 await ready.catch(() => {});
 
+/** 网址里的 `wear`：不管哪个状态，都换上这一套现成的，深浅、固定的应用不变。取壁纸颜色的只有色块才有，不换。 */
+const wearing = new URLSearchParams(location.search).get("wear");
+function wear(now) {
+  const of = (part) => resolve({ $like: `${part}.${wearing}` }, shown.templates, 0);
+  const [look, paint] = [of("look"), of("paint")];
+  return { ...now, look: { ...look, mode: now.look.mode, pinned: now.look.pinned, large: now.look.large }, paint };
+}
+
 async function answer(command, args = {}) {
   await ready;
+  if (command === "app_act") ({ tap } = args);
   // 先找写明了参数的，如 "run 101"
   const values = Object.values(args).filter((v) => ["string", "number"].includes(typeof v));
   const key = values.map((v) => `${command} ${v}`).find((k) => k in answers) ?? command;
@@ -41,9 +52,12 @@ async function answer(command, args = {}) {
     forever = true;
     await new Promise(() => {});
   }
+  // 刚点的那一下引起的请求
+  if (command === "approvals") return v.map((p) => (p.tap === "$tap" ? { ...p, tap } : p));
   // 图片现画，不放进仓库
   if (command === "app_picture" && v.state === "ready") return { ...v, ...(await photo(args.path, args.large)) };
   if (v?.$error) throw new ApiError(v.$error, v.message);
+  if (command === "look" && wearing && !("phone_wallpaper" in answers)) return { ...v, now: wear(v.now) };
   return v;
 }
 
@@ -80,6 +94,8 @@ export const status = async () => ({
   approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
   look: (await answer("look")).now, home_folder: "/home/me",
 });
+/** 第三方的许可证清单；没有准备的就是自己编译的。 */
+export const thirdParty = tracked(async () => ("third_party" in answers ? answers.third_party.join("\n") : undefined));
 export const importApp = () => run("import_app");
 export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });

@@ -10,8 +10,8 @@ import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
 import { tile } from "/icons.js";
-import { contract, perDay } from "/permissions.js";
-import { argument, asked, basis, called, capabilities, mistakable, tag, time, want } from "/words.js";
+import { contract, perDay, whole } from "/permissions.js";
+import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 const ARM_MS = 1000;
@@ -149,8 +149,8 @@ const key = (p) => `${p.id} ${p.digest}`;
 
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
-/** `apps`：各应用的名称、图标和颜色。 */
-function card(p, apps, home, rearm) {
+/** `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。 */
+export function card(p, apps, home, rearm, answered) {
   const from = causedBy(p, apps);
   let over = false;
   let locked = true;
@@ -183,6 +183,7 @@ function card(p, apps, home, rearm) {
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       if (way.always) more = "，以后都允许；可以在它的权限里改回";
       finish(allow ? `你批准了${more}` : "你拒绝了");
+      answered?.(allow);
     } catch (e) {
       sending = false;
       if (["stale", "not_found"].includes(e.code)) finish(message(e));
@@ -250,8 +251,8 @@ function howLong(p, from, changed) {
     run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
       h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
     always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
-      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站会重新问。随时能在它的权限里改回“每次问我”。"),
-      notes.length > 0 && list(notes.map((x) => u(x))), times.element),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里改回“每次问我”。"),
+      notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), times.element),
   };
   const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
   const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
@@ -322,6 +323,8 @@ function elsewhere(p, home) {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
+    // “发到”那里写了
+    if (r.kind === "address") return false;
     return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
@@ -343,8 +346,8 @@ function contents(p, apps, from, home) {
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
       p.capability === "net.send" ? [
-        object("发到", exact(p.resources.find((r) => r.kind === "domain")?.value ?? "?")),
-        object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥"),
+        object("发到", exact(sendsTo(p) ? siteIn(sendsTo(p).value) : "?")),
+        object("密钥", p.args?.secret ? [sendsTo(p)?.kind === "address" && "整个网址都是密钥，名字是 ", exact(p.args.secret)] : "不带密钥"),
         p.items && [h("h3", {}, "内容"), sendItems(p.items)],
         h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
         h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),

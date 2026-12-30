@@ -1107,8 +1107,11 @@
         "additionalProperties": false,
         "properties": {
           "url": {
-            "type": "string",
-            "description": "网址，只支持 `https://`；网站要写在清单里"
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret`"
           },
           "method": {
             "type": "string",
@@ -1171,7 +1174,6 @@
           }
         },
         "required": [
-          "url",
           "method"
         ]
       },
@@ -1268,6 +1270,39 @@
           "schema": {
             "description": "要求按这个 JSON Schema 回答，结果在回复的 `json` 里",
             "default": null
+          },
+          "messages": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "role": {
+                  "description": "谁说的",
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "model"
+                  ]
+                },
+                "text": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200000
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "role",
+                "text"
+              ]
+            },
+            "description": "和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images`",
+            "minItems": 1,
+            "maxItems": 100,
+            "default": null
           }
         },
         "required": [
@@ -1332,6 +1367,13 @@
               "estimated"
             ],
             "description": "花费；不知道时为 null"
+          },
+          "stopped": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝"
           }
         },
         "required": [
@@ -1813,6 +1855,23 @@
                       "required": [
                         "header"
                       ]
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "url": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string"
+                          },
+                          "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                        }
+                      },
+                      "required": [
+                        "url"
+                      ],
+                      "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                     }
                   ],
                   "description": "密钥放在请求的哪里。"
@@ -1966,6 +2025,84 @@
             }
           ]
         }
+      },
+      "limits": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ways": {
+              "type": "array",
+              "items": {
+                "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "description": "应用怎么叫这件事，如“新增一页”",
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE"
+                    ]
+                  },
+                  "path": {
+                    "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "query": {
+                    "description": "网址里的参数",
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "json": {
+                    "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                  },
+                  "form": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "text": true
+                },
+                "additionalProperties": false,
+                "required": [
+                  "title",
+                  "method"
+                ]
+              },
+              "description": "几种提交，合乎一种就行"
+            },
+            "per_run": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "一次运行最多提交几次"
+            }
+          },
+          "required": [
+            "ways"
+          ],
+          "description": "应用能往这里提交什么。"
+        },
+        "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
       },
       "llm_uses": {
         "type": "object",
@@ -2637,6 +2774,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "url": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      },
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                                    }
+                                  },
+                                  "required": [
+                                    "url"
+                                  ],
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                                 }
                               ],
                               "description": "密钥放在请求的哪里。"
@@ -2790,6 +2944,84 @@
                         }
                       ]
                     }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "description": "几种提交，合乎一种就行"
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0,
+                          "description": "一次运行最多提交几次"
+                        }
+                      },
+                      "required": [
+                        "ways"
+                      ],
+                      "description": "应用能往这里提交什么。"
+                    },
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
                   },
                   "llm_uses": {
                     "type": "object",
@@ -3543,6 +3775,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": false,
+                                  "properties": {
+                                    "url": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      },
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥"
+                                    }
+                                  },
+                                  "required": [
+                                    "url"
+                                  ],
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`"
                                 }
                               ],
                               "description": "密钥放在请求的哪里。"
@@ -3696,6 +3945,84 @@
                         }
                       ]
                     }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "description": "几种提交，合乎一种就行"
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0,
+                          "description": "一次运行最多提交几次"
+                        }
+                      },
+                      "required": [
+                        "ways"
+                      ],
+                      "description": "应用能往这里提交什么。"
+                    },
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
                   },
                   "llm_uses": {
                     "type": "object",
@@ -4336,6 +4663,11 @@
             ],
             "description": "往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次",
             "default": null
+          },
+          "active": {
+            "type": "boolean",
+            "description": "往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效",
+            "default": false
           }
         },
         "required": [
@@ -5115,6 +5447,14 @@
             "type": "string",
             "description": "按钮上的字，写进时间线",
             "default": ""
+          },
+          "tap": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。\n只在内存里，不给应用看",
+            "default": null
           }
         },
         "required": [
@@ -5442,6 +5782,11 @@
             ],
             "description": "不写则保持原来的。记账时去掉",
             "default": null
+          },
+          "address": {
+            "type": "boolean",
+            "description": "新建时：值是完整的网址，网址本身就是密钥，如 webhook。已有的不能改",
+            "default": false
           }
         },
         "required": [
@@ -6618,6 +6963,61 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "chat_progress"
+          },
+          "app": {
+            "type": "string"
+          },
+          "request": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "default": null
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint",
+            "minimum": 0,
+            "default": 0
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "应用里的对话，模型的回答正写到哪里；没有在进行则为空。\n`request`、`from`：上次拿到的 `request` 和 `next`，只给后面新写的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "stop_chat"
+          },
+          "app": {
+            "type": "string"
+          },
+          "request": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "request"
+        ],
+        "description": "停止应用里正在进行的一次回答。已经答完了就什么也不做"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "trial_progress"
           },
           "request": {
@@ -6966,6 +7366,80 @@
           "command"
         ],
         "description": "数据存在哪、占多大，和不在那里的还有什么"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "delete_upgrade_backup"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "现在就删掉升级数据之前的备份"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "about"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "这是哪一版、有没有新的（上次看到的，不联网）"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "licenses"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "编译在程序里的许可证"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "check_updates"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "现在联网看一次有没有新的试用版。只看，不下载"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_daily_updates"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "on"
+        ],
+        "description": "要不要每天自动看一次"
       },
       {
         "type": "object",
@@ -7448,6 +7922,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7471,6 +7974,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -7588,6 +8167,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "一份外观。没写的项用默认的。"
@@ -7705,6 +8321,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7728,6 +8373,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -7845,6 +8566,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "在哪份的基础上改；不写是现在用的",
@@ -7968,6 +8726,35 @@
                 "description": "首页卡片的边。",
                 "default": "plain"
               },
+              "material": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "soft",
+                    "description": "白卡片加影子，稍微透一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tonal",
+                    "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glass",
+                    "description": "内容是实的，浮在上面的底栏和按钮是玻璃"
+                  }
+                ],
+                "description": "卡片、按钮、底栏用什么做的。",
+                "default": "soft"
+              },
+              "clear": {
+                "type": "integer",
+                "format": "uint8",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                "default": 50
+              },
               "radius": {
                 "type": "integer",
                 "format": "uint8",
@@ -7991,6 +8778,82 @@
                   "normal",
                   "roomy"
                 ],
+                "default": "normal"
+              },
+              "titles": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "large",
+                    "description": "更大更粗"
+                  }
+                ],
+                "description": "页名和段标题。",
+                "default": "normal"
+              },
+              "lists": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "joined",
+                    "description": "连成一片，中间一条细线"
+                  },
+                  {
+                    "type": "string",
+                    "const": "apart",
+                    "description": "一行一块，隔开一点"
+                  }
+                ],
+                "description": "列表的各行。",
+                "default": "joined"
+              },
+              "press": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "shrink",
+                    "description": "缩小一点"
+                  },
+                  {
+                    "type": "string",
+                    "const": "morph",
+                    "description": "圆角变方，颜色变深"
+                  },
+                  {
+                    "type": "string",
+                    "const": "glow",
+                    "description": "变大一点，亮起来"
+                  }
+                ],
+                "description": "按下时怎么变。",
+                "default": "shrink"
+              },
+              "motion": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "normal"
+                    ]
+                  },
+                  {
+                    "type": "string",
+                    "const": "calm",
+                    "description": "直接到位，不回弹"
+                  },
+                  {
+                    "type": "string",
+                    "const": "lively",
+                    "description": "回弹明显"
+                  }
+                ],
+                "description": "动作的弹性。",
                 "default": "normal"
               },
               "icons": {
@@ -8108,6 +8971,43 @@
                   "timeline",
                   "me"
                 ]
+              },
+              "bar": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "float",
+                    "description": "浮着的一条"
+                  },
+                  {
+                    "type": "string",
+                    "const": "dock",
+                    "description": "贴着底边，和屏幕一样宽"
+                  }
+                ],
+                "description": "手机上底栏的样子。",
+                "default": "float"
+              },
+              "selected": {
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "const": "fill",
+                    "description": "整格垫一块灰底"
+                  },
+                  {
+                    "type": "string",
+                    "const": "tint",
+                    "description": "整格垫底，图标和字用主题色"
+                  },
+                  {
+                    "type": "string",
+                    "const": "pill",
+                    "description": "只在图标后面垫一块主题色的浅底"
+                  }
+                ],
+                "description": "选中的那一项。",
+                "default": "fill"
               }
             },
             "description": "一份外观。没写的项用默认的。"
@@ -8680,6 +9580,17 @@
                             "notice"
                           ]
                         },
+                        "can_send": {
+                          "description": "往网站提交的才有：能提交到哪里、提交什么",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "send_full": {
+                          "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                          "type": "string"
+                        },
                         "contracts": {
                           "description": "它能请求哪些能力，约定用 `Contract` 看",
                           "type": "array",
@@ -8713,6 +9624,10 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "runs_alone": {
+                    "description": "你不在时它也会自己运行",
+                    "type": "boolean"
                   },
                   "needs": {
                     "description": "要请求的、别的应用实现的能力，各由谁来做",
@@ -9270,6 +10185,17 @@
                         "notice"
                       ]
                     },
+                    "can_send": {
+                      "description": "往网站提交的才有：能提交到哪里、提交什么",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "send_full": {
+                      "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                      "type": "string"
+                    },
                     "contracts": {
                       "description": "它能请求哪些能力，约定用 `Contract` 看",
                       "type": "array",
@@ -9303,6 +10229,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "runs_alone": {
+                "description": "你不在时它也会自己运行",
+                "type": "boolean"
               },
               "needs": {
                 "description": "要请求的、别的应用实现的能力，各由谁来做",
@@ -10231,6 +11161,23 @@
                                 ]
                               },
                               {
+                                "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "address"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "value"
+                                ]
+                              },
+                              {
                                 "description": "事件类型",
                                 "type": "object",
                                 "properties": {
@@ -10617,6 +11564,23 @@
                               "required": [
                                 "header"
                               ]
+                            },
+                            {
+                              "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                              "type": "object",
+                              "properties": {
+                                "url": {
+                                  "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                  "type": "object",
+                                  "additionalProperties": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "url"
+                              ]
                             }
                           ]
                         },
@@ -10924,6 +11888,95 @@
                       "additionalProperties": false,
                       "required": [
                         "most"
+                      ]
+                    },
+                    "limits": {
+                      "description": "选“允许”时清单里写的限定；没有写的是空的",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "way": {
+                                "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                "type": "object",
+                                "properties": {
+                                  "title": {
+                                    "description": "应用怎么叫这件事，如“新增一页”",
+                                    "type": "string"
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "enum": [
+                                      "POST",
+                                      "PUT",
+                                      "PATCH",
+                                      "DELETE"
+                                    ]
+                                  },
+                                  "path": {
+                                    "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "query": {
+                                    "description": "网址里的参数",
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "json": {
+                                    "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                  },
+                                  "form": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "additionalProperties": true
+                                  },
+                                  "text": true
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "title",
+                                  "method"
+                                ]
+                              },
+                              "url": {
+                                "description": "正好是用户填的这个网址",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "way"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "ways"
                       ]
                     }
                   },
@@ -11783,6 +12836,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "url"
+                                  ]
                                 }
                               ]
                             },
@@ -11932,6 +13002,84 @@
                             ]
                           }
                         }
+                      ]
+                    }
+                  },
+                  "limits": {
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "应用能往这里提交什么。",
+                      "type": "object",
+                      "properties": {
+                        "ways": {
+                          "description": "几种提交，合乎一种就行",
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "description": "一次运行最多提交几次",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "ways"
                       ]
                     }
                   },
@@ -13000,6 +14148,17 @@
                                 "notice"
                               ]
                             },
+                            "can_send": {
+                              "description": "往网站提交的才有：能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "send_full": {
+                              "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                              "type": "string"
+                            },
                             "contracts": {
                               "description": "它能请求哪些能力，约定用 `Contract` 看",
                               "type": "array",
@@ -13033,6 +14192,10 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "runs_alone": {
+                        "description": "你不在时它也会自己运行",
+                        "type": "boolean"
                       },
                       "needs": {
                         "description": "要请求的、别的应用实现的能力，各由谁来做",
@@ -13887,6 +15050,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -16280,6 +17499,71 @@
                     ]
                   },
                   {
+                    "description": "和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管；\n`act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "chat"
+                      },
+                      "messages": {
+                        "description": "存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来",
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "role": {
+                              "description": "谁说的",
+                              "type": "string",
+                              "enum": [
+                                "user",
+                                "model"
+                              ]
+                            },
+                            "text": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200000
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "role",
+                            "text"
+                          ]
+                        }
+                      },
+                      "action": {
+                        "description": "用户说一句做的操作，说的话在 `values.text`。最后一条是用户说的、还没有回答时，\n界面上有“再试一次”，做的是同一个操作，但没有 `values.text`：照存着的再问",
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "description": "操作名，由你自己起，如 \"add\"",
+                            "type": "string"
+                          },
+                          "data": {
+                            "description": "带给 `act` 的数据，如这一条的编号"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "name"
+                        ]
+                      },
+                      "empty": {
+                        "description": "还没有说过话时显示的，如能聊什么",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "messages",
+                      "action",
+                      "empty"
+                    ]
+                  },
+                  {
                     "description": "自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。\n都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知",
                     "type": "object",
                     "properties": {
@@ -17257,6 +18541,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -17794,6 +19134,23 @@
                         ]
                       },
                       {
+                        "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "address"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
+                      },
+                      {
                         "description": "事件类型",
                         "type": "object",
                         "properties": {
@@ -18014,6 +19371,10 @@
                         "type": "string"
                       }
                     },
+                    "full": {
+                      "description": "清单写了只能提交什么的，每一种的全文",
+                      "type": "string"
+                    },
                     "again": {
                       "description": "允许过，但次数用完了，所以又问",
                       "type": [
@@ -18050,6 +19411,13 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "tap": {
+                  "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -18434,6 +19802,23 @@
                             ]
                           },
                           {
+                            "description": "网址本身是密钥的一个地址，写法见 `secrets::address_mark`；里面没有网址",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "address"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ]
+                          },
+                          {
                             "description": "事件类型",
                             "type": "object",
                             "properties": {
@@ -18654,6 +20039,10 @@
                             "type": "string"
                           }
                         },
+                        "full": {
+                          "description": "清单写了只能提交什么的，每一种的全文",
+                          "type": "string"
+                        },
                         "again": {
                           "description": "允许过，但次数用完了，所以又问",
                           "type": [
@@ -18690,6 +20079,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "tap": {
+                      "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -20413,6 +21809,13 @@
                   "description": "只能发给这个网站，如 `api.example.com`",
                   "type": "string"
                 },
+                "address": {
+                  "description": "有就是整个网址都是密钥。随机的编号，换了网址就变：以前同意的只对那时的网址算",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "used_by": {
                   "description": "哪些应用在用（含待启用的）",
                   "type": "array",
@@ -20476,6 +21879,13 @@
               "send_to": {
                 "description": "只能发给这个网站，如 `api.example.com`",
                 "type": "string"
+              },
+              "address": {
+                "description": "有就是整个网址都是密钥。随机的编号，换了网址就变：以前同意的只对那时的网址算",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "used_by": {
                 "description": "哪些应用在用（含待启用的）",
@@ -23635,6 +25045,126 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "chat_progress"
+          },
+          "data": {
+            "description": "一次对话的回答正写到哪里。",
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "request": {
+                "description": "哪个请求；停止时用它",
+                "type": "integer",
+                "format": "int64"
+              },
+              "model": {
+                "description": "在问的那套模型配置的名字",
+                "type": "string"
+              },
+              "asking": {
+                "description": "还没有得到允许：在等用户或模型审批",
+                "type": "boolean"
+              },
+              "stopping": {
+                "description": "已经点了停止，正在断开",
+                "type": "boolean"
+              },
+              "answer": {
+                "description": "正在出的回答到哪里了。",
+                "type": "object",
+                "properties": {
+                  "stage": {
+                    "description": "模型正在做什么。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "thinking",
+                          "writing"
+                        ]
+                      },
+                      {
+                        "description": "还没有发出去：等别的提问答完",
+                        "type": "string",
+                        "const": "queued"
+                      },
+                      {
+                        "description": "发出去了，还没有回音",
+                        "type": "string",
+                        "const": "waiting"
+                      }
+                    ]
+                  },
+                  "ms": {
+                    "description": "从发出去到现在多少毫秒",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "thinking_chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "chars": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "again": {
+                    "description": "上一遍的格式不对，正在让它改",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "stage",
+                  "ms",
+                  "thinking_chars",
+                  "chars",
+                  "again"
+                ]
+              },
+              "from": {
+                "description": "`text` 从第几个字节开始；和要的不同时，前面的要换掉",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              },
+              "text": {
+                "description": "新写出来的，还没有写完",
+                "type": "string"
+              },
+              "next": {
+                "description": "下次从这里接着要",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "request",
+              "model",
+              "asking",
+              "stopping",
+              "answer",
+              "from",
+              "text",
+              "next"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "trial_progress"
           },
           "data": {
@@ -25139,6 +26669,23 @@
                                   "required": [
                                     "header"
                                   ]
+                                },
+                                {
+                                  "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                  "type": "object",
+                                  "properties": {
+                                    "url": {
+                                      "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "url"
+                                  ]
                                 }
                               ]
                             },
@@ -25288,6 +26835,84 @@
                             ]
                           }
                         }
+                      ]
+                    }
+                  },
+                  "limits": {
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "应用能往这里提交什么。",
+                      "type": "object",
+                      "properties": {
+                        "ways": {
+                          "description": "几种提交，合乎一种就行",
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "description": "一次运行最多提交几次",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "ways"
                       ]
                     }
                   },
@@ -26163,6 +27788,95 @@
                   "required": [
                     "most"
                   ]
+                },
+                "limits": {
+                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "ways": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "way": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "url": {
+                            "description": "正好是用户填的这个网址",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "way"
+                        ]
+                      }
+                    },
+                    "per_run": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "ways"
+                  ]
                 }
               },
               "required": [
@@ -26324,6 +28038,95 @@
                     "additionalProperties": false,
                     "required": [
                       "most"
+                    ]
+                  },
+                  "limits": {
+                    "description": "选“允许”时清单里写的限定；没有写的是空的",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "ways": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "way": {
+                              "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "description": "应用怎么叫这件事，如“新增一页”",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "enum": [
+                                    "POST",
+                                    "PUT",
+                                    "PATCH",
+                                    "DELETE"
+                                  ]
+                                },
+                                "path": {
+                                  "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "query": {
+                                  "description": "网址里的参数",
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "json": {
+                                  "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                },
+                                "form": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                "text": true
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "method"
+                              ]
+                            },
+                            "url": {
+                              "description": "正好是用户填的这个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "way"
+                          ]
+                        }
+                      },
+                      "per_run": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "ways"
                     ]
                   }
                 },
@@ -28383,6 +30186,23 @@
                                     "required": [
                                       "header"
                                     ]
+                                  },
+                                  {
+                                    "description": "整个网址都是密钥，如 Discord、Slack 的 webhook。只用于 `net.send`，请求里不写 `url`",
+                                    "type": "object",
+                                    "properties": {
+                                      "url": {
+                                        "description": "发送时另加的固定网址参数，如 `{\"wait\": \"true\"}`，没有就写 `{}`；会给用户看，不能放密钥",
+                                        "type": "object",
+                                        "additionalProperties": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "url"
+                                    ]
                                   }
                                 ]
                               },
@@ -28532,6 +30352,84 @@
                               ]
                             }
                           }
+                        ]
+                      }
+                    },
+                    "limits": {
+                      "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "应用能往这里提交什么。",
+                        "type": "object",
+                        "properties": {
+                          "ways": {
+                            "description": "几种提交，合乎一种就行",
+                            "type": "array",
+                            "items": {
+                              "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "description": "应用怎么叫这件事，如“新增一页”",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "enum": [
+                                    "POST",
+                                    "PUT",
+                                    "PATCH",
+                                    "DELETE"
+                                  ]
+                                },
+                                "path": {
+                                  "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "query": {
+                                  "description": "网址里的参数",
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "json": {
+                                  "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                },
+                                "form": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                "text": true
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "method"
+                              ]
+                            }
+                          },
+                          "per_run": {
+                            "description": "一次运行最多提交几次",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "ways"
                         ]
                       }
                     },
@@ -29060,6 +30958,31 @@
                 "format": "uint64",
                 "minimum": 0
               },
+              "upgrade_backup": {
+                "description": "升级数据之前的备份，到期自动删，也可以现在删",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "bytes": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  },
+                  "until": {
+                    "description": "什么时候自动删（毫秒时间戳）；还没有算出来就没有",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  }
+                },
+                "required": [
+                  "bytes"
+                ]
+              },
               "partial": {
                 "description": "文件太多，没有数完：实际更大",
                 "type": "boolean"
@@ -29138,6 +31061,146 @@
               "partial",
               "elsewhere",
               "mac"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "about"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "string"
+              },
+              "preview": {
+                "description": "自动发布的试用版；不是就是自己编译的",
+                "type": "boolean"
+              },
+              "format": {
+                "description": "数据格式号",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "updates": {
+                "description": "检查更新；自己编译的没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "host": {
+                    "description": "会连到哪里",
+                    "type": "string"
+                  },
+                  "daily": {
+                    "description": "每天自动看一次",
+                    "type": "boolean"
+                  },
+                  "checked": {
+                    "description": "上次看成了是什么时候（毫秒时间戳）",
+                    "type": [
+                      "integer",
+                      "null"
+                    ],
+                    "format": "int64"
+                  },
+                  "failed": {
+                    "description": "之后又看过一次，没有看成",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "newer": {
+                    "description": "比现在用的新的，最新的在前",
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "page": {
+                          "description": "下载页",
+                          "type": "string"
+                        },
+                        "files": {
+                          "description": "给这台设备的安装包，可能还没有",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "changes": {
+                          "description": "比它的上一版改了什么，是发布时写的",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "name",
+                        "page",
+                        "files",
+                        "changes"
+                      ]
+                    }
+                  }
+                },
+                "required": [
+                  "host",
+                  "daily",
+                  "newer"
+                ]
+              }
+            },
+            "required": [
+              "version",
+              "preview",
+              "format"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "licenses"
+          },
+          "data": {
+            "description": "编译在程序里的许可证。各安装包另有一份第三方的清单，见 `third_party`。",
+            "type": "object",
+            "properties": {
+              "own": {
+                "description": "wishledger 自己的",
+                "type": "string"
+              },
+              "built_in": {
+                "description": "类型检查器、中文编码表的",
+                "type": "string"
+              }
+            },
+            "required": [
+              "own",
+              "built_in"
             ]
           }
         },
@@ -29309,6 +31372,95 @@
                                   "additionalProperties": false,
                                   "required": [
                                     "most"
+                                  ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
                                   ]
                                 }
                               },
@@ -29512,6 +31664,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -29888,6 +32047,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -30090,6 +32338,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -30466,6 +32721,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -30668,6 +33012,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -31051,6 +33402,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -31253,6 +33693,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -31640,6 +34087,95 @@
                                         "required": [
                                           "most"
                                         ]
+                                      },
+                                      "limits": {
+                                        "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "ways": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "way": {
+                                                  "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "title": {
+                                                      "description": "应用怎么叫这件事，如“新增一页”",
+                                                      "type": "string"
+                                                    },
+                                                    "method": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "POST",
+                                                        "PUT",
+                                                        "PATCH",
+                                                        "DELETE"
+                                                      ]
+                                                    },
+                                                    "path": {
+                                                      "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "query": {
+                                                      "description": "网址里的参数",
+                                                      "type": "object",
+                                                      "additionalProperties": true
+                                                    },
+                                                    "headers": {
+                                                      "type": "object",
+                                                      "additionalProperties": true
+                                                    },
+                                                    "json": {
+                                                      "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                                    },
+                                                    "form": {
+                                                      "type": [
+                                                        "object",
+                                                        "null"
+                                                      ],
+                                                      "additionalProperties": true
+                                                    },
+                                                    "text": true
+                                                  },
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "title",
+                                                    "method"
+                                                  ]
+                                                },
+                                                "url": {
+                                                  "description": "正好是用户填的这个网址",
+                                                  "type": [
+                                                    "string",
+                                                    "null"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "way"
+                                              ]
+                                            }
+                                          },
+                                          "per_run": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "required": [
+                                          "ways"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -31842,6 +34378,13 @@
                                       "used",
                                       "notice"
                                     ]
+                                  },
+                                  "can_send": {
+                                    "description": "能提交到哪里、提交什么",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": [
@@ -32569,6 +35112,35 @@
                         ],
                         "default": "plain"
                       },
+                      "material": {
+                        "description": "卡片、按钮、底栏用什么做的。",
+                        "oneOf": [
+                          {
+                            "description": "白卡片加影子，稍微透一点",
+                            "type": "string",
+                            "const": "soft"
+                          },
+                          {
+                            "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                            "type": "string",
+                            "const": "tonal"
+                          },
+                          {
+                            "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                            "type": "string",
+                            "const": "glass"
+                          }
+                        ],
+                        "default": "soft"
+                      },
+                      "clear": {
+                        "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                        "type": "integer",
+                        "format": "uint8",
+                        "minimum": 0,
+                        "maximum": 100,
+                        "default": 50
+                      },
                       "radius": {
                         "description": "卡片的圆角，0～28 像素",
                         "type": "integer",
@@ -32591,6 +35163,82 @@
                           "compact",
                           "normal",
                           "roomy"
+                        ],
+                        "default": "normal"
+                      },
+                      "titles": {
+                        "description": "页名和段标题。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "normal"
+                            ]
+                          },
+                          {
+                            "description": "更大更粗",
+                            "type": "string",
+                            "const": "large"
+                          }
+                        ],
+                        "default": "normal"
+                      },
+                      "lists": {
+                        "description": "列表的各行。",
+                        "oneOf": [
+                          {
+                            "description": "连成一片，中间一条细线",
+                            "type": "string",
+                            "const": "joined"
+                          },
+                          {
+                            "description": "一行一块，隔开一点",
+                            "type": "string",
+                            "const": "apart"
+                          }
+                        ],
+                        "default": "joined"
+                      },
+                      "press": {
+                        "description": "按下时怎么变。",
+                        "oneOf": [
+                          {
+                            "description": "缩小一点",
+                            "type": "string",
+                            "const": "shrink"
+                          },
+                          {
+                            "description": "圆角变方，颜色变深",
+                            "type": "string",
+                            "const": "morph"
+                          },
+                          {
+                            "description": "变大一点，亮起来",
+                            "type": "string",
+                            "const": "glow"
+                          }
+                        ],
+                        "default": "shrink"
+                      },
+                      "motion": {
+                        "description": "动作的弹性。",
+                        "oneOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "normal"
+                            ]
+                          },
+                          {
+                            "description": "直接到位，不回弹",
+                            "type": "string",
+                            "const": "calm"
+                          },
+                          {
+                            "description": "回弹明显",
+                            "type": "string",
+                            "const": "lively"
+                          }
                         ],
                         "default": "normal"
                       },
@@ -32709,6 +35357,43 @@
                           "timeline",
                           "me"
                         ]
+                      },
+                      "bar": {
+                        "description": "手机上底栏的样子。",
+                        "oneOf": [
+                          {
+                            "description": "浮着的一条",
+                            "type": "string",
+                            "const": "float"
+                          },
+                          {
+                            "description": "贴着底边，和屏幕一样宽",
+                            "type": "string",
+                            "const": "dock"
+                          }
+                        ],
+                        "default": "float"
+                      },
+                      "selected": {
+                        "description": "选中的那一项。",
+                        "oneOf": [
+                          {
+                            "description": "整格垫一块灰底",
+                            "type": "string",
+                            "const": "fill"
+                          },
+                          {
+                            "description": "整格垫底，图标和字用主题色",
+                            "type": "string",
+                            "const": "tint"
+                          },
+                          {
+                            "description": "只在图标后面垫一块主题色的浅底",
+                            "type": "string",
+                            "const": "pill"
+                          }
+                        ],
+                        "default": "fill"
                       }
                     },
                     "additionalProperties": false
@@ -33104,6 +35789,35 @@
                               ],
                               "default": "plain"
                             },
+                            "material": {
+                              "description": "卡片、按钮、底栏用什么做的。",
+                              "oneOf": [
+                                {
+                                  "description": "白卡片加影子，稍微透一点",
+                                  "type": "string",
+                                  "const": "soft"
+                                },
+                                {
+                                  "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                                  "type": "string",
+                                  "const": "tonal"
+                                },
+                                {
+                                  "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                                  "type": "string",
+                                  "const": "glass"
+                                }
+                              ],
+                              "default": "soft"
+                            },
+                            "clear": {
+                              "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                              "type": "integer",
+                              "format": "uint8",
+                              "minimum": 0,
+                              "maximum": 100,
+                              "default": 50
+                            },
                             "radius": {
                               "description": "卡片的圆角，0～28 像素",
                               "type": "integer",
@@ -33126,6 +35840,82 @@
                                 "compact",
                                 "normal",
                                 "roomy"
+                              ],
+                              "default": "normal"
+                            },
+                            "titles": {
+                              "description": "页名和段标题。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "normal"
+                                  ]
+                                },
+                                {
+                                  "description": "更大更粗",
+                                  "type": "string",
+                                  "const": "large"
+                                }
+                              ],
+                              "default": "normal"
+                            },
+                            "lists": {
+                              "description": "列表的各行。",
+                              "oneOf": [
+                                {
+                                  "description": "连成一片，中间一条细线",
+                                  "type": "string",
+                                  "const": "joined"
+                                },
+                                {
+                                  "description": "一行一块，隔开一点",
+                                  "type": "string",
+                                  "const": "apart"
+                                }
+                              ],
+                              "default": "joined"
+                            },
+                            "press": {
+                              "description": "按下时怎么变。",
+                              "oneOf": [
+                                {
+                                  "description": "缩小一点",
+                                  "type": "string",
+                                  "const": "shrink"
+                                },
+                                {
+                                  "description": "圆角变方，颜色变深",
+                                  "type": "string",
+                                  "const": "morph"
+                                },
+                                {
+                                  "description": "变大一点，亮起来",
+                                  "type": "string",
+                                  "const": "glow"
+                                }
+                              ],
+                              "default": "shrink"
+                            },
+                            "motion": {
+                              "description": "动作的弹性。",
+                              "oneOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "normal"
+                                  ]
+                                },
+                                {
+                                  "description": "直接到位，不回弹",
+                                  "type": "string",
+                                  "const": "calm"
+                                },
+                                {
+                                  "description": "回弹明显",
+                                  "type": "string",
+                                  "const": "lively"
+                                }
                               ],
                               "default": "normal"
                             },
@@ -33244,6 +36034,43 @@
                                 "timeline",
                                 "me"
                               ]
+                            },
+                            "bar": {
+                              "description": "手机上底栏的样子。",
+                              "oneOf": [
+                                {
+                                  "description": "浮着的一条",
+                                  "type": "string",
+                                  "const": "float"
+                                },
+                                {
+                                  "description": "贴着底边，和屏幕一样宽",
+                                  "type": "string",
+                                  "const": "dock"
+                                }
+                              ],
+                              "default": "float"
+                            },
+                            "selected": {
+                              "description": "选中的那一项。",
+                              "oneOf": [
+                                {
+                                  "description": "整格垫一块灰底",
+                                  "type": "string",
+                                  "const": "fill"
+                                },
+                                {
+                                  "description": "整格垫底，图标和字用主题色",
+                                  "type": "string",
+                                  "const": "tint"
+                                },
+                                {
+                                  "description": "只在图标后面垫一块主题色的浅底",
+                                  "type": "string",
+                                  "const": "pill"
+                                }
+                              ],
+                              "default": "fill"
                             }
                           },
                           "additionalProperties": false
@@ -33622,6 +36449,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -33644,6 +36500,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -33762,6 +36694,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
@@ -34080,6 +37049,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -34102,6 +37100,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -34220,6 +37294,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
@@ -34570,6 +37681,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -34592,6 +37732,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -34710,6 +37926,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -35034,6 +38287,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -35056,6 +38338,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -35174,6 +38532,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -35562,6 +38957,35 @@
                     ],
                     "default": "plain"
                   },
+                  "material": {
+                    "description": "卡片、按钮、底栏用什么做的。",
+                    "oneOf": [
+                      {
+                        "description": "白卡片加影子，稍微透一点",
+                        "type": "string",
+                        "const": "soft"
+                      },
+                      {
+                        "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                        "type": "string",
+                        "const": "tonal"
+                      },
+                      {
+                        "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                        "type": "string",
+                        "const": "glass"
+                      }
+                    ],
+                    "default": "soft"
+                  },
+                  "clear": {
+                    "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                    "type": "integer",
+                    "format": "uint8",
+                    "minimum": 0,
+                    "maximum": 100,
+                    "default": 50
+                  },
                   "radius": {
                     "description": "卡片的圆角，0～28 像素",
                     "type": "integer",
@@ -35584,6 +39008,82 @@
                       "compact",
                       "normal",
                       "roomy"
+                    ],
+                    "default": "normal"
+                  },
+                  "titles": {
+                    "description": "页名和段标题。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "更大更粗",
+                        "type": "string",
+                        "const": "large"
+                      }
+                    ],
+                    "default": "normal"
+                  },
+                  "lists": {
+                    "description": "列表的各行。",
+                    "oneOf": [
+                      {
+                        "description": "连成一片，中间一条细线",
+                        "type": "string",
+                        "const": "joined"
+                      },
+                      {
+                        "description": "一行一块，隔开一点",
+                        "type": "string",
+                        "const": "apart"
+                      }
+                    ],
+                    "default": "joined"
+                  },
+                  "press": {
+                    "description": "按下时怎么变。",
+                    "oneOf": [
+                      {
+                        "description": "缩小一点",
+                        "type": "string",
+                        "const": "shrink"
+                      },
+                      {
+                        "description": "圆角变方，颜色变深",
+                        "type": "string",
+                        "const": "morph"
+                      },
+                      {
+                        "description": "变大一点，亮起来",
+                        "type": "string",
+                        "const": "glow"
+                      }
+                    ],
+                    "default": "shrink"
+                  },
+                  "motion": {
+                    "description": "动作的弹性。",
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "normal"
+                        ]
+                      },
+                      {
+                        "description": "直接到位，不回弹",
+                        "type": "string",
+                        "const": "calm"
+                      },
+                      {
+                        "description": "回弹明显",
+                        "type": "string",
+                        "const": "lively"
+                      }
                     ],
                     "default": "normal"
                   },
@@ -35702,6 +39202,43 @@
                       "timeline",
                       "me"
                     ]
+                  },
+                  "bar": {
+                    "description": "手机上底栏的样子。",
+                    "oneOf": [
+                      {
+                        "description": "浮着的一条",
+                        "type": "string",
+                        "const": "float"
+                      },
+                      {
+                        "description": "贴着底边，和屏幕一样宽",
+                        "type": "string",
+                        "const": "dock"
+                      }
+                    ],
+                    "default": "float"
+                  },
+                  "selected": {
+                    "description": "选中的那一项。",
+                    "oneOf": [
+                      {
+                        "description": "整格垫一块灰底",
+                        "type": "string",
+                        "const": "fill"
+                      },
+                      {
+                        "description": "整格垫底，图标和字用主题色",
+                        "type": "string",
+                        "const": "tint"
+                      },
+                      {
+                        "description": "只在图标后面垫一块主题色的浅底",
+                        "type": "string",
+                        "const": "pill"
+                      }
+                    ],
+                    "default": "fill"
                   }
                 },
                 "additionalProperties": false
@@ -36097,6 +39634,35 @@
                           ],
                           "default": "plain"
                         },
+                        "material": {
+                          "description": "卡片、按钮、底栏用什么做的。",
+                          "oneOf": [
+                            {
+                              "description": "白卡片加影子，稍微透一点",
+                              "type": "string",
+                              "const": "soft"
+                            },
+                            {
+                              "description": "没有影子，靠深浅不同的色块分层；没选底色时，底色带一点主题色",
+                              "type": "string",
+                              "const": "tonal"
+                            },
+                            {
+                              "description": "内容是实的，浮在上面的底栏和按钮是玻璃",
+                              "type": "string",
+                              "const": "glass"
+                            }
+                          ],
+                          "default": "soft"
+                        },
+                        "clear": {
+                          "description": "半透明的地方有多透：0 是完全不透，100 是最透；最透时字也看得清",
+                          "type": "integer",
+                          "format": "uint8",
+                          "minimum": 0,
+                          "maximum": 100,
+                          "default": 50
+                        },
                         "radius": {
                           "description": "卡片的圆角，0～28 像素",
                           "type": "integer",
@@ -36119,6 +39685,82 @@
                             "compact",
                             "normal",
                             "roomy"
+                          ],
+                          "default": "normal"
+                        },
+                        "titles": {
+                          "description": "页名和段标题。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "更大更粗",
+                              "type": "string",
+                              "const": "large"
+                            }
+                          ],
+                          "default": "normal"
+                        },
+                        "lists": {
+                          "description": "列表的各行。",
+                          "oneOf": [
+                            {
+                              "description": "连成一片，中间一条细线",
+                              "type": "string",
+                              "const": "joined"
+                            },
+                            {
+                              "description": "一行一块，隔开一点",
+                              "type": "string",
+                              "const": "apart"
+                            }
+                          ],
+                          "default": "joined"
+                        },
+                        "press": {
+                          "description": "按下时怎么变。",
+                          "oneOf": [
+                            {
+                              "description": "缩小一点",
+                              "type": "string",
+                              "const": "shrink"
+                            },
+                            {
+                              "description": "圆角变方，颜色变深",
+                              "type": "string",
+                              "const": "morph"
+                            },
+                            {
+                              "description": "变大一点，亮起来",
+                              "type": "string",
+                              "const": "glow"
+                            }
+                          ],
+                          "default": "shrink"
+                        },
+                        "motion": {
+                          "description": "动作的弹性。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "normal"
+                              ]
+                            },
+                            {
+                              "description": "直接到位，不回弹",
+                              "type": "string",
+                              "const": "calm"
+                            },
+                            {
+                              "description": "回弹明显",
+                              "type": "string",
+                              "const": "lively"
+                            }
                           ],
                           "default": "normal"
                         },
@@ -36237,6 +39879,43 @@
                             "timeline",
                             "me"
                           ]
+                        },
+                        "bar": {
+                          "description": "手机上底栏的样子。",
+                          "oneOf": [
+                            {
+                              "description": "浮着的一条",
+                              "type": "string",
+                              "const": "float"
+                            },
+                            {
+                              "description": "贴着底边，和屏幕一样宽",
+                              "type": "string",
+                              "const": "dock"
+                            }
+                          ],
+                          "default": "float"
+                        },
+                        "selected": {
+                          "description": "选中的那一项。",
+                          "oneOf": [
+                            {
+                              "description": "整格垫一块灰底",
+                              "type": "string",
+                              "const": "fill"
+                            },
+                            {
+                              "description": "整格垫底，图标和字用主题色",
+                              "type": "string",
+                              "const": "tint"
+                            },
+                            {
+                              "description": "只在图标后面垫一块主题色的浅底",
+                              "type": "string",
+                              "const": "pill"
+                            }
+                          ],
+                          "default": "fill"
                         }
                       },
                       "additionalProperties": false
@@ -38602,6 +42281,71 @@
               "label"
             ],
             "description": "应用自己画的一块，见 `Canvas`。只在别的部件做不到时用，如拖着排、画图、小游戏。\n不能放在 `popup` 和 `detail` 里"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "chat"
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "role": {
+                      "description": "谁说的",
+                      "type": "string",
+                      "enum": [
+                        "user",
+                        "model"
+                      ]
+                    },
+                    "text": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200000
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "role",
+                    "text"
+                  ]
+                },
+                "description": "存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来"
+              },
+              "action": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "description": "操作名，由你自己起，如 \"add\""
+                  },
+                  "data": {
+                    "description": "带给 `act` 的数据，如这一条的编号"
+                  }
+                },
+                "required": [
+                  "name"
+                ],
+                "description": "用户说一句做的操作，说的话在 `values.text`。最后一条是用户说的、还没有回答时，\n界面上有“再试一次”，做的是同一个操作，但没有 `values.text`：照存着的再问"
+              },
+              "empty": {
+                "type": "string",
+                "description": "还没有说过话时显示的，如能聊什么"
+              }
+            },
+            "required": [
+              "type",
+              "messages",
+              "action",
+              "empty"
+            ],
+            "description": "和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管；\n`act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里"
           },
           {
             "type": "object",

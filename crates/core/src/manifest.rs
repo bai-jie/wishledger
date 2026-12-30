@@ -14,6 +14,7 @@ use crate::{
     builtin::fs::moved_to,
     capability::{self, FS_ADDED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
+    limits::{self, LimitsNow, SendLimits},
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -60,6 +61,10 @@ pub struct Manifest {
     pub ui: Option<UiSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, PermissionSpec>,
+    /// `net.send` 的每一项权限只能提交什么：键写成 "net.send:api.example.com"，由设置决定的写 "net.send:@设置名"。
+    /// 没有写的，提交什么不限
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limits: BTreeMap<String, SendLimits>,
     /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub llm_uses: BTreeMap<String, LlmUseSpec>,
@@ -234,6 +239,9 @@ pub struct ItemNow {
     pub scope: Option<Scope>,
     /// 给人看的范围；没有范围的权限为空
     pub shown: Option<String>,
+    /// 往网站提交的：清单里写了只能提交什么
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<LimitsNow>,
 }
 
 /// 应用实现的一种能力。格式和说明在应用包的约定里。
@@ -357,6 +365,17 @@ fn like(a: &serde_json::Value, b: &serde_json::Value, skip: impl Fn(char) -> boo
     rest(a) == rest(b)
 }
 
+/// 两段对话说的一样，空白不计。
+fn like_chat(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let (Some(x), Some(y)) = (a.as_array(), b.as_array()) else {
+        return a == b;
+    };
+    x.len() == y.len()
+        && x.iter().zip(y).all(|(a, b)| {
+            a["role"] == b["role"] && like(&a["text"], &b["text"], char::is_whitespace)
+        })
+}
+
 /// 两个当地时刻（`2026-01-15 08:30`，可以带秒）差不到 10 秒。
 fn close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     let read = |v: &serde_json::Value| {
@@ -401,6 +420,7 @@ impl ExampleRequest {
                 take("instructions", &|_, _| true);
                 take("schema", &|_, _| true);
                 take("content", &|a, b| like(a, b, char::is_whitespace));
+                take("messages", &like_chat);
             }
             "notify" | "remind.set" | "remind.cancel" => {
                 let mark =
@@ -678,6 +698,36 @@ impl Manifest {
         v
     }
 
+    /// 网址是密钥的设置只能用在 `net.send` 的权限里，而且要用上。
+    fn check_addresses(&self) -> Result<(), String> {
+        let is = |k: &str| {
+            let s = self.settings.get(k).and_then(|s| s.send_as.as_ref());
+            s.is_some_and(SendAs::is_address)
+        };
+        let uses = |permission: &str, k: &str| match self.permissions.get(permission) {
+            Some(PermissionSpec::Scope(items)) => {
+                (items.iter()).any(|i| matches!(i, ScopeItem::Setting { setting } if setting == k))
+            }
+            _ => false,
+        };
+        for (k, s) in &self.settings {
+            if is(k) && !uses(capability::SEND, k) {
+                return Err(format!(
+                    "设置 {k} 的网址是密钥，net.send 的权限里要写 {{\"setting\": \"{k}\"}}"
+                ));
+            }
+            for p in self.permissions.keys() {
+                if s.kind == SettingKind::Secret && uses(p, k) && !(is(k) && p == capability::SEND)
+                {
+                    return Err(format!(
+                        "{p} 的范围不能用密钥 {k} 决定；整个网址是密钥的，send_as 写 {{\"url\": {{}}}}，只用在 net.send"
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// 除类型以外的检查。
     pub fn validate(&self) -> Result<(), String> {
         if !is_name(&self.id) || capability::RESERVED.contains(&self.id.as_str()) {
@@ -728,6 +778,7 @@ impl Manifest {
                 }
             }
         }
+        self.check_addresses()?;
         if self.llm_uses.len() > 20 {
             return Err("llm_uses 超过 20 项".into());
         }
@@ -838,6 +889,7 @@ impl Manifest {
                 }
             }
         }
+        limits::check(self)?;
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
@@ -977,6 +1029,14 @@ impl Manifest {
         };
         Ok(Some(match kind {
             ScopeKind::Domains => {
+                if let Some(SettingSpec {
+                    send_to: Some(site),
+                    send_as: Some(SendAs::Address { url }),
+                    ..
+                }) = setting
+                {
+                    return Ok(Some(secrets::address_mark(&value, site, url, None)));
+                }
                 let v = match setting {
                     Some(s) if s.kind == SettingKind::Url => url::Url::parse(&value)
                         .ok()
@@ -1015,7 +1075,13 @@ impl Manifest {
                 item,
             };
             if !out.iter().any(|i| i.of == of) {
-                out.push(ItemNow { of, scope, shown });
+                let limits = self.limits.get(&of.to_string());
+                out.push(ItemNow {
+                    limits: limits.map(|l| l.now(&of, settings)),
+                    of,
+                    scope,
+                    shown,
+                });
             }
         };
         for (key, spec) in &self.permissions {
@@ -1031,7 +1097,12 @@ impl Manifest {
                             Some(ScopeKind::Domains) => Scope::Domains(vec![v]),
                             _ => Scope::Events(vec![v]),
                         });
-                        add(key, Some(i.clone()), scope, value);
+                        add(
+                            key,
+                            Some(i.clone()),
+                            scope,
+                            value.map(|v| secrets::site_shown(&v, None)),
+                        );
                     }
                 }
             }

@@ -97,10 +97,17 @@ class Page(
             main.post(::connect)
             return answer(200, "text/plain", emptyMap(), byteArrayOf())
         }
+        // 第三方的许可证清单在 app 里面，核心读不到
+        if (r.url.path == "/licenses.txt") {
+            val text = runCatching { web.context.assets.open("THIRD-PARTY-LICENSES.txt").use { it.readBytes() } }.getOrNull()
+            return answer(if (text == null) 404 else 200, "text/plain", emptyMap(), text ?: byteArrayOf())
+        }
         val got = CompletableFuture<Reply?>()
         Core.page(r.url.path ?: "/") { got.complete(it) }
         // 核心刚启动时要先打开账本
-        val reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
+        var reply: Reply?
+        do reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
+        while (reply == null && Core.upgrading && !got.isDone)
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.bytes())
         failed = true
         // 说明写在页面上，不让启动画面挡着

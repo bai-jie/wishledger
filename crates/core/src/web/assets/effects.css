@@ -32,21 +32,22 @@ body.offline #light { opacity: 0 !important; }
 @keyframes breathe { to { opacity: calc(var(--glow) * .45); } }
 
 /* 直接写在光上的字深一些：最浓的光、两团叠在一起时也够 4.5:1。改了光的颜色或浓淡要重算 */
-:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); }
+:root:not([data-effects="off"]) body[data-lit] { --muted-plain: var(--muted); --accent-plain: var(--accent); --good-plain: var(--good); }
 :root:not([data-effects="off"]) body[data-lit] > :not(.guard, dialog) {
   --muted: color-mix(in srgb, var(--muted-plain) 70%, var(--ink)); --accent: color-mix(in srgb, var(--accent-plain) 70%, var(--ink));
+  --good: color-mix(in srgb, var(--good-plain) 70%, var(--ink));
 }
 
 /* 玻璃：浮着的底栏、圆按钮；卡片只是稍微透一点，不模糊 */
 :root:not([data-effects="off"]) [data-lit] {
-  --glass: color-mix(in srgb, var(--surface) 78%, transparent);
+  --glass: color-mix(in srgb, var(--surface) calc(100% - 22% * var(--clear, 1)), transparent);
   --shine: inset 0 1px 0 #ffffffb0;
 }
 @supports (color: light-dark(#fff, #000)) {
   :root:not([data-effects="off"]) [data-lit] { --shine: inset 0 1px 0 light-dark(#ffffffb0, #ffffff26); }
 }
 :root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now) {
-  background-color: color-mix(in srgb, var(--surface) var(--solid, 86%), transparent); box-shadow: var(--shine), var(--shadow);
+  background-color: color-mix(in srgb, var(--surface) calc(100% - (100% - var(--solid, 86%)) * var(--clear, 1)), transparent); box-shadow: var(--shine), var(--shadow);
 }
 :root:not([data-effects="off"]) [data-lit] .page :is(.result, .rows, .card, .steps) .rows { background: none; box-shadow: none; }
 :root[data-effects="strong"] [data-lit] { --solid: 66%; }
@@ -57,7 +58,7 @@ body.offline #light { opacity: 0 !important; }
   @media (max-width: 760px) {
     :root:not([data-effects="off"]) #nav .nav-main {
       /* WebKit、Firefox 没有显卡时说支持却不模糊，所以只透一点，不模糊也读得清 */
-      background: color-mix(in srgb, var(--surface) 95%, transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
+      background: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
       box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047;
     }
     /* 会从按钮、图标上面滑过去：同样要够 4.5:1 */
@@ -65,10 +66,59 @@ body.offline #light { opacity: 0 !important; }
   }
 }
 
+/* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的一条、浮动按钮、菜单、弹出的面板。边上一圈暗，里面一道亮。
+   只在真的会模糊的引擎里（data-bends）、系统没要求少透明时有；弯折的镜片是 glass.js 的 pane，画不过来、正在换页时不弯。
+   字在最透时（--clear 是 2）、后面不管多黑多白都够 4.5:1，百分比改了要重算（looks/paint.rs 有测试） */
+:root:not([data-effects="off"]) [data-lit][data-material="glass"] { --solid: 100%; }
+@media (prefers-reduced-transparency: no-preference) and (prefers-contrast: no-preference) and (forced-colors: none) {
+  :root[data-bends]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] {
+    --pane: light-dark(color-mix(in srgb, color-mix(in srgb, var(--surface) 95%, var(--ink)) calc(100% - 23% * var(--clear, 1)), transparent), color-mix(in srgb, var(--surface) calc(100% - 18% * var(--clear, 1)), transparent));
+    --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
+    --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
+    --rim: inset 0 1.5px 1px -.5px light-dark(#fff, #ffffff80), inset 0 -1px 1px -.5px light-dark(#ffffffd9, #ffffff47), inset 0 0 7px light-dark(#ffffff80, #ffffff1a), 0 0 0 .5px light-dark(#00000038, #000000b3), 0 8px 26px -8px #0000004d;
+    --frost: blur(5px) saturate(200%);
+
+    & .page .app-bar .round { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
+    @media (max-width: 760px) {
+      & #nav .nav-main { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
+    }
+    & .page .home-head .round { background: var(--surface); box-shadow: var(--rim); }
+    & #nav .nav-main a:not([aria-current]) { color: var(--ink) !important; }
+    & .menu-items, & .ui-sheet { background: var(--sheet-pane); box-shadow: var(--rim); -webkit-backdrop-filter: blur(16px) saturate(190%); backdrop-filter: blur(16px) saturate(190%); }
+    /* 应用自己的颜色要认得出，字要够清楚，所以不透，只有边上的光 */
+    & .ui-float .ui-press.main { box-shadow: inset 0 1.5px 1px -.5px #ffffff99, inset 0 -1px 1px -.5px #ffffff59, inset 0 0 7px #ffffff33, 0 0 0 .5px #00000038, 0 10px 26px -8px #0000006b; }
+    /* 顶上没有横条：内容滚到下面时慢慢淡掉，按钮各自是一片玻璃 */
+    & .page-open > .app-head-stick, & .day > h2[data-stuck] { background: none; box-shadow: none; }
+    & .page-open > .app-head-stick::before, & .day > h2[data-stuck]::before {
+      content: ""; position: absolute; z-index: -1; inset: 0 0 -20px; pointer-events: none; background: var(--veil); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px);
+      -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), transparent); mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
+    }
+    & .page-open > .app-head-stick::before { opacity: 0; transition: opacity .2s; }
+  }
+  :root[data-bends][data-scrolled]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] .page-open > .app-head-stick::before { opacity: 1; }
+  @media (max-width: 760px) {
+    /* 换页的动画里底栏是一张画，没有模糊，后面的字会透出来 */
+    :root[data-bends][data-go]:not([data-effects="off"], [data-tired]) [data-lit][data-material="glass"] #nav .nav-main { background: color-mix(in srgb, var(--surface) 95%, var(--ink)); }
+    :root[data-pane-bar]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] #nav .nav-main { backdrop-filter: var(--frost) url(#glass-bar); }
+  }
+  :root[data-pane-round]:not([data-effects="off"], [data-tired], [data-go]) [data-lit][data-material="glass"] .page .app-bar .round { backdrop-filter: var(--frost) url(#glass-round); }
+}
+@media (max-width: 760px) {
+  /* 主题色只在实底上够清楚：垫在抄的那份图标下面 */
+  [data-lit][data-material="glass"] .glass-drop::before { background: none; }
+  [data-lit][data-material="glass"] #nav .glass-lit .nav-main { background: color-mix(in srgb, var(--sunken) calc(100% - 60% * var(--lift, 0)), transparent) !important; }
+}
+/* 材质是色块：不透，没有光边 */
+:root:not([data-effects="off"]) [data-lit][data-material="tonal"] { --solid: 100%; --shine: 0 0 #0000; }
+[data-lit][data-material="tonal"] .ask-box::before { display: none; }
+@media (max-width: 760px) {
+  :root:not([data-effects="off"]) [data-material="tonal"] #nav .nav-main, :root:not([data-effects="off"]) [data-bar="dock"]:not([data-material="glass"]) #nav .nav-main { background: var(--surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+
 /* 输入框的一圈光：等你说话。点进去才转 */
 :root:not([data-effects="off"]) [data-lit] .ask-box { isolation: isolate; background: none; box-shadow: var(--shadow); overflow: hidden; }
 :root:not([data-effects="off"]) .ask-box::before, :root:not([data-effects="off"]) .ask-box::after { content: ""; position: absolute; z-index: -1; pointer-events: none; }
-:root:not([data-effects="off"]) .ask-box::before { left: 50%; top: 50%; width: 120vmax; aspect-ratio: 1; margin: -60vmax; background: conic-gradient(#3fcfae, #6f97ff, #b48bff, #ffac80, #3fcfae); opacity: .55; }
+:root:not([data-effects="off"]) .ask-box::before { left: 50%; top: 50%; width: 120vmax; aspect-ratio: 1; margin: -60vmax; background: conic-gradient(#f08fb0, #6f97ff, #a58bff, #ffac80, #f08fb0); opacity: .55; }
 :root:not([data-effects="off"]) .ask-box::after { inset: 1.5px; border-radius: calc(var(--radius-round) - 1.5px); background: var(--surface); }
 :root:not([data-effects="off"]) .ask-box:focus-within::before { opacity: 1; }
 
@@ -94,8 +144,8 @@ body.offline #light { opacity: 0 !important; }
 
 /* 许愿时等着的光球：只在真的在做时有 */
 .orb { display: none; }
-:root:not([data-effects="off"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #5b8cff99; }
-.orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #3fd6b5, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
+:root:not([data-effects="off"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #6a5cff80; }
+.orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #f0809a, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 22%, #ffffffd0, #ffffff00 32%), radial-gradient(circle, transparent 58%, #ffffff66 71%); }
 
 /* 图标从卡片变到顶上 */
@@ -106,7 +156,7 @@ body.offline #light { opacity: 0 !important; }
 /* 退路 */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   #light { display: none !important; }
-  :root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now, .round), :root:not([data-effects="off"]) #nav .nav-main {
+  :root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now, .round), :root:root:not([data-effects="off"]) [data-lit] #nav#nav .nav-main, :root:root:not([data-effects="off"]) [data-lit][data-lit] :is(.home-head, .app-bar) .round {
     background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
   }
 }
@@ -166,6 +216,18 @@ body.offline #light { opacity: 0 !important; }
   :root:not([data-effects="off"]) :is(button:not(.link, .approve, .reject, .danger), .button, .app-card, .app-icons a, #nav a)[data-press=""] { transform: scale(.965); transition-duration: .07s; }
 }
 
+/* 按下的另外两种（外观里的“按下时”）：变方；从里面亮起来。都不画到自己的形状外面；一行一行的只变色（app.css 的 --pressed） */
+[data-feel="morph"] :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold, .ui-float *), .button, .app-card, .app-icons a):is(:active, [data-press=""]):not(:disabled, .guard *, dialog *) { transform: none !important; border-radius: 8px; background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
+[data-feel="glow"] { --pressed: radial-gradient(closest-side, #ffffff4d, transparent), linear-gradient(color-mix(in srgb, var(--accent) 20%, transparent) 0 100%); }
+[data-feel="glow"] :is(.guard, dialog:not(.ui-sheet)) { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }
+[data-feel="glow"] :is(button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .ui-fold), .button, .app-card, .app-icons a):is(:active, [data-press=""]):not(:disabled, .guard *, dialog *) { transform: none !important; background-image: var(--pressed); }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-effects="off"]) [data-feel="morph"] :is(button, .button, .app-card, .app-icons a) { transition: border-radius var(--spring-ms) var(--spring), background-color .12s; }
+  /* 刚换到这一格：垫底从窄处展开 */
+  :root[data-go="side"]:not([data-effects="off"]) [data-selected="pill"] #nav a[aria-current]::before { animation: pick-in var(--spring-ms) var(--spring); }
+}
+@keyframes pick-in { from { transform: scaleX(.4); opacity: 0; } }
+
 /* 底栏的水滴（bar.js、glass.js）。层次：底栏、抄的一份选中的图标、影子、镜片、边上的光 */
 .glass-defs { position: fixed; }
 :is(.glass-drop, .glass-shade, .glass-lit, .glass-rim) { display: none; position: absolute; left: 0; top: 0; pointer-events: none; }
@@ -179,11 +241,11 @@ body.offline #light { opacity: 0 !important; }
 #nav[data-drop] .nav-main { touch-action: none; user-select: none; }
 #nav[data-drop] .nav-main a { transform: none !important; background: none; -webkit-user-drag: none; }
 #nav .glass-lit .nav-main { background: none !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-#nav .glass-lit .nav-main a { color: var(--ink) !important; }
+#nav .glass-lit .nav-main a { color: var(--picked, var(--ink)) !important; }
 /* 往下看时缩小，让出地方 */
 @media (max-width: 760px) and (prefers-reduced-motion: no-preference) {
   #nav { transform-origin: 50% 100%; transition: transform var(--spring-ms) var(--spring); }
-  #nav[data-small] { transform: translateX(-50%) scale(.84); }
+  #nav[data-small] { transform: scale(.84); }
 }
 
 /* 应用里做完一步的那一行：从下面弹上来；接着做时只换字 */

@@ -4,16 +4,23 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
-import { dismissable, escape, feel, fill, h, u } from "/dom.js";
+import { chats } from "/chat.js";
+import { copy, dismissable, escape, feel, fill, h, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
 import { carry, moving, slide, small } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
+/** 下面还有别的时，长的列表先显示几条，免得把下面的推得太远。 */
+const BRIEF_LIST = 8;
 /** 单选项不多、都短时，摊开成一排。 */
 const CHIPS = 6;
 const CHIP_TEXT = 26;
+/** 数最多有这么多种时，才给加减按钮。 */
+const STEPS = 100;
+/** 要读的文字有这么长，才带“复制”。 */
+const COPIED = 30;
 /** 带图标的选项更好认，再多几个也摊开。 */
 const PICTURED = 24;
 /** 快速输入里，第一项之外最多再带几样。 */
@@ -43,14 +50,14 @@ export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 /** 元素 → { on 处理函数, key 是哪个部件, same 内容相同就不用重画, spot 焦点的名字, place 防双击用, start 放进页面后做 } */
 const notes = new WeakMap();
 const noteOf = (e) => notes.get(e) ?? {};
-const note = (e, more) => {
+export const note = (e, more) => {
   notes.set(e, { ...notes.get(e), ...more });
   return e;
 };
 const forward = (event) => noteOf(event.currentTarget).on?.[event.type]?.(event);
 
 /** 和 `h` 一样，但处理函数可以在重画时换掉。 */
-function el(tag, props = {}, ...children) {
+export function el(tag, props = {}, ...children) {
   const plain = {};
   const on = {};
   for (const [k, v] of Object.entries(props ?? {})) {
@@ -103,7 +110,7 @@ function morph(old, now) {
   }
 }
 
-function morphChildren(old, now) {
+export function morphChildren(old, now) {
   const rest = [...old.childNodes];
   const pairs = [...now.childNodes].map((n) => {
     const i = rest.findIndex((o) => alike(o, n));
@@ -166,9 +173,24 @@ export function mini({ kind, values }) {
 const text = (s, style) => h("div", { class: `ui-text ${style ?? ""}`, role: style === "title" ? "heading" : undefined, "aria-level": style === "title" ? "3" : undefined },
   s.split("\n").map((l) => h("p", {}, l)));
 
-const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
+/** 要读的长文，可以复制。只复制这一段，和看到的一样；应用不知道，也不能读写剪贴板。 */
+const passage = (s) => {
+  const words = text(s, "article");
+  if ([...s].length < COPIED) return words;
+  return h("div", { class: "ui-passage" }, words, el("button", { type: "button", class: "ui-press", onclick: (e) => {
+    const b = e.currentTarget;
+    // 面板盖着页面底部的提示，所以写在按钮上
+    copy(s.split("\n").map(escape).join("\n"), b.previousElementSibling, (t) => {
+      const says = b.firstElementChild;
+      fill(says, t);
+      setTimeout(() => fill(says, "复制"), 3000);
+    });
+  } }, h("span", { role: "status" }, "复制")));
+};
+
+export const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
   h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
-  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−¥$€]?[\d,. ]+%?$/.test(c) ? "number" : undefined }, c)))))));
+  h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−]?[¥$€]?[\d,. ]+ ?(%|\p{Script=Han}{0,2})$/u.test(c) ? "number" : undefined }, c)))))));
 
 // ---------- 图 ----------
 
@@ -185,7 +207,7 @@ function ticks(low, high) {
 }
 
 /** 没有内容时：图标、第一句、其余的话。占大块还是小小一行，由 `roomy` 定。 */
-function blank(words, picture) {
+export function blank(words, picture) {
   const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|[，：](?=点)|$))([^]*)$/);
   return h("div", { class: "ui-empty" }, h("span", { class: "tile" }, picture),
     h("p", {}, h("strong", {}, first.trim().replace(/[。，：]$/, "")), rest.trim() && h("span", {}, rest.trim())));
@@ -406,7 +428,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas", "chat"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -425,9 +447,9 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
- * `onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
@@ -503,7 +525,22 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const place = (e, at, action, label, danger = false) =>
     note(e, { place: { items: JSON.stringify(within), name: action.name, label, at, danger } });
   const off = (key) => !act || !enabled() || busy.has(key);
-  const each = (views, at) => views.map((v, i) => one(v, `${at}.${i}`));
+  const talk = chats({ api: chat, act, off, busy, again: () => again(), root, keyOf, place });
+  /** 正在画的下面还有没有别的；列表用来决定先显示几条。 */
+  let above = false;
+  const each = (views, at) => {
+    const outer = above;
+    // 下面只剩一两个按钮、一句话的不算
+    const last = views.findLastIndex((v) => !["button", "popup", "text", "notice"].includes(v.type));
+    try {
+      return views.map((v, i) => {
+        above = outer || i < last;
+        return one(v, `${at}.${i}`);
+      });
+    } finally {
+      above = outer;
+    }
+  };
   const inside = (key, f) => {
     const outer = within;
     within = [...outer, key];
@@ -539,7 +576,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
       case "tabs": return pages(v, at);
-      case "text": return text(v.text, v.style);
+      case "text": return v.style === "article" ? passage(v.text) : text(v.text, v.style);
       case "stat": return stat(v);
       case "list": return items(v, at);
       case "notice": return h("div", { class: "ui-notice", role: "note" }, icon("help"), h("p", {}, v.label && h("strong", {}, u(v.label)), h("span", {}, v.text)));
@@ -553,6 +590,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "schedule": return schedule(v, at);
       case "canvas": return note(h("div", { class: "ui-canvas", role: "group", tabindex: "0", "aria-label": v.label }), { key: `canvas ${v.name}`, canvas: v });
       case "timer": return timer(v);
+      case "chat": return talk.draw(v, at);
       case "image": return image(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
@@ -853,17 +891,19 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const sorted = order ? arranged(v, order) : v.items;
     const hold = (n) => order && { n, count: sorted.length, shift: (to, soon) => move(v, order, sorted, n, to, soon) };
     const images = sorted.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
-    const all = opened.has(key) || v.items.length <= FIRST;
+    // 只多出几条就不收；能拖着排的、正在搜的也不收
+    const most = above && !order && !info.search && v.items.length > BRIEF_LIST + 4 ? BRIEF_LIST : FIRST;
+    const all = opened.has(key) || v.items.length <= most;
     return h("div", { class: "ui-group" }, head,
-      h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, FIRST)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
+      h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, most)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
       !all && note(el("button", { type: "button", class: "link", onclick: (e) => {
         const list = e.currentTarget.previousElementSibling;
         opened.add(key);
         again();
-        const next = list.children[FIRST];
+        const next = list.children[most];
         next?.setAttribute("tabindex", "-1");
         next?.focus();
-      } }, `显示其余 ${v.items.length - FIRST} 条`), { spot: key }));
+      } }, `还有 ${v.items.length - most} 条，全部显示`), { spot: key }));
   }
 
   function checkbox(v, at) {
@@ -953,7 +993,9 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       ...props, type: f.kind, step: f.kind === "number" ? "any" : undefined, min: f.min, max: f.max, value, oninput: keep,
       placeholder: quick ? f.label : undefined, inputmode: f.kind === "number" ? "decimal" : undefined,
     }), { spot });
-    if (f.kind !== "number" || f.min === undefined || f.max === undefined) return wrap(input);
+    // 加减按钮只给几下就能点到的整数
+    const whole = [f.min, f.max].every(Number.isInteger) && (value === "" || Number.isInteger(Number(value)));
+    if (f.kind !== "number" || !whole || f.max - f.min > STEPS) return wrap(input);
     const step = (by) => () => set(String(Math.min(f.max, Math.max(f.min, (Number(value) || (value === "" ? f.min - by : 0)) + by))), true);
     const by = (n, name, says) => note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `${f.label}${says}`, onclick: step(n) }, name), { spot: `${spot}${n}` });
     return wrap(h("span", { class: "ui-stepper" }, by(-1, "−", "减一"), input, by(1, "＋", "加一")));
@@ -1192,7 +1234,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       soon();
     }
     // 大块的够多，宽屏上才分成两栏
-    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3);
+    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
     root.querySelectorAll(".ui-plot").forEach((e) => {
       const { start, started } = noteOf(e);
       if (!start || started) return;
@@ -1200,6 +1242,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       start(first && !calm() && !document.querySelector("#main[data-again]"));
     });
     pics.settle(root);
+    talk.settle();
     drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
     const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
@@ -1228,6 +1271,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       settled();
       for (const key of orders.keys()) send(key);
       pics.stop();
+      talk.stop();
       drawn.stop();
     },
     /** 焦点在哪，重画后放回去。 */
@@ -1245,6 +1289,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       const e = find(root, key);
       if (e) e.disabled = true;
     },
+    /** 对话里没有回答成，为什么。 */
+    unanswered: talk.failed,
     /** 做成了：交上去的内容不再保留，其间又改过的留着；弹出来填的关上。 */
     submitted(key, values) {
       const typed = drafts.get(key);

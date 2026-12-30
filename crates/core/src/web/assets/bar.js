@@ -3,11 +3,13 @@
 
 import { feel } from "/dom.js";
 import { tired } from "/effects.js";
-import { droplet } from "/glass.js";
+import { canBend, droplet, pane } from "/glass.js";
 import { LOOK, hold, slider, ticker } from "/motion.js";
 import { moving, small } from "/touch.js";
 
 const nav = document.getElementById("nav");
+// 只有真的会模糊背景的，才敢把底栏调得更透
+document.documentElement.toggleAttribute("data-bends", canBend);
 const plain = matchMedia("(prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active)");
 const row = () => nav.querySelector(".nav-main");
 const links = () => [...row().querySelectorAll("a")];
@@ -43,9 +45,15 @@ function draw() {
 export function seat() {
   const ul = row();
   if (!ul) return;
+  if (document.body.dataset.material === "glass") {
+    // 顶上的圆按钮都是 40（shell.css 的 .round）
+    pane("round", 40, 40);
+    if (small()) pane("bar", ul.offsetWidth, ul.offsetHeight);
+  }
   // 在下一层时底栏藏着，照上一页的样子备好：手势会把它露出来
   const { body } = document;
-  live = small() && moving() && (body.hasAttribute("data-lit") || !body.hasAttribute("data-tab")) && !plain.matches;
+  // 选中的样子是图标后面垫一块时，没有水滴
+  live = body.dataset.selected !== "pill" && small() && moving() && (body.hasAttribute("data-lit") || !body.hasAttribute("data-tab")) && !plain.matches;
   y = scrollY;
   // 从滚下去的一页换到短的一页，不会再有滚动来放大它
   if (y < 24) nav.removeAttribute("data-small");
@@ -107,5 +115,5 @@ export async function turn(yes) {
   turning += yes ? 1 : -1;
   await water?.flat(turning > 0);
 }
-new MutationObserver(seat).observe(document.body, { attributes: true, attributeFilter: ["data-lit", "data-page"] });
+new MutationObserver(seat).observe(document.body, { attributes: true, attributeFilter: ["data-lit", "data-page", "data-material", "data-bar", "data-selected"] });
 new MutationObserver(seat).observe(document.documentElement, { attributes: true, attributeFilter: ["data-effects", "data-tired", "data-keyboard"] });

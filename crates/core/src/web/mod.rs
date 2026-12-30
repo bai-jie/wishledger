@@ -43,7 +43,7 @@ use crate::{
     llm::{LlmConfig, LlmUse},
     sandbox::engine,
     system::System,
-    text, ui,
+    text, ui, updates,
 };
 use http::{Reply, Request};
 
@@ -139,6 +139,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/api.js" => js(file!("api.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
+        "/about.js" => js(file!("about.js")),
         "/me.js" => js(file!("me.js")),
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
@@ -155,6 +156,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/fix.js" => js(file!("fix.js")),
         "/view.js" => js(file!("view.js")),
         "/canvas.js" => js(file!("canvas.js")),
+        "/chat.js" => js(file!("chat.js")),
+        "/rich.js" => js(file!("rich.js")),
         http::WORKER => js(file!("canvas-worker.js")),
         "/canvas-prelude.js" => js(&CANVAS),
         "/engine.wasm" => ("application/wasm", engine::WASM),
@@ -165,6 +168,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/explain.js" => js(file!("explain.js")),
         "/timeline.js" => js(file!("timeline.js")),
         "/approvals.js" => js(file!("approvals.js")),
+        "/asking.js" => js(file!("asking.js")),
         "/auto.js" => js(file!("auto.js")),
         "/rules.js" => js(file!("rules.js")),
         "/contents.js" => js(file!("contents.js")),
@@ -302,6 +306,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | WishStatus { .. }
         | WishProgress { .. }
         | ExplainProgress { .. }
+        | ChatProgress { .. }
+        | StopChat { .. }
         | TrialProgress { .. }
         | Wishes { .. }
         | Explanations { .. }
@@ -317,6 +323,11 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Opened { .. }
         | Storage {}
         | DataPlace {}
+        | DeleteUpgradeBackup {}
+        | About {}
+        | Licenses {}
+        | CheckUpdates {}
+        | SetDailyUpdates { .. }
         | SetContentRetention { .. }
         | SetRecordInput { .. }
         | WishCalls { .. }
@@ -594,6 +605,12 @@ impl Web {
         }
         if matches!(r.method.as_str(), "GET" | "HEAD") {
             // 页面本身没有秘密，数据都要登录后才能取
+            if r.path == "/licenses.txt" {
+                return match updates::third_party() {
+                    Some(t) => Reply::new(200, "text/plain; charset=utf-8", t),
+                    None => Reply::text(404, "没有带清单"),
+                };
+            }
             return match asset(&r.path) {
                 Some((kind, body)) => Reply {
                     path: if r.path == http::WORKER {

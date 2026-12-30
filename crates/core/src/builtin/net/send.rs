@@ -1,6 +1,7 @@
 //! `net.send`：往网站提交内容。收不回，所以：
 //!
 //! - 要发的东西只由参数决定（`Outgoing::new`），给用户看的全文和实际发出的是同一份；
+//! - 清单写了限定的（limits.rs），就拿这一份去核对，超出的不发；
 //! - 不跟随重定向：不把内容再发给别处；
 //! - 连接之前先占住（sends.rs），开始写数据之后出的错都算“不知道有没有成功”。
 
@@ -25,11 +26,16 @@ use url::Url;
 
 use super::{Credential, NetActor, decode, network};
 use crate::{
+    approver::domain_matches,
     broker::internal,
     builtin::Cx,
-    capability::{NetSendArgs, NetSendReply, SendMethod, SendResult, parse, to_value},
+    capability::{
+        self, NetSendArgs, NetSendReply, SEND_HEADERS, SendMethod, SendResult, parse, to_value,
+    },
+    limits::{self, Sent},
+    manifest::{ItemNow, Manifest, Scope},
     net_error,
-    secrets::SendAs,
+    secrets::{SendAs, fixed_in, same_address, site, site_in, site_shown},
     send_items::{self, SendItems},
     sends::{Before, Claim, Outcome, again, outcome_of},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -39,15 +45,6 @@ use crate::{
 const MAX_BODY: usize = 100_000;
 const MAX_URL: usize = 4000;
 const MAX_HEADER: usize = 200;
-/// 应用能写的请求头：都只说明要哪个版本、什么格式。
-const HEADERS: &[&str] = &[
-    "Accept",
-    "Notion-Version",
-    "X-GitHub-Api-Version",
-    "Api-Version",
-    "X-Api-Version",
-    "Stripe-Version",
-];
 const CONTENT_TYPE: &str = "Content-Type";
 const ONCE: &str = "Idempotency-Key";
 
@@ -95,10 +92,54 @@ pub(crate) fn items_of(a: &NetSendArgs) -> Option<SendItems> {
     send_items::list(b.kind?, &b.body?)
 }
 
+/// 例子里写的提交，不合清单里写的限定的地方。
+pub(crate) fn beyond_limits(
+    m: &Manifest,
+    settings: &BTreeMap<String, String>,
+    a: &NetSendArgs,
+) -> Option<String> {
+    let items = m.items(settings);
+    let url = a.url.as_deref().and_then(|u| Url::parse(u).ok());
+    let here = |d: &String| match (&url, d.split_once('@')) {
+        (Some(u), None) => u.host_str().is_some_and(|h| domain_matches(d, h)),
+        (None, Some((id, _))) => a.secret.as_deref() == Some(id),
+        _ => false,
+    };
+    let touched: Vec<_> = (items.iter())
+        .filter(|i| i.of.permission == capability::SEND)
+        .filter(|i| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(here)))
+        .collect();
+    let b = body_of(a).ok()?;
+    let headers: Vec<_> = (a.headers.iter().flatten())
+        .map(|(k, v)| {
+            let known = SEND_HEADERS.iter().find(|h| h.eq_ignore_ascii_case(k));
+            (known.map_or(&**k, |h| *h), &**v)
+        })
+        .collect();
+    let sent = Sent {
+        method: a.method,
+        url: url.as_ref(),
+        headers,
+        kind: b.kind,
+        body: b.body.as_deref(),
+    };
+    limits::fitting(&touched, &sent).err()
+}
+
+/// 发到哪里。
+enum To {
+    Url(Url),
+    /// 网址本身是密钥：清单里固定的参数，和 `secrets::address_mark` 的写法
+    Address {
+        fixed: BTreeMap<String, String>,
+        mark: String,
+    },
+}
+
 /// 要发出去的全部内容，不含密钥。
 struct Outgoing {
     method: SendMethod,
-    url: Url,
+    to: To,
     host: String,
     headers: Vec<(String, String)>,
     body: Option<String>,
@@ -106,12 +147,66 @@ struct Outgoing {
     shown: String,
 }
 
-impl Outgoing {
-    fn new(net: &NetActor, a: &NetSendArgs) -> RequestResult<Self> {
-        let (url, host) = net.check_url(&a.url)?;
-        if url.as_str().len() > MAX_URL {
-            return Err(bad(format!("网址超过 {MAX_URL} 字节")));
+impl To {
+    fn of(net: &NetActor, cx: &Cx, a: &NetSendArgs) -> RequestResult<(Self, String)> {
+        let mark = match cx.app {
+            Some(app) => (cx.core.address_of(app, a.secret.as_deref())).map_err(internal)?,
+            None => None,
+        };
+        match (&a.url, mark) {
+            (Some(url), None) => {
+                let (url, host) = net.check_url(url)?;
+                if url.as_str().len() > MAX_URL {
+                    return Err(bad(format!("网址超过 {MAX_URL} 字节")));
+                }
+                Ok((Self::Url(url), host))
+            }
+            (None, Some(mark)) => {
+                let host = site_in(&mark).to_string();
+                let fixed = fixed_in(&mark);
+                Ok((Self::Address { fixed, mark }, host))
+            }
+            (Some(_), Some(_)) => Err(bad(
+                "这个密钥本身就是完整的网址，不要另外写 url，也不能加路径或参数",
+            )),
+            (None, None) => Err(bad("没有写 url；网址是密钥的，secret 写那项设置的值")),
         }
+    }
+}
+
+impl Outgoing {
+    /// 给人看的网址，密钥那种只有网站。
+    fn shown_to(&self) -> String {
+        match &self.to {
+            To::Url(u) => u.to_string(),
+            To::Address { mark, .. } => site_shown(mark, None),
+        }
+    }
+
+    fn resource(&self) -> Resource {
+        match &self.to {
+            To::Url(_) => Resource::Domain(self.host.clone()),
+            To::Address { mark, .. } => Resource::Address(mark.clone()),
+        }
+    }
+
+    /// 要带上的密钥。
+    fn key(&self, cx: &Cx, a: &NetSendArgs) -> RequestResult<Option<Credential>> {
+        let Some(id) = a.secret.as_deref() else {
+            return Ok(None);
+        };
+        let To::Address { fixed, mark } = &self.to else {
+            return Credential::find(cx, id, &self.host).map(Some);
+        };
+        Ok(Some(Credential {
+            value: cx.core.address(id, &self.host, mark)?,
+            send_as: SendAs::Address { url: fixed.clone() },
+            host: self.host.clone(),
+        }))
+    }
+
+    fn new(net: &NetActor, cx: &Cx, a: &NetSendArgs) -> RequestResult<Self> {
+        let (to, host) = To::of(net, cx, a)?;
         let BodyOf { kind, body, shown } = body_of(a)?;
         if body.as_ref().is_some_and(|b| b.len() > MAX_BODY) || shown.len() > 4 * MAX_BODY {
             let m = format!("要提交的内容超过 {} KB，分成几次", MAX_BODY / 1000);
@@ -122,11 +217,11 @@ impl Outgoing {
         }
         let mut headers = BTreeMap::new();
         for (name, value) in a.headers.iter().flatten() {
-            let known = HEADERS.iter().find(|h| h.eq_ignore_ascii_case(name));
+            let known = SEND_HEADERS.iter().find(|h| h.eq_ignore_ascii_case(name));
             let Some(known) = known else {
                 return Err(bad(format!(
                     "请求头 {name:?} 不能写，只能写 {}；密钥用 secret",
-                    HEADERS.join("、")
+                    SEND_HEADERS.join("、")
                 )));
             };
             let plain = |b: u8| b == b' ' || b.is_ascii_graphic();
@@ -143,7 +238,7 @@ impl Outgoing {
         headers.extend(kind.map(|k| (CONTENT_TYPE.into(), k.into())));
         Ok(Self {
             method: a.method,
-            url,
+            to,
             host,
             headers,
             body,
@@ -151,20 +246,55 @@ impl Outgoing {
         })
     }
 
+    /// 清单的哪几条“往网站提交”管得到它，合不合那几条的限定。
+    fn fitting<'a>(&self, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
+        let here = |d: &String| match &self.to {
+            To::Url(_) => domain_matches(d, &self.host),
+            To::Address { mark, .. } => same_address(d, mark),
+        };
+        let touched: Vec<_> = (items.iter())
+            .filter(|i| i.of.permission == capability::SEND)
+            .filter(|i| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(here)))
+            .collect();
+        let kind = self.headers.iter().find(|(k, _)| k == CONTENT_TYPE);
+        let headers = self.headers.iter().filter(|(k, _)| k != CONTENT_TYPE);
+        let sent = Sent {
+            method: self.method,
+            url: match &self.to {
+                To::Url(u) => Some(u),
+                To::Address { .. } => None,
+            },
+            headers: headers.map(|(k, v)| (&**k, &**v)).collect(),
+            kind: kind.map(|(_, v)| &**v),
+            body: self.body.as_deref(),
+        };
+        limits::fitting(&touched, &sent).map_err(bad)
+    }
+
     /// 密钥放得进去，而且不和别的混在一起。
-    fn check(&self, c: &Credential) -> RequestResult<()> {
+    fn check(&self, net: &NetActor, c: &Credential) -> RequestResult<()> {
         if let SendAs::Header { header, .. } = &c.send_as {
             let taken = self.headers.iter().map(|(k, _)| k.as_str());
             if (taken.chain([ONCE, CONTENT_TYPE])).any(|k| k.eq_ignore_ascii_case(header)) {
                 return Err(bad(format!("请求头 {header} 要放密钥，不能另外写")));
             }
         }
-        c.url(&self.url).map(|_| ())
+        self.url(net, Some(c)).map(|_| ())
+    }
+
+    /// 实际发出的网址。
+    fn url(&self, net: &NetActor, key: Option<&Credential>) -> RequestResult<Url> {
+        match (&self.to, key) {
+            (To::Url(u), Some(c)) => c.url(u),
+            (To::Url(u), None) => Ok(u.clone()),
+            (To::Address { fixed, .. }, Some(c)) => net.address_url(&c.value, &self.host, fixed),
+            (To::Address { .. }, None) => Err(bad("没有写 secret")),
+        }
     }
 
     /// 给用户逐字核对的全文。
     fn text(&self, a: &NetSendArgs, key: Option<&Credential>) -> String {
-        let mut out = format!("{} {}\n", self.method.name(), self.url);
+        let mut out = format!("{} {}\n", self.method.name(), self.shown_to());
         for (k, v) in &self.headers {
             out += &format!("{k}: {v}\n");
         }
@@ -172,6 +302,8 @@ impl Outgoing {
             out += &match &c.send_as {
                 SendAs::Header { header, prefix } => format!("{header}: {prefix}（密钥 {id}）\n"),
                 SendAs::Query { query } => format!("网址里另加 {query}=（密钥 {id}）\n"),
+                // 上面写过了
+                SendAs::Address { .. } => String::new(),
             };
         }
         if a.once.is_some() {
@@ -229,6 +361,16 @@ impl<T: Transport> Transport for Watched<T> {
     }
 }
 
+/// 清单的各条权限；agent 没有。
+fn items_now(cx: &Cx) -> RequestResult<Vec<ItemNow>> {
+    let items = cx.app.map(|a| cx.core.items_of(a)).transpose();
+    Ok(items.map_err(internal)?.unwrap_or_default())
+}
+
+fn names(items: &[&ItemNow]) -> Vec<String> {
+    items.iter().map(|i| i.of.to_string()).collect()
+}
+
 const UNSURE: &str = "不知道有没有成功：先到那边看看有没有，不要直接再提交";
 
 impl NetActor {
@@ -237,32 +379,43 @@ impl NetActor {
             Ok(a) => a,
             Err(e) => return Preview::failed("往网站提交内容", e),
         };
-        let out = match Outgoing::new(self, &a) {
+        let out = match Outgoing::new(self, cx, &a) {
             Ok(o) => o,
             Err(e) => {
-                let summary = format!("{} {}", a.method.name(), a.url);
+                let url = a.url.clone().unwrap_or_default();
+                let summary = format!("{} {url}", a.method.name());
                 // 不清楚发给哪里的，不在任何范围里
-                let to = self.check_url(&a.url).map_or(a.url, |(_, host)| host);
-                return Preview::failed(summary, e).resources(vec![Resource::Domain(to)]);
+                let to = match To::of(self, cx, &a) {
+                    Ok((To::Address { mark, .. }, _)) => Resource::Address(mark),
+                    Ok((To::Url(_), host)) => Resource::Domain(host),
+                    Err(_) => Resource::Domain(url),
+                };
+                return Preview::failed(summary, e).resources(vec![to]);
             }
         };
-        let mut resources = vec![Resource::Domain(out.host.clone())];
+        let mut resources = vec![out.resource()];
         resources.extend(a.secret.clone().map(Resource::Secret));
         let mut summary = format!(
             "向 {} 提交内容：{} {}",
             out.host,
             out.method.name(),
-            out.url
+            out.shown_to()
         );
         summary += &match &a.secret {
+            Some(_) if matches!(out.to, To::Address { .. }) => String::new(),
             Some(id) => format!("，带上密钥 {id}"),
             None => "，不带密钥".into(),
         };
-        let key = (a.secret.as_deref()).map(|id| {
-            let c = Credential::find(cx, id, &out.host)?;
-            out.check(&c).map(|_| c)
+        let items = items_now(cx);
+        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(i)) {
+            Ok(f) => f,
+            Err(e) => return Preview::failed(summary, e).resources(resources),
+        };
+        let key = (out.key(cx, &a)).and_then(|c| match c {
+            Some(c) => out.check(self, &c).map(|_| Some(c)),
+            None => Ok(None),
         });
-        let key = match key.transpose() {
+        let key = match key {
             Ok(k) => k,
             Err(e) => return Preview::failed(summary, e).resources(resources),
         };
@@ -270,6 +423,16 @@ impl NetActor {
             let e = RequestError::failed("不清楚以前提交过没有");
             return Preview::failed(summary, e).resources(resources);
         };
+        if !matches!(s.before, Before::Done(_)) {
+            match cx.core.run_full(cx.app_id, s, &fitting, cx.in_run) {
+                Ok(None) => {}
+                Ok(Some(why)) => {
+                    let e = RequestError::new(ErrorCode::LimitExceeded, why);
+                    return Preview::failed(summary, e).resources(resources);
+                }
+                Err(e) => return Preview::failed(summary, internal(e)).resources(resources),
+            }
+        }
         let mut reply = NetSendReply {
             status: 200,
             result: SendResult::Preview,
@@ -295,8 +458,14 @@ impl NetActor {
             }
         }
         let behavior = format!("net.send {} {}", out.method.name(), out.host);
+        let mut check = json!({"key": s.key, "again": again(&data), "origin": s.origin,
+            "within": names(&fitting)});
+        // 网址是密钥的，编号也在里面：换了网址，以前批准的、计划好的都不算
+        if let To::Address { mark, .. } = &out.to {
+            check["address"] = json!(mark);
+        }
         Preview {
-            check: json!({"key": s.key, "again": again(&data)}),
+            check,
             data,
             detail: out.text(&a, key.as_ref()),
             ..Preview::ok(summary, behavior, to_value(&reply)).resources(resources)
@@ -305,10 +474,22 @@ impl NetActor {
 
     pub(super) fn execute_send(&self, cx: &Cx, args: &Value, approved: &Preview) -> RequestResult {
         let a: NetSendArgs = parse(args)?;
-        let out = Outgoing::new(self, &a)?;
-        let key = (a.secret.as_deref())
-            .map(|id| Credential::find(cx, id, &out.host))
-            .transpose()?;
+        let mut out = Outgoing::new(self, cx, &a)?;
+        if let To::Address { mark, .. } = &mut out.to {
+            // 按批准时的来取，换过就取不到
+            *mark = (approved.check["address"].as_str().unwrap_or_default()).into();
+        }
+        // 再核对一遍真正要发的
+        let items = items_now(cx)?;
+        let fitting = out.fitting(&items)?;
+        if json!(names(&fitting)) != approved.check["within"] {
+            return Err(RequestError::new(
+                ErrorCode::Changed,
+                "和批准时不一样了，没有提交",
+            ));
+        }
+        let key = out.key(cx, &a)?;
+        let secret_to = matches!(out.to, To::Address { .. });
         let s = cx
             .sending
             .ok_or(RequestError::failed("不清楚以前提交过没有"))?;
@@ -316,7 +497,7 @@ impl NetActor {
             return Err(RequestError::new(ErrorCode::Denied, why));
         }
         let (core, app, id) = (cx.core, cx.app_id, cx.request_id);
-        let claim = core.claim_send(app, &s.key, id, again(&approved.data));
+        let claim = core.claim_send(app, s, id, again(&approved.data), &fitting);
         let service_key = match claim.map_err(internal)? {
             Claim::Go(k) => a.once.is_some().then_some(k),
             Claim::Done(request) => {
@@ -325,6 +506,7 @@ impl NetActor {
                     .map(|r| to_value(&r))
                     .map_err(internal);
             }
+            Claim::Full(why) => return Err(RequestError::new(ErrorCode::LimitExceeded, why)),
             Claim::Unknown => {
                 let m = format!("刚刚有一次一样的正在提交，或{UNSURE}");
                 return Err(RequestError::new(ErrorCode::Uncertain, m));
@@ -342,6 +524,8 @@ impl NetActor {
                 let timed_out = matches!(e, ureq::Error::Timeout(_));
                 let why = match timed_out {
                     true => "超时".to_string(),
+                    // 只分类：细节里可能有网址
+                    false if secret_to => "连接出错".into(),
                     false => hide(&net_error::explain(&e)),
                 };
                 if began.load(Ordering::SeqCst) {
@@ -361,12 +545,17 @@ impl NetActor {
         if let Some(o) = outcome_of(status) {
             core.sent(app, &s.key, id, o).map_err(internal)?;
         }
-        let header = |name: &str| {
-            let v = res.headers().get(name).and_then(|v| v.to_str().ok());
-            v.map(hide)
-        };
-        let content_type = header("content-type");
+        let header = |name: &str| res.headers().get(name).and_then(|v| v.to_str().ok());
+        let content_type = header("content-type").map(hide);
         let location = header("location").filter(|_| (300..400).contains(&status) || status == 201);
+        let location = location.map(|l| match secret_to {
+            // 转到哪里也可能带着密钥，只说是哪个网站
+            true => {
+                let to = site(l).filter(|_| l.contains("://"));
+                hide(&format!("https://{}/", to.unwrap_or(out.host.clone())))
+            }
+            false => hide(l),
+        });
         let mut body = vec![];
         let max = self.policy.max_body;
         let read = (res.body_mut().as_reader())
@@ -397,12 +586,7 @@ impl NetActor {
             DefaultConnector::default().chain(Watch(began.clone())),
             self.resolver(),
         );
-        let url = match key {
-            Some(c) => c
-                .url(&out.url)
-                .map_err(|e| ureq::Error::Other(e.message.into()))?,
-            None => out.url.clone(),
-        };
+        let url = (out.url(self, key)).map_err(|e| ureq::Error::Other(e.message.into()))?;
         let mut headers = out.headers.clone();
         headers.extend(service_key.map(|k| (ONCE.into(), k.into())));
         if let Some(Credential {

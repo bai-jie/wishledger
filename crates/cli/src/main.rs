@@ -318,8 +318,11 @@ enum SecretAction {
         /// 名称，默认用网站
         #[arg(long, default_value = "")]
         title: String,
+        /// 整个网址都是密钥，如 Discord、Slack 的 webhook：粘贴完整的网址
+        #[arg(long)]
+        address: bool,
     },
-    /// 换成新的值；用它的应用不用重新确认
+    /// 换成新的值；用它的应用不用重新确认。换的是网址时，以前选过的“允许”会失效
     Replace {
         id: String,
     },
@@ -393,6 +396,11 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
     o.usual = usual;
     o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
+    o.upgrading = Arc::new(|| {
+        eprintln!(
+            "正在把数据升级到新的格式，可能要一会儿，请不要中断（中断了也不会坏，下次从头再来）…"
+        );
+    });
     o.can_answer = std::io::stdin().is_terminal();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
     Ok(o)
@@ -1075,12 +1083,18 @@ fn run(args: Args) -> Result<(), String> {
         }
         Sub::Secrets { action: None } => Command::Secrets {},
         Sub::Secrets {
-            action: Some(SecretAction::Add { site, title }),
+            action:
+                Some(SecretAction::Add {
+                    site,
+                    title,
+                    address,
+                }),
         } => Command::SetSecret {
             id: None,
             title,
             send_to: site,
             value: Some(SecretValue(terminal::ask_hidden("粘贴密钥（不会显示）：")?)),
+            address,
         },
         Sub::Secrets {
             action: Some(SecretAction::Replace { id }),
@@ -1096,6 +1110,7 @@ fn run(args: Args) -> Result<(), String> {
                 value: Some(SecretValue(terminal::ask_hidden(
                     "粘贴新的密钥（不会显示）：",
                 )?)),
+                address: false,
             }
         }
         Sub::Secrets {

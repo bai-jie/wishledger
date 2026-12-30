@@ -18,6 +18,8 @@ use crate::core_dump;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Line {
+    /// 数据是旧格式的，正在升级，好了才会说 `Ready`
+    Upgrading {},
     Ready {
         own: bool,
         data_dir: PathBuf,

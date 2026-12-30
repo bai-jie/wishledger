@@ -145,9 +145,22 @@ export async function run(command, args = {}) {
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
- * `share` 打开系统的分享面板；`received` 取别的 app 交来的文件。
+ * `share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
  */
 export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
+
+/** 安装包里的第三方许可证清单，几百 KB 的文字；自己编译的没有。不经过命令：安卓上由外壳直接给。 */
+export async function thirdParty() {
+  let r;
+  try {
+    r = await fetch("/licenses.txt");
+    if (r.ok) return await r.text();
+  } catch {
+    throw new ApiError("offline", "连不上后台，清单没有读出来");
+  }
+  if (r.status === 404) return undefined;
+  throw new ApiError("internal", `清单没有读出来（${r.status}）`);
+}
 
 /** 应用文件里有什么：什么也不改，不运行里面的代码。 */
 export async function inspectApp(file) {

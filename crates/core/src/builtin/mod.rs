@@ -29,8 +29,9 @@ use serde_json::Value;
 use crate::{
     agent::Session,
     core::{Core, LoadedApp},
+    progress::Chat,
     sandbox::Stop,
-    sends::Sending,
+    sends::{InRun, Sending},
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -68,12 +69,16 @@ pub struct Cx<'a> {
     /// 执行中遇到新的资源（如重定向到别的域名）时再次送审。先写明这一步具体要做什么，
     /// 用户和模型看到的就是它，里面不能有密钥
     pub approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
+    /// 界面上看着的一次对话：边答边显示，用户能停止
+    pub(crate) chat: Option<&'a Chat>,
     /// 不必再等的原因，如应用停用
     pub cancelled: Stop<'a>,
     /// 这次运行还能等模型多久
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
+    /// 这次运行里往网站提交的情况；执行计划时没有
+    pub(crate) in_run: Option<&'a InRun>,
     /// 往网站提交时：是哪件事，以前提交过没有
     pub(crate) sending: Option<&'a Sending>,
     /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用

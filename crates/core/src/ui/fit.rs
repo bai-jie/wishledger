@@ -10,9 +10,10 @@
 use serde_json::{Map, Value, json};
 
 use super::view::{
-    MAX_ACTION_DATA, MAX_CANVAS_DATA, MAX_ENTRIES, MAX_GLANCE_MINI, MAX_ITEMS, MAX_LABEL,
-    MAX_LEVELS, MAX_LINE, MAX_MINI, MAX_OPTIONS, MAX_PAGES, MAX_PATH, MAX_PICTURES, MAX_POINTS,
-    MAX_ROWS, MAX_SHORT, MAX_TABS, MAX_TAGS, MAX_TEXT, MAX_TODOS,
+    MAX_ACTION_DATA, MAX_BYTES, MAX_CANVAS_DATA, MAX_ENTRIES, MAX_GLANCE_MINI, MAX_ITEMS,
+    MAX_LABEL, MAX_LEVELS, MAX_LINE, MAX_MINI, MAX_OPTIONS, MAX_PAGES, MAX_PATH, MAX_PICTURES,
+    MAX_POINTS, MAX_ROWS, MAX_SAY, MAX_SAY_LINES, MAX_SAYS, MAX_SHORT, MAX_TABS, MAX_TAGS,
+    MAX_TEXT, MAX_TODOS,
 };
 use crate::{builtin::changes::sha256, text::is_invisible};
 
@@ -20,6 +21,57 @@ use crate::{builtin::changes::sha256, text::is_invisible};
 const MAX_LINES: usize = 2000;
 
 type Object = Map<String, Value>;
+
+fn chat_in(v: &mut Value, level: usize) -> Option<&mut Object> {
+    if v["type"] == "chat" {
+        return v.as_object_mut();
+    }
+    if level > MAX_LEVELS {
+        return None;
+    }
+    let o = v.as_object_mut()?;
+    let key = if o.contains_key("tabs") {
+        "tabs"
+    } else {
+        "children"
+    };
+    (o.get_mut(key)?.as_array_mut()?.iter_mut()).find_map(|c| chat_in(c, level + 1))
+}
+
+/// 聊久了：太长的截短，太多的只留最近的，记下去掉了几条。在查总大小之前做。
+pub(super) fn shorten_chat(v: &mut Value) -> Result<(), String> {
+    let Some(o) = chat_in(v, 1) else {
+        return Ok(());
+    };
+    if o.contains_key("earlier") {
+        return Err("earlier 由系统填，应用不能写".into());
+    }
+    objects(o, "messages").for_each(|m| short(m, "text", MAX_SAY));
+    let all = v.to_string().len();
+    let Some(o) = chat_in(v, 1) else {
+        return Ok(());
+    };
+    let Some(says) = o.get_mut("messages").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let size = |says: &[Value]| says.iter().map(|m| m.to_string().len() + 1).sum::<usize>();
+    let other = all.saturating_sub(size(says));
+    let (mut bytes, mut lines, mut kept) = (other, 0, 0);
+    for m in says.iter().rev().take(MAX_SAYS) {
+        bytes += m.to_string().len() + 1;
+        lines += m["text"].as_str().map_or(1, |t| t.split('\n').count());
+        if bytes > MAX_BYTES || lines > MAX_SAY_LINES {
+            break;
+        }
+        kept += 1;
+    }
+    let gone = says.len() - kept;
+    if gone > 0 {
+        says.drain(..gone);
+        o.insert("earlier".into(), json!(gone));
+    }
+    Ok(())
+}
 
 /// 换成放得下的样子。应用自己写系统说明的，算写错。
 pub(super) fn fit(v: &Value) -> Result<Value, String> {
@@ -210,6 +262,12 @@ impl Fit {
             "timer" => {
                 short(o, "label", 100);
                 short(o, "done", 100);
+            }
+            "chat" => {
+                short(o, "empty", MAX_LINE);
+                if heavy(o, "action") {
+                    return Ok(unusable(Some("对话")));
+                }
             }
             "text" => {
                 let s = text(o, "text").unwrap_or_default();
@@ -689,6 +747,50 @@ mod tests {
         let day = json!({"type": "calendar", "month": "2026-12", "days": [{"date": "2026-12-01", "action": big}]});
         let sent = broken(&day, "只带编号");
         assert!(sent["children"][0]["days"][0].get("action").is_none());
+    }
+
+    #[test]
+    fn a_long_conversation_keeps_the_latest() {
+        let chat = |n: usize, text: &str| {
+            let says: Vec<_> = (0..n)
+                .map(|i| json!({"role": "user", "text": format!("{i} {text}")}))
+                .collect();
+            json!({"type": "column", "children": [{"type": "text", "text": "上面"},
+                {"type": "chat", "empty": "聊", "action": {"name": "say"}, "messages": says}]})
+        };
+        let shown = |v: &Value| {
+            let c = json!(fine(v))["children"][1].clone();
+            let n = c["messages"].as_array().unwrap().len();
+            let last = c["messages"][n - 1]["text"].as_str().unwrap().to_string();
+            (n, c["earlier"].as_u64(), last)
+        };
+        assert_eq!(shown(&chat(300, "")), (300, None, "299 ".into()));
+        assert_eq!(shown(&chat(310, "")), (300, Some(10), "309 ".into()));
+        // 太大、太多行：照样打得开
+        let (n, gone, _) = shown(&chat(100, &"长".repeat(10_000)));
+        assert!(n > 20 && n as u64 + gone.unwrap() == 100, "{n}");
+        let (n, ..) = shown(&chat(100, &"行\n".repeat(1000)));
+        assert_eq!(n, 14);
+        let (n, _, last) = shown(&chat(1, &"长".repeat(60_000)));
+        assert!(n == 1 && last.ends_with('…'));
+        let mut v = chat(1, "");
+        v["children"][1]["earlier"] = json!(3);
+        assert!(check(&v).unwrap_err().contains("系统填"));
+        for (more, why) in [
+            (json!([v["children"][1]]), "最多一个"),
+            (
+                json!([{"type": "popup", "label": "聊", "children": [v["children"][1]]}]),
+                "弹出",
+            ),
+        ] {
+            let mut v = chat(1, "");
+            v["children"][0] = more[0].clone();
+            v["children"][0].as_object_mut().unwrap().remove("earlier");
+            if let Some(Value::Object(c)) = v.pointer_mut("/children/0/children/0") {
+                c.remove("earlier");
+            }
+            assert!(check(&v).unwrap_err().contains(why));
+        }
     }
 
     #[test]

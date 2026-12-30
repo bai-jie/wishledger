@@ -233,8 +233,8 @@ declare namespace net {
   }>;
   /** 往网站或服务提交内容（POST、PUT、PATCH、DELETE）；收不回。默认每次问用户，不跟随重定向。权限：域名。 */
   function send(args: {
-    /** 网址，只支持 `https://`；网站要写在清单里 */
-    url: string;
+    /** 网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret` */
+    url?: string | null;
     /** POST、PUT、PATCH 或 DELETE；DELETE 不能带正文 */
     method: "POST" | "PUT" | "PATCH" | "DELETE";
     /** 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB */
@@ -278,6 +278,12 @@ declare namespace llm {
     images?: string[] | null;
     /** 要求按这个 JSON Schema 回答，结果在回复的 `json` 里 */
     schema?: JsonValue;
+    /** 和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images` */
+    messages?: ({
+      /** 谁说的 */
+      role: "user" | "model";
+      text: string;
+    })[] | null;
   }, options?: RequestOptions): Promise<{
     /** 回答的原文 */
     text: string;
@@ -299,6 +305,8 @@ declare namespace llm {
       /** 只知道一部分，实际不止这些 */
       partial?: boolean;
     } | null;
+    /** 写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝 */
+    stopped?: boolean | null;
   }>;
 }
 
@@ -562,6 +570,14 @@ type View = {
   label: string;
   /** 交给它显示的内容 */
   data?: JsonValue;
+} | /** 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管； `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里 */ {
+  type: "chat";
+  /** 存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来 */
+  messages: ChatMessage[];
+  /** 用户说一句做的操作，说的话在 `values.text`。最后一条是用户说的、还没有回答时， 界面上有“再试一次”，做的是同一个操作，但没有 `values.text`：照存着的再问 */
+  action: Action;
+  /** 还没有说过话时显示的，如能聊什么 */
+  empty: string;
 } | /** 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知 */ {
   type: "timer";
   label?: string | null;
@@ -752,6 +768,15 @@ type Entry = {
   /** 点它弹出的内容 */
   detail?: View[];
 };
+
+type ChatMessage = {
+  /** 谁说的 */
+  role: ChatRole;
+  text: string;
+};
+
+/** 对话里的一句是谁说的。 */
+type ChatRole = "user" | "model";
 
 /** 用户的一次操作，`act` 的第一个参数。 */
 type UiAction = {

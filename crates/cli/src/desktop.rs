@@ -21,6 +21,8 @@ use wishledger_core::{OpenError, System, SystemOptions, news::News, server};
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Line<'a> {
+    /// 数据是旧格式的，正在升级，好了才会说 `Ready`
+    Upgrading {},
     /// 可以用了。`own`：自己就是常驻进程，会和桌面版一起退出
     Ready {
         own: bool,
@@ -52,6 +54,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.can_answer = true;
     // 通知只推给桌面版
     o.notifier = Arc::new(|_| false);
+    o.upgrading = Arc::new(|| {
+        say(&Line::Upgrading {});
+    });
     // 刚退出的那个可能还在等运行做完
     let until = Instant::now() + Duration::from_secs(10);
     loop {

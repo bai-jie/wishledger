@@ -34,6 +34,7 @@ use crate::{
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
+    secrets::site_shown,
     send_items::SendItems,
     sends::{self, InRun, PerDay},
     switches::AutoSends,
@@ -93,6 +94,10 @@ pub struct PendingApproval {
     /// 由哪些应用一层层请求出来的：第一个是引起它的，后面是经过的。没有就是 `app` 自己要做的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub askers: Vec<String>,
+    /// 用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。
+    /// 只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tap: Option<String>,
 }
 
 /// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
@@ -107,6 +112,9 @@ pub struct SendOffer {
     pub auto: AutoSends,
     /// 选“以后都允许”要知道的
     pub notes: Vec<String>,
+    /// 清单写了只能提交什么的，每一种的全文
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub full: String,
     /// 允许过，但次数用完了，所以又问
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<String>,
@@ -195,11 +203,11 @@ struct Allowed {
     send: Option<(String, u32)>,
 }
 
-/// 往网站提交的，发给哪个网站。
+/// 往网站提交的，发给哪个网站；网址是密钥的是带编号的写法，换了网址就不一样。
 fn site(q: &DecideRequest) -> Option<&str> {
     let mut r = q.preview.resources.iter();
     let found = r.find_map(|r| match r {
-        Resource::Domain(d) => Some(&**d),
+        Resource::Domain(d) | Resource::Address(d) => Some(&**d),
         _ => None,
     });
     found.filter(|_| q.capability == capability::SEND)
@@ -312,6 +320,24 @@ pub struct Approvals {
     changed: Condvar,
     /// 还在进行的运行里，用户说过这次运行里都允许的；运行结束就没有了
     whole_runs: Mutex<Vec<Weak<Mutex<Vec<Allowed>>>>>,
+    /// 正在做的界面操作：事件 → 界面给那一下起的名字
+    taps: Mutex<BTreeMap<i64, String>>,
+}
+
+/// 那次操作还没做完；丢掉就是做完了。
+pub(crate) struct Tapped<'a>(&'a Approvals, i64);
+
+impl Drop for Tapped<'_> {
+    fn drop(&mut self) {
+        self.0.taps.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl Approvals {
+    pub(crate) fn tapped(&self, event: i64, tap: String) -> Tapped<'_> {
+        self.taps.lock().unwrap().insert(event, tap);
+        Tapped(self, event)
+    }
 }
 
 /// 一次还在进行的“这次运行里都允许”。
@@ -607,6 +633,7 @@ impl Core {
             expires: now + limit.as_millis() as i64,
             digest: String::new(),
             askers: a.askers.iter().map(|x| x.by.app_id.clone()).collect(),
+            tap: None,
         };
         // 看不全的不能算在“都允许”里
         let in_batch = match a.in_run {
@@ -669,6 +696,8 @@ impl Core {
             self.keep_unanswered(event, q, need, &p, None)
                 .map_err(RequestError::failed)?;
         }
+        // 不存下来：没等到答复的，那一下已经过去了
+        p.tap = event.and_then(|e| self.approvals.taps.lock().unwrap().get(&e).cloned());
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
         let by = match p.askers.first() {
             Some(a) => format!("（由应用 {a} 引起）"),
@@ -745,8 +774,10 @@ impl Core {
             && need.rules.is_empty()
             && auto.per_day.most.is_some_and(|n| auto.used >= n);
         Ok(Some(SendOffer {
-            site: site.into(),
-            batch: sends::BATCH,
+            site: site_shown(site, Some(&self.secret_specs()?)),
+            batch: (touched.iter())
+                .filter_map(|i| i.limits.as_ref()?.per_run)
+                .fold(sends::BATCH, u32::min),
             always: need.rules.is_empty(),
             again: full.then(|| {
                 let n = auto.used;
@@ -754,6 +785,7 @@ impl Core {
             }),
             auto,
             notes: e.opens,
+            full: e.send_full,
         }))
     }
 
@@ -814,6 +846,12 @@ impl Core {
                 let left = a.send.as_ref().map(|(_, left)| *left);
                 // 用完了，接下来又会问
                 if left == Some(0) {
+                    continue;
+                }
+                // 网址换过了，也会再问
+                if let Some((mark, _)) = &a.send
+                    && !self.still_there(mark)?
+                {
                     continue;
                 }
                 let now = match self.approver().check(&a.q)? {
@@ -899,10 +937,8 @@ impl Core {
                     CommandError::new(CommandErrorCode::Invalid, "这个请求不能选“以后都允许”")
                 })?;
                 let approver = self.approver();
-                let items: Vec<_> = (approver.touched(&q).iter())
-                    .filter(|i| i.of.permission == capability::SEND)
-                    .map(|i| i.of.clone())
-                    .collect();
+                let mut items = approver.touched(&q);
+                items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
                 self.always_send(&q.app_id, &items, site(&q).unwrap_or_default(), per_day)?;
             }

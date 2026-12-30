@@ -29,7 +29,9 @@ use crate::{
     news::SYSTEM,
     os_sandbox,
     providers::Selections,
+    sends::StagedSend,
     types::RequestResult,
+    updates::Channel,
 };
 
 /// 各种上限。
@@ -185,11 +187,24 @@ pub type FileAccess = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 pub fn system_clock() -> Clock {
-    Arc::new(|| {
+    let ahead = test_ahead();
+    Arc::new(move || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64)
+            .map_or(0, |d| d.as_millis() as i64 + ahead)
     })
+}
+
+/// 手动试“到了下个月会怎样”用的：比真的时间快多少毫秒（环境变量里写几天）。发布的程序里没有。
+#[cfg(any(test, debug_assertions))]
+fn test_ahead() -> i64 {
+    let set = std::env::var("WISHLEDGER_TEST_DAYS_AHEAD").ok();
+    let days = set.and_then(|d| d.parse::<u16>().ok());
+    i64::from(days.unwrap_or(0)) * 86_400_000
+}
+#[cfg(not(any(test, debug_assertions)))]
+const fn test_ahead() -> i64 {
+    0
 }
 
 #[derive(Clone)]
@@ -227,6 +242,10 @@ pub struct SystemOptions {
     pub keyring_first: bool,
     /// 等钥匙串多久
     pub keyring_wait: Duration,
+    /// 打开时发现数据是旧格式的，要开始升级了：可能要一会儿，告诉用户
+    pub upgrading: Arc<dyn Fn() + Send + Sync>,
+    /// 去哪里检查更新。自己编译的没有
+    pub updates: Option<Channel>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -274,6 +293,8 @@ impl SystemOptions {
             usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
+            upgrading: Arc::new(|| {}),
+            updates: Channel::ours(),
         }
     }
 }
@@ -340,6 +361,9 @@ pub struct Pending {
     pub config: Config,
     /// 用户确认过的权限摘要
     pub confirmed: Option<String>,
+    /// 用户为它选的“自动提交”，启用时才成为开关；放弃它、没有启用成，就什么也没有放开
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sends: Vec<StagedSend>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -469,6 +493,12 @@ pub fn find_app(tx: &Transaction, id: &str) -> DbResult<Option<AppRow>> {
         .optional()
 }
 
+pub(crate) fn app_rows(tx: &Transaction) -> DbResult<Vec<AppRow>> {
+    tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY app"))?
+        .query_map([], app_row)?
+        .collect()
+}
+
 /// 读出、修改、写回一个应用的状态。没有这个应用时出错，不新建：它可能刚刚卸载了。
 pub fn update_app<T>(
     tx: &Transaction,
@@ -491,7 +521,7 @@ pub fn package_hash(tx: &Transaction, app: &str, version: u32) -> DbResult<Optio
 
 impl Core {
     pub fn new(options: SystemOptions, data_dir_id: (u64, u64)) -> DbResult<Arc<Self>> {
-        let store = Store::open(&options.data_dir.join("ledger.db"))?;
+        let store = Store::open(&options.data_dir.join("ledger.db"), &*options.upgrading)?;
         let files = FsActor::new(&options, data_dir_id);
         let builtins = builtin::all(&options, files.clone());
         Ok(Arc::new_cyclic(|me| Self {
@@ -604,11 +634,7 @@ impl Core {
     }
 
     pub fn apps(&self) -> DbResult<Vec<AppRow>> {
-        self.store.tx(|tx| {
-            tx.prepare_cached(&format!("SELECT {APP_COLUMNS} FROM apps ORDER BY app"))?
-                .query_map([], app_row)?
-                .collect()
-        })
+        self.store.tx(app_rows)
     }
 
     /// 读出、修改、写回一个应用的状态。

@@ -80,6 +80,10 @@ export const operationStatus = {
 /** 一条权限的三档。 */
 export const choices = { allow: ["允许", "on"], ask: ["每次问我", "warn"], deny: ["不允许", "bad"] };
 
+/** 往哪个网站：资源里的一条。整个网址都是密钥的写成“密钥的名字@网站?参数#编号”，只取网站，和核心的 `site_in` 一样。 */
+export const siteIn = (scope) => scope.split("@").at(scope.includes("@") ? 1 : 0).split(/[?#]/)[0];
+export const sendsTo = (p) => p.resources.find((r) => r.kind === "domain" || r.kind === "address");
+
 /** 没有选过时是哪一档；和核心的 `Choice::unset` 一样。 */
 export const unset = (permission) => (permission === "net.send" ? "ask" : "allow");
 
@@ -90,7 +94,7 @@ export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存�
 export const argument = {
   from: "原来的位置", to: "移到", dir: "文件夹", path: "文件", url: "网址", title: "标题", body: "内容",
   first_line: "从第几行开始", lines: "最多几行", content: "完整的新内容", secret: "带上密钥", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
-  use: "用途", instructions: "要求", schema: "回答的格式",
+  use: "用途", instructions: "要求", schema: "回答的格式", messages: "对话",
 };
 
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
@@ -129,8 +133,8 @@ export const want = (p) => {
   if (p.command) return p.command.lines.length === 1 ? "在你的电脑上执行这条命令" : `在你的电脑上执行这 ${p.command.lines.length} 行命令`;
   if (p.capability === "net.get" && p.resources.some((r) => r.kind === "secret")) return "带上你的密钥读取一个网页";
   if (p.capability === "net.send") {
-    const to = p.resources.find((r) => r.kind === "domain")?.value;
-    return [p.resources.some((r) => r.kind === "secret") && "带上你的密钥", "往 ", u(to ?? "?"), " 提交内容"];
+    const to = sendsTo(p);
+    return [to?.kind === "domain" && p.resources.some((r) => r.kind === "secret") && "带上你的密钥", "往 ", u(to ? siteIn(to.value) : "?"), " 提交内容"];
   }
   return wants[p.capability] ?? capability(p.capability);
 };

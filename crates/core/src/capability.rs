@@ -143,6 +143,16 @@ pub enum SendMethod {
     Delete,
 }
 
+/// `net.send` 能写的请求头：都只说明要哪个版本、什么格式。
+pub(crate) const SEND_HEADERS: &[&str] = &[
+    "Accept",
+    "Notion-Version",
+    "X-GitHub-Api-Version",
+    "Api-Version",
+    "X-Api-Version",
+    "Stripe-Version",
+];
+
 impl SendMethod {
     pub fn name(self) -> &'static str {
         match self {
@@ -169,6 +179,17 @@ pub enum ChangeKind {
     Modified,
     Deleted,
 }
+
+/// 对话里的一句是谁说的。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatRole {
+    User,
+    Model,
+}
+
+/// 对话一共最多多少字。
+const MAX_CHAT: usize = 200_000;
 
 /// 文本文件的编码。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -473,8 +494,9 @@ types! {
         body: String,
     }
     NetSendArgs {
-        /// 网址，只支持 `https://`；网站要写在清单里
-        url: String,
+        /// 网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret`
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        url: Option<String>,
         /// POST、PUT、PATCH 或 DELETE；DELETE 不能带正文
         method: SendMethod,
         /// 正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB
@@ -530,6 +552,17 @@ types! {
         /// 要求按这个 JSON Schema 回答，结果在回复的 `json` 里
         #[serde(default)]
         schema: Option<Value>,
+        /// 和用户的对话，旧的在前，最后一条是用户说的。最多 100 条、一共 20 万字，更早的不要带。回答会边生成边显示在界面的 `chat` 部件里。不能同时写 `schema` 和 `images`
+        #[serde(default)]
+        #[schemars(length(min = 1, max = 100))]
+        messages: Option<Vec<ChatMessage>>,
+    }
+    #[derive(PartialEq)]
+    ChatMessage {
+        /// 谁说的
+        role: ChatRole,
+        #[schemars(length(min = 1, max = 200000))]
+        text: String,
     }
     LlmAskReply {
         /// 回答的原文
@@ -544,6 +577,9 @@ types! {
         output_tokens: u64,
         /// 花费；不知道时为 null
         cost: Option<Cost>,
+        /// 写了 `messages` 才有：用户点了停止，`text` 只是停止前写出的。这之后除了保存数据，别的操作都会被拒绝
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stopped: Option<bool>,
     }
     StateGetArgs {
         /// 键
@@ -709,8 +745,15 @@ fn shorten(s: &mut String) {
 pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
     let fields = find(capability).map_or(&[][..], |c| c.unrecorded);
     for f in fields.iter().filter(|f| !f.reply) {
-        if let Some(Value::String(s)) = args.get_mut(f.field) {
-            shorten(s);
+        match args.get_mut(f.field) {
+            Some(Value::String(s)) => shorten(s),
+            // 对话：合起来只记一个
+            Some(v @ Value::Array(_)) if f.how == Instead::DigestByDefault => {
+                let mut s = v.to_string();
+                shorten(&mut s);
+                *v = json!(s);
+            }
+            _ => {}
         }
     }
 }
@@ -1080,6 +1123,11 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
                 field: "images",
                 how: Instead::Pictures,
             },
+            Unrecorded {
+                reply: false,
+                field: "messages",
+                how: Instead::DigestByDefault,
+            },
         ],
     },
     CapabilitySpec {
@@ -1382,9 +1430,32 @@ pub fn event_problem(event: &str, payload: &Value) -> Option<String> {
 
 pub fn check_request(name: &str, args: &Value) -> RequestResult<()> {
     match validators(name) {
-        Some(v) => check_schema(&v.request, args, "请求的参数"),
-        None => Ok(()),
+        Some(v) => check_schema(&v.request, args, "请求的参数")?,
+        None => return Ok(()),
     }
+    match name {
+        LLM => check_chat(args),
+        _ => Ok(()),
+    }
+}
+
+/// 带着对话问模型时，几个参数之间的规定。
+fn check_chat(args: &Value) -> RequestResult<()> {
+    let Some(all) = args["messages"].as_array() else {
+        return Ok(());
+    };
+    let bad = |m: &str| Err(RequestError::new(ErrorCode::InvalidArgs, m));
+    if !args["schema"].is_null() || !args["images"].is_null() {
+        return bad("写了 messages 就不能再写 schema 或 images");
+    }
+    if all.last().is_none_or(|m| m["role"] != "user") {
+        return bad("messages 的最后一条要是用户说的（role 是 \"user\"）");
+    }
+    let text = |m: &Value| m["text"].as_str().map_or(0, |t| t.chars().count());
+    if all.iter().map(text).sum::<usize>() > MAX_CHAT {
+        return bad("messages 一共超过 20 万字：只带最近的几条");
+    }
+    Ok(())
 }
 
 pub fn check_reply(name: &str, reply: &Value) -> RequestResult<()> {

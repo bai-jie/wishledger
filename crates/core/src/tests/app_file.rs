@@ -122,6 +122,7 @@ fn used(e: &Env) -> String {
         title: "钥匙".into(),
         send_to: "api.example.com".into(),
         value: Some(crate::secrets::SecretValue("sk-very-secret".into())),
+        address: false,
     };
     let Response::Secret(s) = e.run(c) else {
         panic!()

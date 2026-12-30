@@ -18,12 +18,15 @@ use crate::{
     capability::{self, FS_ADDED},
     contract::changes as contract_changes,
     core::{Core, LoadedApp},
+    limits,
     manifest::{
         Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
         Trigger,
     },
     providers::{Need, offers},
     secrets::SecretSpec,
+    secrets::{number, site_in, site_shown},
+    switches::with_staged,
     switches::{ClosedRisk, Look, PermissionEntry, choices_of, mismatches, with_choices},
 };
 
@@ -44,6 +47,9 @@ pub struct PermissionReview {
     pub unmatched: Vec<String>,
     /// 什么时候运行
     pub triggers: Vec<String>,
+    /// 你不在时它也会自己运行
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs_alone: bool,
     /// 要请求的、别的应用实现的能力，各由谁来做
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
@@ -94,7 +100,11 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
                 .collect();
             format!("：{}", v.join("、"))
         }
-        Scope::Domains(v) | Scope::Events(v) => format!("：{}", v.join("、")),
+        Scope::Domains(v) => {
+            let v: Vec<_> = v.iter().map(|d| site_shown(d, Some(secrets))).collect();
+            format!("：{}", v.join("、"))
+        }
+        Scope::Events(v) => format!("：{}", v.join("、")),
         Scope::Secrets(v) => {
             let v: Vec<_> = v
                 .iter()
@@ -217,6 +227,7 @@ fn lines(
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
         })
+        .chain(limits::lines(a))
         .collect();
     let provides = (a.manifest.provides.keys())
         .filter_map(|k| a.contracts.get(k))
@@ -274,6 +285,12 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     if a.manifest.ui.is_some() {
         v["ui"] = json!(true);
     }
+    let limits: BTreeMap<String, _> = (a.manifest.items(&a.config.settings).into_iter())
+        .filter_map(|i| Some((i.of.to_string(), i.limits?)))
+        .collect();
+    if !limits.is_empty() {
+        v["limits"] = json!(limits);
+    }
     // 看哪个文件夹、开没开着，由设置决定
     let watched = |t: &Trigger| t.watches(&a.config.settings);
     let watches: Vec<_> = a.manifest.triggers.iter().filter_map(watched).collect();
@@ -313,7 +330,7 @@ fn sends(a: &LoadedApp) -> bool {
 
 fn domains(a: &LoadedApp, permission: &str) -> Vec<String> {
     match a.permissions.get(permission) {
-        Some(Scope::Domains(d)) => d.clone(),
+        Some(Scope::Domains(d)) => d.iter().map(|d| site_in(d).into()).collect(),
         _ => vec![],
     }
 }
@@ -793,11 +810,13 @@ impl Core {
                 }
             }
         }
+        let mut sending = vec![];
         if let Some(old) = &old {
             let seen: BTreeSet<String> = (risks(old, &others, self.home()).into_iter())
                 .flat_map(|r| r.ways)
                 .collect();
             ways.retain(|r| r.ways.iter().any(|w| !seen.contains(w)));
+            sending = limits::changed(old, &a, true);
             let uses = &old.manifest.llm_uses;
             let new_use = (new.manifest.llm_uses.iter()).any(|(k, u)| uses.get(k) != Some(u));
             let home = self.home();
@@ -814,16 +833,22 @@ impl Core {
         }
         // 以前收紧过的换了写法、换了地方，就变回“允许”了
         let rules = list_rules(&self.store).map_err(db)?;
-        let before = (old.as_ref()).map(|o| o.manifest.items(&o.config.settings));
-        let now = new.manifest.items(settings);
+        let secrets = self.secret_specs().map_err(db)?;
+        let items = |m: &Manifest, s: &BTreeMap<String, String>| {
+            let mut items = m.items(s);
+            number(&mut items, &secrets);
+            items
+        };
+        let before = (old.as_ref()).map(|o| items(&o.manifest, &o.config.settings));
+        let now = items(&new.manifest, settings);
         let lost = mismatches(
             &choices_of(&rules, app),
             before.as_deref(),
             &now,
             self.home(),
         );
-        let secrets = self.secret_specs().map_err(db)?;
         let (mut out, _, provides) = lines(&a, &others, self.home(), &secrets);
+        out.extend(sending);
         out.extend(later);
         out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
         out.extend(ways.into_iter().map(|r| r.text));
@@ -901,6 +926,8 @@ impl Core {
         let others: Vec<&LoadedApp> = others.iter().collect();
         let text_of = |v: &[Risk]| -> Vec<String> { v.iter().map(|r| r.text.clone()).collect() };
         let rules = list_rules(&self.store).map_err(|e| e.to_string())?;
+        let mine = (row.pending.as_ref()).filter(|p| p.config == *config);
+        let rules = with_staged(rules, app, mine.map_or(&[], |p| &p.sends));
         let choices = choices_of(&rules, app);
         let all_risks = risks(&a, &others, self.home());
         let mut risks = text_of(&all_risks);
@@ -912,11 +939,11 @@ impl Core {
             ));
         }
         let base = digest(&a, &risks);
-        let items = a.manifest.items(&config.settings);
+        let items = self.items_of(&a).map_err(db)?;
         let digest = with_choices(&base, &items, &choices);
         let same = active.as_ref().is_some_and(|x| {
             let risks = text_of(&self::risks(x, &others, self.home()));
-            let items = x.manifest.items(&x.config.settings);
+            let items = self.items_of(x).unwrap_or_default();
             with_choices(&self::digest(x, &risks), &items, &choices) == digest
         });
         let waiting =
@@ -926,7 +953,7 @@ impl Core {
             .into_iter()
             .flatten()
             .filter_map(|c| self.load_with(app, c, true).ok())
-            .map(|a| a.manifest.items(&a.config.settings))
+            .filter_map(|a| self.items_of(&a).ok())
             .collect();
         let look = Look {
             core: self,
@@ -962,6 +989,7 @@ impl Core {
                         .map(|l| format!("去掉 {l}")),
                 );
             }
+            changes.extend(limits::changed(old, &a, false));
             changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
         let package = self.package_hash(app, config.version);
@@ -1006,6 +1034,7 @@ impl Core {
             risks,
             permissions,
             triggers,
+            runs_alone: a.manifest.triggers.iter().any(|t| t.event != "manual"),
             provides,
             changes,
             digest,

@@ -1,8 +1,8 @@
 //! 现成的几套。每套只改其中几项，固定哪些应用不动。
 
 use super::{
-    Density, Edge, Effects, IconStyle, Layout, Look, Mode, PresetLook, Section, color::Color,
-    paint::paint,
+    Bar, Density, Edge, Effects, IconStyle, Layout, Lists, Look, Material, Mode, Motion,
+    PresetLook, Press, Section, Selected, Titles, color::Color, paint::paint,
 };
 
 struct Preset {
@@ -15,12 +15,24 @@ fn color(rgb: u32) -> Color {
     Color([(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8])
 }
 
-/// 换一身颜色：之前的颜色都换掉。
-fn colors(l: &mut Look, mode: Mode, accent: u32, background: u32, glow: &[u32]) {
-    l.mode = mode;
-    l.accent = Some(color(accent));
-    l.background = Some(color(background));
-    l.glow = Some(glow.iter().copied().map(color).collect());
+/// 换一身颜色：之前的颜色、材质和动作都换掉。
+fn colors(l: &mut Look, mode: Mode, accent: u32, background: Option<u32>, glow: &[u32]) {
+    let usual = Look::default();
+    *l = Look {
+        mode,
+        accent: Some(color(accent)),
+        background: background.map(color),
+        glow: Some(glow.iter().copied().map(color).collect()),
+        material: usual.material,
+        clear: usual.clear,
+        titles: usual.titles,
+        lists: usual.lists,
+        press: usual.press,
+        motion: usual.motion,
+        bar: usual.bar,
+        selected: usual.selected,
+        ..l.clone()
+    };
 }
 
 const ALL: &[Preset] = &[
@@ -32,7 +44,7 @@ const ALL: &[Preset] = &[
                 l,
                 Mode::System,
                 0xb4501c,
-                0xfbf1e6,
+                Some(0xfbf1e6),
                 &[0xfed8b4, 0xfed5ca, 0xffe3a6],
             );
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
@@ -49,7 +61,7 @@ const ALL: &[Preset] = &[
                 l,
                 Mode::Dark,
                 0xb98bff,
-                0x05030f,
+                Some(0x05030f),
                 &[0x5d0187, 0x003c56, 0x70013b],
             );
             (l.effects, l.edge, l.icons) = (Effects::Strong, Edge::Glow, IconStyle::Color);
@@ -60,7 +72,7 @@ const ALL: &[Preset] = &[
         title: "黑白",
         description: "没有颜色和特效，方角，一行一个应用",
         change: |l| {
-            colors(l, Mode::System, 0x000000, 0xffffff, &[]);
+            colors(l, Mode::System, 0x000000, Some(0xffffff), &[]);
             (l.effects, l.edge, l.icons) = (Effects::Off, Edge::Plain, IconStyle::Mono);
             (l.radius, l.layout) = (4, Layout::Rows);
         },
@@ -73,10 +85,39 @@ const ALL: &[Preset] = &[
                 l,
                 Mode::System,
                 0x2563c4,
-                0xf1f6fc,
+                Some(0xf1f6fc),
                 &[0xb3ddff, 0xced6ff, 0xa4efe6],
             );
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
+        },
+    },
+    // 接近 iOS 27 的 Liquid Glass；依据在 docs/design.md 的“现成的两套系统样子”
+    Preset {
+        title: "清透",
+        description: "底栏和按钮像玻璃，标题大而粗，蓝色。接近苹果 Liquid Glass 的样子",
+        change: |l| {
+            colors(
+                l,
+                Mode::System,
+                0x0068d0,
+                None,
+                &[0xc9deff, 0xc6ecf5, 0xd3f3e6],
+            );
+            (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
+            (l.material, l.clear, l.selected) = (Material::Glass, 90, Selected::Tint);
+            (l.titles, l.press, l.radius) = (Titles::Large, Press::Glow, 26);
+        },
+    },
+    // 接近 Material 3 Expressive；依据同上
+    Preset {
+        title: "柔彩",
+        description: "从一种颜色调出整套，列表一行一块，按下会变形。接近 Material 3 Expressive 的样子",
+        change: |l| {
+            colors(l, Mode::System, 0x4c662b, None, &[]);
+            (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
+            (l.material, l.lists, l.bar) = (Material::Tonal, Lists::Apart, Bar::Dock);
+            (l.selected, l.press, l.motion) = (Selected::Pill, Press::Morph, Motion::Lively);
+            (l.titles, l.radius) = (Titles::Large, 20);
         },
     },
     Preset {

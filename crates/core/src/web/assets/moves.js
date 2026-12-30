@@ -69,7 +69,7 @@ function come(to) {
   location.hash = `#/${to}`;
 }
 
-const UNDER_ME = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help", "auto"];
+const UNDER_ME = ["approvals", "rules", "resources", "settings", "place", "look", "phone", "help", "about", "auto"];
 /** 一页的上一层，直接进到它时用。 */
 function above(to) {
   const [path, query] = to.slice(2).split("?");

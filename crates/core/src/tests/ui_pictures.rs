@@ -189,6 +189,7 @@ fn a_closed_switch_hides_pictures() {
             choice,
             seen: None,
             per_day: None,
+            active: false,
         })
     };
     for choice in [Choice::Ask, Choice::Deny] {

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use tauri::Url;
 
-use crate::notices::markup;
+use crate::{notices::markup, version::is_release};
 
 /// 说明页，不经常驻进程。没有脚本，按钮是链接，由 `check` 认出来。
 pub const SCHEME: &str = "desktop";
@@ -18,10 +18,12 @@ pub enum Go {
     Quit,
     /// 打开数据目录
     Folder,
+    /// 用浏览器打开这一版的下载页
+    Release(String),
 }
 
 /// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
-/// 界面里没有通向别处的链接，所以别的一律不去，也不交给浏览器。
+/// 别的一律不去；交给浏览器的只有我们自己的下载页。
 pub fn check(url: &Url, origin: Option<&str>) -> Go {
     if url.scheme() == SCHEME && url.host_str() == Some("localhost") {
         return match url.path() {
@@ -30,6 +32,11 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
             "/quit" => Go::Quit,
             // 界面里的按钮。只说“打开”，打开哪个由总管决定；说明页上没有它
             "/open-data" if origin.is_some() && url.query().is_none() => Go::Folder,
+            // 只说是哪一版，网址由我们自己拼
+            "/open-release" if origin.is_some() => match url.query() {
+                Some(name) if is_release(name) => Go::Release(name.into()),
+                _ => Go::No,
+            },
             _ => Go::No,
         };
     }
@@ -149,6 +156,8 @@ pub fn save_to(default: &Path, downloads: Option<&Path>, home: Option<&Path>) ->
 
 pub enum State<'a> {
     Starting,
+    /// 数据是旧格式的，正在换成新的
+    Upgrading,
     Stopped {
         own: bool,
         reason: &'a str,
@@ -182,6 +191,11 @@ pub fn page(s: &State) -> String {
     };
     let body = match s {
         State::Starting => "<h1>正在启动…</h1>".into(),
+        State::Upgrading => {
+            "<h1>正在升级数据…</h1><p>数据要换成新的格式，可能要一会儿，请不要关掉。\
+             换之前会先备份；中途停了也不要紧，下次打开会从头再来。</p>"
+                .into()
+        }
         State::Quitting => "<h1>正在退出…</h1><p>等正在进行的运行做完。</p>".into(),
         State::Stopped { own: true, reason } => format!(
             "<h1>常驻进程停了</h1><p>应用现在不会定时运行。已经做过的都在账本里，不会丢；\
@@ -216,7 +230,7 @@ const STYLE: &str = "body{font:16px/1.7 system-ui,sans-serif;margin:0;background
 color:light-dark(#111,#eee)}main{max-width:36em;margin:18vh auto 0;padding:0 24px}h1{font-size:24px}\
 pre{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #888;padding-left:12px;max-height:30vh;\
 overflow:auto}a{display:inline-block;padding:6px 16px;border:1px solid #888;border-radius:6px;color:inherit;\
-text-decoration:none}a.main{background:#1d5c4a;border-color:#1d5c4a;color:#fff}";
+text-decoration:none}a.main{background:#4f3fc4;border-color:#4f3fc4;color:#fff}";
 
 #[cfg(test)]
 mod tests {
@@ -236,6 +250,20 @@ mod tests {
         assert_eq!(go("desktop://localhost/quit"), Go::Quit);
         let folder = "desktop://localhost/open-data";
         assert_eq!(go(folder), Go::Folder);
+        let name = "dev-2026-12-29-071205-60f1008";
+        let release = format!("desktop://localhost/open-release?{name}");
+        assert_eq!(go(&release), Go::Release(name.into()));
+        for bad in [
+            "",
+            "?",
+            "?https://example.com",
+            "?dev-2026-12-29-071205-60f1008&x",
+        ] {
+            assert_eq!(
+                go(&format!("desktop://localhost/open-release{bad}")),
+                Go::No
+            );
+        }
         assert_eq!(check(&folder.parse().unwrap(), None), Go::No);
         for u in [
             "http://127.0.0.1:4001/",

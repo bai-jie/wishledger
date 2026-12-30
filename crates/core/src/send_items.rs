@@ -11,6 +11,8 @@ use serde::{
     de::{Error, MapAccess, SeqAccess, Visitor},
 };
 
+use serde_json::Number;
+
 use crate::text::is_invisible;
 
 /// 一项的值最多显示多少个字，更长的只显示开头。
@@ -67,8 +69,11 @@ pub enum ItemValue {
     Null,
 }
 
-enum Tree {
+/// 照正文原样解析的，没有重复的名字。
+pub(crate) enum Tree {
     Null,
+    Bool(bool),
+    Number(Number),
     Text(String),
     List(Vec<Tree>),
     Map(Vec<(String, Tree)>),
@@ -92,16 +97,17 @@ impl<'de> Visitor<'de> for See {
         Ok(Tree::Null)
     }
     fn visit_bool<E>(self, v: bool) -> Result<Tree, E> {
-        Ok(Tree::Text(v.to_string()))
+        Ok(Tree::Bool(v))
     }
     fn visit_i64<E>(self, v: i64) -> Result<Tree, E> {
-        Ok(Tree::Text(v.to_string()))
+        Ok(Tree::Number(v.into()))
     }
     fn visit_u64<E>(self, v: u64) -> Result<Tree, E> {
-        Ok(Tree::Text(v.to_string()))
+        Ok(Tree::Number(v.into()))
     }
-    fn visit_f64<E>(self, v: f64) -> Result<Tree, E> {
-        Ok(Tree::Text(serde_json::json!(v).to_string()))
+    fn visit_f64<E: Error>(self, v: f64) -> Result<Tree, E> {
+        let n = Number::from_f64(v).ok_or_else(|| E::custom("不是数字"))?;
+        Ok(Tree::Number(n))
     }
     fn visit_str<E>(self, v: &str) -> Result<Tree, E> {
         Ok(Tree::Text(v.into()))
@@ -127,8 +133,8 @@ impl<'de> Visitor<'de> for See {
 }
 
 /// `kind`：正文的 Content-Type。不是 JSON、表单的没有。
-pub(crate) fn list(kind: &str, body: &str) -> Option<SendItems> {
-    let tree = match kind {
+pub(crate) fn tree(kind: &str, body: &str) -> Option<Result<Tree, &'static str>> {
+    Some(match kind {
         "application/json" => serde_json::from_str(body).map_err(|e| {
             let twice = e.to_string().starts_with(TWICE);
             if twice {
@@ -148,9 +154,12 @@ pub(crate) fn list(kind: &str, body: &str) -> Option<SendItems> {
             }
         }
         _ => return None,
-    };
+    })
+}
+
+pub(crate) fn list(kind: &str, body: &str) -> Option<SendItems> {
     let mut items = vec![];
-    let done = tree.and_then(|t| match t {
+    let done = tree(kind, body)?.and_then(|t| match t {
         Tree::Map(_) | Tree::List(_) => inside(t, 0, &mut items),
         _ => Err("它不是一项一项的内容"),
     });
@@ -194,6 +203,8 @@ fn inside(t: Tree, depth: u32, out: &mut Vec<SendItem>) -> Result<(), &'static s
         let (value, more) = match v {
             Tree::Null => (ItemValue::Null, None),
             Tree::Text(s) => (text(s)?, None),
+            Tree::Bool(b) => (text(b.to_string())?, None),
+            Tree::Number(n) => (text(n.to_string())?, None),
             Tree::List(ref l) => (ItemValue::Group { count: l.len() }, Some(v)),
             Tree::Map(ref m) => (ItemValue::Group { count: m.len() }, Some(v)),
         };

@@ -149,6 +149,7 @@ fn question<'a>(what: &'a str, a: &'a LlmAskArgs, timeout: Duration) -> Question
         images: &[],
         untrusted: true,
         schema: a.schema.as_ref(),
+        messages: a.messages.as_deref().unwrap_or_default(),
         // 和应用问的时候一样：格式不对会让它改一次
         fix: true,
         timeout,

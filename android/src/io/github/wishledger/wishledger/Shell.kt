@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -16,6 +17,7 @@ import android.util.Log
 import android.view.HapticFeedbackConstants
 import org.json.JSONObject
 import java.io.Writer
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /** 页面要手机做的事，页面那一头是 `api.js` 的 `shell`。权限都由用户在系统里给，这里只问和打开那一页。 */
@@ -64,6 +66,15 @@ class Shell(private val at: MainActivity) {
                 at.shown()
                 done(none)
             }
+            // 系统从壁纸取的颜色里最主要的一种；有的手机没有，就空着
+            "wallpaper" -> done(
+                try {
+                    val c = at.getColor(android.R.color.system_accent1_600)
+                    JSONObject().put("color", String.format(Locale.ROOT, "#%06x", c and 0xffffff))
+                } catch (_: Resources.NotFoundException) {
+                    none
+                },
+            )
             "restart" -> {
                 Core.restart()
                 done(none)
@@ -76,6 +87,7 @@ class Shell(private val at: MainActivity) {
             "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
             "share" -> share(args.getString("name"), args.getString("text"), done)
             "received" -> done(Received.take())
+            "browse" -> done(JSONObject().put("opened", browse(args.getString("page"))))
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
     }
@@ -139,6 +151,13 @@ class Shell(private val at: MainActivity) {
     private fun open(vararg pages: Intent) {
         val last = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", at.packageName, null))
         for (page in pages.toList() + last) if (runCatching { at.startActivity(page) }.isSuccess) return
+    }
+
+    /** 用浏览器打开一版的下载页。别的网址都不去。 */
+    private fun browse(page: String): Boolean {
+        if (!RELEASE.matches(page)) return false
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(page)).addCategory(Intent.CATEGORY_BROWSABLE)
+        return runCatching { at.startActivity(i) }.isSuccess
     }
 
     /** 打开系统的分享面板，交给谁由用户选。 */
@@ -217,6 +236,8 @@ class Shell(private val at: MainActivity) {
         const val SAVE = 1
         const val ASK_NOTIFY = 2
         const val OPEN = 3
+        /** 和核心的 `version::release_page` 拼出来的一样。 */
+        private val RELEASE = Regex("https://github\\.com/[\\w-][\\w.-]*/[\\w-][\\w.-]*/releases/tag/dev-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9a-f]{7}")
         private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS
     }
 }

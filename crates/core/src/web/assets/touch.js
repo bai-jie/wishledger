@@ -1,6 +1,6 @@
 // 手指：屏幕窄不窄、能不能动、把弹出的往下拖着关掉。
 
-import { LOOK, easing } from "/motion.js";
+import { LOOK, PACES, easing } from "/motion.js";
 
 const narrow = matchMedia("(max-width: 760px)");
 const less = matchMedia("(prefers-reduced-motion: reduce)");
@@ -11,10 +11,18 @@ export const moving = () => document.documentElement.dataset.effects !== "off" &
 
 /** 全部动作共用的两条曲线：--spring 稍微过头（按下、弹回），--sheet 不过头（换页、弹出）。 */
 const curves = { spring: easing(LOOK.x), sheet: easing(LOOK.sheet) };
-for (const [name, c] of Object.entries(curves)) {
-  if (!c) continue;
+const put = (name, c) => {
+  if (!c) return;
   document.documentElement.style.setProperty(`--${name}`, c.curve);
   document.documentElement.style.setProperty(`--${name}-ms`, `${c.ms}ms`);
+};
+for (const [name, c] of Object.entries(curves)) put(name, c);
+let now = "normal";
+/** 换成外观里选的弹性；换页、弹出不变，免得过头时露出边。 */
+export function pace(name) {
+  if (name === now || !PACES[name]) return;
+  now = name;
+  put("spring", easing(PACES[name]));
 }
 
 /** 换页、弹出用的时间和曲线，给 `animate`。 */

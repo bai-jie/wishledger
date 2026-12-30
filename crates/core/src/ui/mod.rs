@@ -150,6 +150,7 @@ impl Reader<'_> {
             .ok_or(RequestError::failed("没有这个 actor"))?;
         let approve = |_, _| Ok(());
         let cx = Cx {
+            chat: None,
             core,
             app_id: self.app.id(),
             app: Some(self.app),
@@ -160,6 +161,7 @@ impl Reader<'_> {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            in_run: None,
             sending: None,
             read: &OnceLock::new(),
             session: None,
@@ -312,7 +314,7 @@ impl Core {
         let mut out = vec![];
         for (k, s) in &a.permissions {
             if let (true, Scope::Domains(d)) = (k.starts_with("net."), s) {
-                out.extend(d.iter().cloned());
+                out.extend(d.iter().map(|d| crate::secrets::site_in(d).to_string()));
             }
         }
         if !a.manifest.llm_uses.is_empty() {
@@ -343,8 +345,12 @@ impl Core {
         version: u32,
         a: UiAction,
         label: &str,
+        tap: Option<String>,
         parent: i64,
     ) -> CommandResult<RunDetail> {
+        if tap.as_ref().is_some_and(|t| t.is_empty() || t.len() > 64) {
+            return Err(invalid("tap 要有 1 到 64 个字节"));
+        }
         let action = Action {
             name: a.name.clone(),
             data: a.data.clone(),
@@ -406,6 +412,13 @@ impl Core {
             source: "ui/main".into(),
             target: Some(app.into()),
         };
-        self.publish_and_wait(event, parent, 0, |_, _| Ok(()))
+        let mut mine = None;
+        // 还没开始运行就记下，它一问就对得上
+        let r = self.publish_and_wait(event, parent, 0, |_, event| {
+            mine = tap.map(|t| self.approvals.tapped(event, t));
+            Ok(())
+        });
+        drop(mine);
+        r
     }
 }

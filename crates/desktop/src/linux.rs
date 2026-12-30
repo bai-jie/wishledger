@@ -604,6 +604,12 @@ pub fn open_folder(dir: &Path) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
+/// 用默认的浏览器打开。
+pub fn open_page(url: &str) -> Result<(), String> {
+    gtk::gio::AppInfo::launch_default_for_uri(url, gtk::gio::AppLaunchContext::NONE)
+        .map_err(|e| e.to_string())
+}
+
 /// 桌面设置的“下载”文件夹。
 pub fn downloads() -> Option<PathBuf> {
     gtk::glib::user_special_dir(gtk::glib::UserDirectory::Downloads)

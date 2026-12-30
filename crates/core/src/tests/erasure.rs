@@ -159,6 +159,14 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
         ),
         (
             "llm.ask",
+            json!({"use": "u", "instructions": "说明", "messages": [
+                {"role": "user", "text": mark("req-chat-user")}, {"role": "model", "text": big("req-chat-model")},
+                {"role": "user", "text": "接着说"}]}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "llm.ask",
             json!({"use": "u", "instructions": "说明", "images": [big("req-image"), mark("req-image-short")]}),
             String::new(),
             Failed,
@@ -246,7 +254,19 @@ impl World {
         w.looking(&f);
         w.commands();
         w.e.sys().wait_idle();
+        w.backing_up();
         w
+    }
+
+    /// 升级前的备份：里面什么都还在。
+    fn backing_up(&self) {
+        let data = &self.e.options.data_dir;
+        let to = data.join("before-upgrade");
+        fs::create_dir(&to).unwrap();
+        let c = rusqlite::Connection::open(data.join("ledger.db")).unwrap();
+        let to = to.join("ledger-24.db");
+        c.execute("VACUUM INTO ?1", [to.to_str().unwrap()]).unwrap();
+        assert!(!self.e.left(MARK).is_empty());
     }
 
     fn page(&self, path: &str, body: &str) {
@@ -298,6 +318,7 @@ impl World {
         self.e.file("a.txt", "x");
         f.says(&mark("req-answer"));
         f.says(&big("req-answer-big"));
+        f.says(&mark("req-chat-answer"));
         let all = steps();
         let todo: Vec<_> = all.iter().map(|(c, a, r, _)| json!([c, a, r])).collect();
         self.todo(
@@ -624,6 +645,7 @@ impl World {
                 ]
                 .into(),
                 label: m("label"),
+                tap: None,
             };
             if how == "refused" {
                 assert!(!e.fail(c).message.contains(MARK));
@@ -680,7 +702,7 @@ impl World {
             text: mark("wish-reply"),
         });
         e.sys().wait_idle();
-        assert_eq!(f.asked().len(), 7);
+        assert_eq!(f.asked().len(), 8);
         // 已经结束的不能再答复：命令里的话也算
         let r = Command::ReplyWish {
             wish: w.id,
@@ -806,17 +828,36 @@ impl World {
             title: mark("cmd-secret"),
             send_to: "example.com".into(),
             value: Some(SecretValue("v".repeat(20))),
+            address: false,
         };
         let Response::Secret(s) = e.run(secret) else {
             panic!()
         };
         e.run(Command::RemoveSecret { id: s.id });
+        // 整个网址都是密钥的：存进去的，和贴错了的
+        for (value, ok) in [
+            (format!("https://example.com/{}", mark("address")), true),
+            (format!("http://example.com/{}", mark("address-bad")), false),
+        ] {
+            let made = e.sys().execute(Command::SetSecret {
+                id: None,
+                title: mark("cmd-address"),
+                send_to: value.clone(),
+                value: Some(SecretValue(value)),
+                address: true,
+            });
+            assert_eq!(made.is_ok(), ok);
+            if let Ok(Response::Secret(s)) = made {
+                e.run(Command::RemoveSecret { id: s.id });
+            }
+        }
         e.fail(Command::SetPermission {
             app: "aa".into(),
             of: PermissionItem::from(format!("fs.list:~/{}", mark("cmd-switch")).as_str()),
             choice: Choice::Deny,
             seen: None,
             per_day: None,
+            active: false,
         });
         e.fail(Command::Trigger {
             app: mark("cmd-app") + " 不是名字",
@@ -1073,6 +1114,7 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-rule",
         "cmd-rule-note",
         "cmd-secret",
+        "cmd-address",
         "cmd-app",
         "cmd-package",
         "cmd-what",
@@ -1979,8 +2021,19 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
     e.enable(package("oo", 1, m, view));
     let agreed = e.records(RecordType::RunStart).pop().unwrap().body["agreed"].to_string();
     assert!(agreed.contains(&site), "{agreed}");
+    // 装好还没有启用，先选了启用后自动提交到哪里
+    let site = format!("{}.example.com", mark("staged-site"));
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}], "permissions": {"net.send": [site]}});
+    e.install(package("pp", 1, m, &actor("")));
+    super::switches::choose(e, "pp", &format!("net.send:{site}"), Choice::Allow);
+    let staged = e.sys().core().app("pp").unwrap().unwrap().pending.unwrap();
+    assert_eq!(staged.sends[0].sites, [site]);
     let left = w.left();
-    assert!(left.contains_key("req-kept") && left.contains_key("run-agreed"));
+    assert!(
+        left.contains_key("req-kept")
+            && left.contains_key("run-agreed")
+            && left.contains_key("staged-site")
+    );
     let Response::AppDataCleared(d) = e.run(Command::ClearAppData { app: "aa".into() }) else {
         panic!()
     };

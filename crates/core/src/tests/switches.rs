@@ -43,6 +43,7 @@ pub fn change(app: &str, key: &str, choice: Choice, seen: Option<String>) -> Com
         choice,
         seen,
         per_day: None,
+        active: false,
     }
 }
 
@@ -600,6 +601,7 @@ fn redirects_and_secrets_are_covered() {
         title: "测试".into(),
         send_to: "a.example.com".into(),
         value: Some(SecretValue("0123456789".into())),
+        address: false,
     };
     let Response::Secret(k) = e.run(secret) else {
         panic!()
@@ -717,6 +719,7 @@ fn a_key_in_a_later_redirect_is_not_followed_or_shown() {
         title: "测试".into(),
         send_to: "a.example.com".into(),
         value: Some(SecretValue("0123456789".into())),
+        address: false,
     };
     let Response::Secret(k) = e.run(secret) else {
         panic!()
@@ -1326,6 +1329,7 @@ fn a_new_key_or_a_renamed_use_must_be_looked_at_again() {
             title: title.into(),
             send_to: "a.example.com".into(),
             value: Some(SecretValue("0123456789".into())),
+            address: false,
         };
         let Response::Secret(k) = e.run(secret) else {
             panic!()
@@ -1493,7 +1497,7 @@ fn switches_do_not_outlive_the_app() {
             commands: vec![],
             note: String::new(),
         };
-        crate::approver::add_rule(tx, &spec, Some(&of), None)
+        crate::approver::add_rule(tx, &spec, Some((&of, &Default::default())))
     };
     core.leaving.lock().unwrap().insert("ls".into());
     let x = e.fail(change("ls", CHOSEN, Choice::Deny, None));

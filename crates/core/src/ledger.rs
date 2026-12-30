@@ -6,11 +6,11 @@
 
 use std::{
     collections::{BTreeMap, HashSet},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
 };
 
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -20,9 +20,8 @@ use crate::{
     types::{ErrorCode, RequestError, RequestResult},
 };
 
-/// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1；
-/// 目前没有需要保留的旧数据，所以只认这一版，其他的拒绝打开，不写转换。
-/// TODO：有真用户之前，要改成升级旧数据，见 `README.md` 开头的 TODO。
+/// 记录格式的版本，也是整个数据库的（`user_version`）。改了任何一种存下来的格式就加 1，
+/// 并在 `migrate/` 里写怎么从上一版升上来（没有要改的也写）；别处只认这一版。
 /// 12：规则的 `switch`（权限开关），计划里每一项的 `askers`。
 /// 13：`secrets.json` 写明怎么存，值可以是加密的。
 /// 14：应用保存的数据最后改的时间，`brought_data` 表（应用文件带来的数据）。
@@ -33,7 +32,10 @@ use crate::{
 /// 20：`from_files` 多记应用文件是哪种（分享、备份）。
 /// 21：例子的步骤里可以有 `canvas`。
 /// 24：规则的 `per_day`，`auto_sends` 等往网站提交的几张表。
-pub const FORMAT_VERSION: u32 = 24;
+/// 25：打开旧数据时会升级；设置表里记着升级前的备份。密钥可以是完整的网址，`apps` 的 `pending` 里有为它选的自动提交。
+/// 又有 `llm.ask` 的 `messages`、`stopped`，部件 `chat`。
+/// 外观多了材质、透明程度、底栏的样子等几项。清单和“允许”的规则可以有 `limits`。
+pub const FORMAT_VERSION: u32 = 25;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -288,6 +290,10 @@ CREATE TABLE IF NOT EXISTS sends(
 CREATE TABLE IF NOT EXISTS auto_sends(
   app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
+-- 清单写了一次运行最多提交几次的，一次一行；`origin` 是哪一次运行，和 `sends` 一样只留 30 天
+CREATE TABLE IF NOT EXISTS run_sends(
+  app TEXT NOT NULL, origin TEXT NOT NULL, item TEXT NOT NULL, request INTEGER NOT NULL,
+  time INTEGER NOT NULL, PRIMARY KEY(app, origin, item, request)) WITHOUT ROWID;
 -- 上次通知用户“自动提交得很多”是什么时候
 CREATE TABLE IF NOT EXISTS many_sends(app TEXT PRIMARY KEY, time INTEGER NOT NULL);
 -- 重新运行的事件、中断了的计划，原来是哪一次
@@ -407,6 +413,7 @@ pub(crate) fn delete_unused(tx: &Transaction, mut hashes: HashSet<String>) -> Db
 
 pub struct Store {
     conn: Mutex<Connection>,
+    backup_dir: PathBuf,
 }
 
 /// 坏的记录也返回，只是没有内容：一条坏记录不能让整个历史看不了。
@@ -709,9 +716,36 @@ pub fn append(tx: &Transaction, time: i64, r: NewRecord) -> DbResult<i64> {
     Ok(next)
 }
 
+/// 建好全部的表、索引和触发器，已经有的不动，并写上格式。新的数据和刚升级的都用它。
+pub(crate) fn build(tx: &Transaction) -> DbResult<()> {
+    tx.execute_batch(SCHEMA)?;
+    tx.execute_batch(&no_update_trigger())?;
+    tx.execute_batch(&format!(
+        "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
+        app_id("records").replace("records.", "")
+    ))?;
+    for (name, on, which) in [
+        ("agreed", "id".into(), agreed_commands("records")),
+        ("activated", app_id("records"), activations("records")),
+    ] {
+        tx.execute_batch(
+            &format!("CREATE INDEX IF NOT EXISTS records_{name} ON records({on}) WHERE {which}")
+                .replace("records.", ""),
+        )?;
+    }
+    tx.pragma_update(None, "user_version", FORMAT_VERSION)
+}
+
+/// 打不开、升级不了时给用户看的话。
+pub(crate) fn refused(why: impl Into<String>) -> rusqlite::Error {
+    let code = rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH);
+    rusqlite::Error::SqliteFailure(code, Some(why.into()))
+}
+
 impl Store {
-    pub fn open(path: &Path) -> DbResult<Self> {
-        let conn = Connection::open(path)?;
+    /// 旧格式的先升级；要升级时调用 `upgrading`。
+    pub fn open(path: &Path, upgrading: &dyn Fn()) -> DbResult<Self> {
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;
         // “开始”记录必须先落盘再执行
@@ -726,37 +760,21 @@ impl Store {
             |r| r.get(0),
         )?;
         if used && version != FORMAT_VERSION {
-            return Err(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_MISMATCH),
-                Some(format!(
-                    "它的格式是 {version}，这个版本的 wishledger 只认 {FORMAT_VERSION}，不转换旧数据；请换一个数据目录，或删掉旧的"
-                )),
-            ));
+            crate::migrate::run(&mut conn, path, version, upgrading)?;
         }
-        conn.execute_batch("BEGIN IMMEDIATE")?;
-        conn.execute_batch(SCHEMA)?;
-        conn.execute_batch(&no_update_trigger())?;
-        conn.execute_batch(&format!(
-            "CREATE INDEX IF NOT EXISTS records_app ON records({}, id) WHERE {LISTED}",
-            app_id("records").replace("records.", "")
-        ))?;
-        for (name, on, which) in [
-            ("agreed", "id".into(), agreed_commands("records")),
-            ("activated", app_id("records"), activations("records")),
-        ] {
-            conn.execute_batch(
-                &format!(
-                    "CREATE INDEX IF NOT EXISTS records_{name} ON records({on}) WHERE {which}"
-                )
-                .replace("records.", ""),
-            )?;
-        }
-        conn.execute_batch("COMMIT")?;
-        conn.pragma_update(None, "user_version", FORMAT_VERSION)?;
-        conn.execute("DELETE FROM flags", [])?;
+        let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        build(&tx)?;
+        tx.execute("DELETE FROM flags", [])?;
+        tx.commit()?;
         Ok(Self {
             conn: Mutex::new(conn),
+            backup_dir: crate::migrate::backup::dir(path),
         })
+    }
+
+    /// 升级前的备份放在哪个文件夹，不一定有。
+    pub(crate) fn backup_dir(&self) -> &Path {
+        &self.backup_dir
     }
 
     /// 在一个事务里执行。不要在里面等待任何东西。前面可能要排队：判断有没有到期用的时间在 `f` 里取，
@@ -923,14 +941,16 @@ impl Store {
         })
     }
 
-    /// 把 WAL 里的写回数据库并清空它：删掉的内容在里面还有旧的一份。
+    /// 用户删除了东西之后调用，抹掉别处旧的那一份：把 WAL 里的写回数据库并清空它；升级前的备份里
+    /// 不知道哪里还有，整份删掉，删不掉就出错。
     pub fn checkpoint(&self) -> DbResult<()> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
         if busy != 0 {
             eprintln!("账本正忙，刚删除的内容稍后才会从磁盘上抹掉");
         }
-        Ok(())
+        crate::migrate::backup::remove(&self.backup_dir)
+            .map_err(|e| refused(format!("已经从账本里删掉了，但{e}")))
     }
 
     /// 分开存的内容：几份、多少字节；以及整个账本文件的大小。

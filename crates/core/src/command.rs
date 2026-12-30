@@ -33,7 +33,7 @@ use crate::{
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
-    progress::{ExplainProgress, TrialProgress, WishProgress},
+    progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -48,6 +48,7 @@ use crate::{
     },
     unanswered::Unanswered,
     uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
+    updates::{About, Licenses},
     wish::{Wish, WishNotice, fix::FixCheck},
 };
 
@@ -81,6 +82,9 @@ pub enum Command {
         /// 往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次
         #[serde(default)]
         per_day: Option<PerDay>,
+        /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
+        #[serde(default)]
+        active: bool,
     },
     /// 看约定：交出去什么、拿回来什么、哪些不记账
     Contract {
@@ -280,6 +284,10 @@ pub enum Command {
         /// 按钮上的字，写进时间线
         #[serde(default)]
         label: String,
+        /// 界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。
+        /// 只在内存里，不给应用看
+        #[serde(default)]
+        tap: Option<String>,
     },
     /// 撤销一次运行里所有可撤销的操作
     UndoRun {
@@ -335,6 +343,9 @@ pub enum Command {
         /// 不写则保持原来的。记账时去掉
         #[serde(default)]
         value: Option<SecretValue>,
+        /// 新建时：值是完整的网址，网址本身就是密钥，如 webhook。已有的不能改
+        #[serde(default)]
+        address: bool,
     },
     RemoveSecret {
         id: String,
@@ -559,6 +570,20 @@ pub enum Command {
     ExplainProgress {
         app: String,
     },
+    /// 应用里的对话，模型的回答正写到哪里；没有在进行则为空。
+    /// `request`、`from`：上次拿到的 `request` 和 `next`，只给后面新写的
+    ChatProgress {
+        app: String,
+        #[serde(default)]
+        request: Option<i64>,
+        #[serde(default)]
+        from: usize,
+    },
+    /// 停止应用里正在进行的一次回答。已经答完了就什么也不做
+    StopChat {
+        app: String,
+        request: i64,
+    },
     /// 一次提问正在进行的试问
     TrialProgress {
         request: i64,
@@ -621,6 +646,18 @@ pub enum Command {
     Storage {},
     /// 数据存在哪、占多大，和不在那里的还有什么
     DataPlace {},
+    /// 现在就删掉升级数据之前的备份
+    DeleteUpgradeBackup {},
+    /// 这是哪一版、有没有新的（上次看到的，不联网）
+    About {},
+    /// 编译在程序里的许可证
+    Licenses {},
+    /// 现在联网看一次有没有新的试用版。只看，不下载
+    CheckUpdates {},
+    /// 要不要每天自动看一次
+    SetDailyUpdates {
+        on: bool,
+    },
     /// 大块内容多少天后自动清理、一共最多多少 MB；不写表示不按它清理。马上按新的清理一次
     SetContentRetention {
         #[serde(default)]
@@ -734,6 +771,7 @@ impl Command {
                 | RemoveRule { .. }
                 | AskInstead { .. }
                 | EndWholeRun { .. }
+                | StopChat { .. }
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
@@ -759,7 +797,9 @@ impl Command {
                 | Explain { .. }
                 | Rollback { .. }
                 | SetContentRetention { .. }
+                | SetDailyUpdates { .. }
                 | SetRecordInput { .. }
+                | DeleteUpgradeBackup {}
                 | DeleteContents { .. }
                 | DeleteHistory { .. }
                 | WishLook { .. }
@@ -1089,6 +1129,7 @@ pub enum Response {
     Wishes(Vec<Wish>),
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
+    ChatProgress(Option<Box<ChatProgress>>),
     TrialProgress(Vec<TrialProgress>),
     FixCheck(Box<FixCheck>),
     VersionChanges {
@@ -1123,6 +1164,8 @@ pub enum Response {
     Home(Home),
     Storage(StorageInfo),
     DataPlace(DataPlace),
+    About(About),
+    Licenses(Licenses),
     AutoAllowed(AutoAllowed),
     WishCalls(Vec<WishCallContent>),
     /// 会删掉的，什么也没有改

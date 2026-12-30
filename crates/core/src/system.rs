@@ -43,14 +43,17 @@ use crate::{
     review::{PermissionReview, trigger_texts},
     runs::{RunKind, RunStart, end_record},
     sandbox::{self, Stop},
+    secrets,
     secrets::HIDDEN,
     sends,
+    switches::apply_staged,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
     types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
     ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
+    updates,
     wish::fix::FixRequest,
 };
 
@@ -155,7 +158,7 @@ impl System {
         &self.core.options
     }
 
-    /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容。
+    /// 常驻进程每秒调用一次：发出到期的定时事件，每小时清理一次过期内容、看看该不该检查更新。
     pub fn tick(&self) -> CommandResult<()> {
         self.core.check_clock()?;
         self.core.tick()?;
@@ -164,6 +167,7 @@ impl System {
         let hour = (self.core.now() / 3_600_000) as u64;
         if self.last_purge.swap(hour, Ordering::Relaxed) != hour {
             self.core.purge()?;
+            self.core.check_updates_daily()?;
         }
         Ok(())
     }
@@ -269,11 +273,29 @@ impl System {
             Command::RemoveAppData { keys, .. } => body["keys"] = json!(keys.len()),
             // 在事件的记录里
             Command::AppAct { .. } => {
-                for k in ["action", "data", "values", "label"] {
+                for k in ["action", "data", "values", "label", "tap"] {
                     body.as_object_mut().map(|o| o.shift_remove(k));
                 }
             }
-            Command::SetSecret { value: Some(_), .. } => body["value"] = json!(HIDDEN),
+            Command::SetSecret {
+                id,
+                title,
+                send_to,
+                value,
+                ..
+            } => {
+                if id.as_ref().is_some_and(|i| i.contains("://")) {
+                    body["id"] = json!(HIDDEN);
+                }
+                if value.is_some() {
+                    body["value"] = json!(HIDDEN);
+                }
+                // 完整的网址可能贴错了地方；存不进去，也不能留在账本里
+                body["send_to"] = json!(secrets::site(send_to));
+                if title.contains("://") {
+                    body["title"] = json!(HIDDEN);
+                }
+            }
             Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
@@ -320,11 +342,15 @@ impl System {
                 choice,
                 seen,
                 per_day,
+                active,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref(), per_day)?;
+                c.set_permission(&app, &of, choice, seen.as_deref(), per_day, active)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
+                }
+                if active {
+                    return self.perform(Command::Permissions { app, active }, parent);
                 }
                 Response::Permissions(c.permissions(&app)?.0)
             }
@@ -442,13 +468,14 @@ impl System {
                 data,
                 values,
                 label,
+                tap,
             } => {
                 let a = UiAction {
                     name: action,
                     data,
                     values,
                 };
-                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, parent)?))
+                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, tap, parent)?))
             }
             Command::UndoRun { run } => Response::Executed(c.undo(run, None, parent)?),
             Command::UndoRequest { request } => {
@@ -479,7 +506,7 @@ impl System {
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
-                let id = c.store.tx(|tx| add_rule(tx, &rule, None, None))?;
+                let id = c.store.tx(|tx| add_rule(tx, &rule, None))?;
                 Response::RuleAdded {
                     notice,
                     rule: Rule {
@@ -487,6 +514,7 @@ impl System {
                         spec: rule,
                         switch: None,
                         per_day: None,
+                        limits: None,
                     },
                 }
             }
@@ -571,7 +599,8 @@ impl System {
                 title,
                 send_to,
                 value,
-            } => Response::Secret(c.set_secret(id, title, &send_to, value)?),
+                address,
+            } => Response::Secret(c.set_secret(id, title, &send_to, value, address)?),
             Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
             Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
             Command::MoveSecrets { to, leave_locked } => {
@@ -685,6 +714,13 @@ impl System {
             Command::ExplainProgress { app } => {
                 Response::ExplainProgress(c.explain_progress(&app).map(Box::new))
             }
+            Command::ChatProgress { app, request, from } => {
+                Response::ChatProgress(c.chat_progress(&app, request, from).map(Box::new))
+            }
+            Command::StopChat { app, request } => {
+                c.stop_chat(&app, request);
+                Response::Done
+            }
             Command::TrialProgress { request } => {
                 Response::TrialProgress(c.trial_progress(request))
             }
@@ -748,6 +784,14 @@ impl System {
             Command::Opened { app } => Response::Home(c.note_opened(&app)?),
             Command::Storage {} => Response::Storage(c.storage()?),
             Command::DataPlace {} => Response::DataPlace(c.data_place()?),
+            Command::DeleteUpgradeBackup {} => {
+                crate::migrate::backup::remove(c.store.backup_dir())?;
+                Response::Done
+            }
+            Command::About {} => Response::About(c.about()?),
+            Command::Licenses {} => Response::Licenses(updates::licenses()),
+            Command::CheckUpdates {} => Response::About(c.check_updates()?),
+            Command::SetDailyUpdates { on } => Response::About(c.set_daily_updates(on)?),
             Command::SetContentRetention { days, max_mb } => {
                 Response::Storage(c.set_retention(days, max_mb)?)
             }
@@ -1025,6 +1069,7 @@ impl Core {
                 a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
                     config,
                     confirmed: None,
+                    sends: vec![],
                 });
                 Ok(())
             })?;
@@ -1522,7 +1567,8 @@ impl Core {
         let app = loaded.id();
         let was_running = a.enabled && a.paused.is_none();
         a.active = Some(loaded.config.clone());
-        a.pending = None;
+        let staged = a.pending.take().filter(|p| p.config == loaded.config);
+        apply_staged(tx, app, staged.map(|p| p.sends).unwrap_or_default())?;
         a.enabled = true;
         a.paused = None;
         a.failures = 0;
@@ -1605,6 +1651,7 @@ impl Core {
             instructions: "用一句话介绍你自己。",
             content: None,
             images: &[],
+            messages: &[],
             untrusted: true,
             schema: None,
             fix: true,
@@ -1657,10 +1704,9 @@ impl Core {
                 .settings
                 .get(&k)
                 .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
-            check_setting(&k, spec, &v).map_err(invalid)?;
+            check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
             if spec.kind == SettingKind::Secret && !v.is_empty() {
-                self.check_secret(&v, spec.send_to.as_deref().unwrap_or_default())?
-                    .map_err(invalid)?;
+                self.check_setting_secret(&v, spec)?.map_err(invalid)?;
             }
             if !v.is_empty() && p.manifest.chosen_folders().contains(&k.as_str()) {
                 v = self.choose_folder(&v).map_err(invalid)?;
@@ -1675,9 +1721,14 @@ impl Core {
             .effective_permissions(&config.settings, true)
             .map_err(invalid)?;
         self.update_app(app, |_, a| {
-            let confirmed = a.pending.as_ref().and_then(|p| p.confirmed.clone());
-            a.pending =
-                (a.active.as_ref() != Some(&config)).then_some(Pending { config, confirmed });
+            let (confirmed, sends) = (a.pending.take())
+                .map(|p| (p.confirmed, p.sends))
+                .unwrap_or_default();
+            a.pending = (a.active.as_ref() != Some(&config)).then_some(Pending {
+                config,
+                confirmed,
+                sends,
+            });
             Ok(())
         })?;
         Ok(())
@@ -2051,6 +2102,7 @@ impl Core {
                 .map_err(RequestError::failed)?;
         let approve = |_, _| Ok(());
         let cx = Cx {
+            chat: None,
             core: self,
             app_id: &o.app_id,
             app: None,
@@ -2061,6 +2113,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            in_run: None,
             sending: None,
             read: &OnceLock::new(),
             session: None,
@@ -2273,6 +2326,7 @@ impl Core {
             a.pending = Some(Pending {
                 config,
                 confirmed: None,
+                sends: vec![],
             });
             Ok(())
         })?;

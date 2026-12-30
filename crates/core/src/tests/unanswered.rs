@@ -20,7 +20,7 @@ fn away() -> (Env, Arc<AtomicBool>) {
     (e, here)
 }
 
-fn list(e: &Env) -> Vec<Unanswered> {
+pub fn list(e: &Env) -> Vec<Unanswered> {
     match e.run(Command::Unanswered {}) {
         Response::Unanswered(v) => v,
         r => panic!("{r:?}"),

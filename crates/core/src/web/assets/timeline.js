@@ -340,9 +340,11 @@ function undone(r, e) {
 function operation(o, e, undo, erase, only) {
   const r = o.reply ?? {};
   const fine = o.status === "succeeded";
-  const state = o.undone_by ? ["已撤销", "off"] : operationStatus[o.status];
+  // 应用先看看文件夹在不在，常常接着就新建它
+  const absent = o.capability === "fs.list" && o.code === "not_found";
+  const state = o.undone_by ? ["已撤销", "off"] : absent ? ["没有这个文件夹", "off"] : operationStatus[o.status];
   const command = !o.erased && o.capability === "cmd.run" && typeof o.args?.command === "string" && o.args.command;
-  const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !["succeeded", "in_progress"].includes(o.status) },
+  const step = (...more) => h("li", {}, h("details", { class: "step", open: only || !(absent || ["succeeded", "in_progress"].includes(o.status)) },
     h("summary", {}, h("span", { class: "step-main" }, o.erased ? ERASED : exact(command ? command.split("\n")[0].slice(0, 120) : o.summary)),
       h("span", { class: "step-kind" }, capability(o.capability), r.not_drawn && "，没画全", o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
       (!fine || o.undone_by) && status(state)),
@@ -350,7 +352,7 @@ function operation(o, e, undo, erase, only) {
   const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
   if (o.erased) return step(h("dl", { class: "facts" }, why, used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   return step(
-    o.error && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
+    o.error && !absent && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
     o.contract && h("p", { class: "hint" }, o.contract.ours ? "wishledger 定的约定：" : "应用自己定的约定，它自己说是：",
       u(o.contract.title ?? "（内容已删除）"), o.contract.handled_by && ["，交给了 ", u(o.contract.handled_by)]),
     command && block(command, { max: 40 }),
@@ -415,9 +417,11 @@ function question(o) {
   const text = (name, value) => typeof value === "string" && value && part(name, block(value, { max: 60 }));
   const answer = o.reply?.text ?? (o.reply?.json ? JSON.stringify(o.reply.json, null, 2) : "");
   const images = Array.isArray(o.args?.images) ? o.args.images : [];
-  return [text("模型的回答", answer),
+  return [text(o.reply?.stopped ? "模型的回答，你点了停止，只有写出的部分" : "模型的回答", answer),
     o.input_recorded
-      ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content)]
+      ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content),
+        Array.isArray(o.args?.messages) && part(`发给模型的对话：${o.args.messages.length} 条，全部由应用给出`,
+          o.args.messages.map((m) => [h("p", { class: "hint" }, m.role === "user" ? "用户说" : "模型说"), block(String(m.text), { max: 20 })]))]
       : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
         h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
     images.length > 0 && part(`发给模型的图片：${images.length} 张`,

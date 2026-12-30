@@ -32,6 +32,8 @@ use crate::{
 mod app_file;
 /// 不问就会做的，都列得到；收回以后马上会问。
 mod auto_allowed;
+/// 应用里的对话。
+mod chat;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
@@ -54,6 +56,8 @@ mod history;
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
+/// 旧格式的数据升上来。
+pub(crate) mod migrate;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 #[cfg(target_os = "linux")]
@@ -65,6 +69,7 @@ mod one_step;
 mod pdf;
 #[path = "tests/pictures.rs"]
 mod pictures;
+mod updates;
 
 mod providers;
 mod remind;
@@ -745,6 +750,7 @@ fn samples_pass_their_examples() {
     let e = Env::new();
     for s in [
         "tidy-downloads",
+        "chat",
         "page-watch",
         "page-digest",
         "expense",
@@ -763,7 +769,7 @@ fn samples_pass_their_examples() {
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" => 1,
+            "page-watch" | "page-digest" | "chat" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
@@ -1677,6 +1683,9 @@ fn crash_child() {
     // 故意的崩溃，不要在系统里留下转储和记录
     crate::core_dump::forbid().unwrap();
     let (root, point) = spec.split_once('|').unwrap();
+    if let Some(step) = point.strip_prefix("migrate:") {
+        *crate::migrate::tests::CRASH.lock().unwrap() = Some(step.into());
+    }
     let mut o = options(Path::new(root));
     o.can_answer = true;
     let s = System::open(o).unwrap();

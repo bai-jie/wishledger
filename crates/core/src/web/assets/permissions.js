@@ -10,6 +10,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** “读取网页：example.com”。 */
 const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? h("span", { class: "hint" }, "（设置还没有填）") : null];
 
+/** 往网站提交的：能提交什么。写死的内容很长，全文收起来。 */
+export const whole = (text) => text && h("details", { class: "inner" }, h("summary", {}, "看全文"), block(text, { max: 200 }));
+const canSend = (e) => (e.can_send ?? []).map((x) => h("p", { class: "hint" }, u(x)));
+
 const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
 
 /** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
@@ -35,7 +39,7 @@ export const limit = (n) => (n.most === null ? "自动提交不限次数" : `24 
 export const limited = (n) => n && `，${limit(n)}`;
 
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
-async function set(app, of, choice, e) {
+async function set(app, of, choice, e, active = false) {
   let most;
   if (choice === "allow" && e && (e.choice !== "allow" || e.auto)) {
     // 本来就不是“允许”的，谈不上放回
@@ -48,7 +52,7 @@ async function set(app, of, choice, e) {
         h("p", {}, named(e), now ? "。" : ["，现在是“", choices[e.choice][0], `”。${back}以后，它能直接做，不再问你。`]),
         times?.element,
         other(e),
-        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x)))),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x))), whole(e.send_full)),
       ],
       ok: now ? "保存" : `${back}“允许”`,
       danger: !now && back === "改成",
@@ -56,7 +60,7 @@ async function set(app, of, choice, e) {
     });
     if (!yes) return null;
   }
-  return run("set_permission", { app, of, choice, ...(e?.seen ? { seen: e.seen } : {}), ...(most ? { per_day: most } : {}) });
+  return run("set_permission", { app, of, choice, active, ...(e?.seen ? { seen: e.seen } : {}), ...(most ? { per_day: most } : {}) });
 }
 
 /** 规则页的“改回允许”：先找到它现在是哪一条，好说清楚会放开什么。 */
@@ -64,13 +68,13 @@ export async function openAgain(app, of) {
   for (const active of [false, true]) {
     const r = await run("permissions", { app, active }).catch(() => null);
     const e = r?.items.find((x) => same(x.of, of));
-    if (e) return set(app, of, "allow", e);
+    if (e) return set(app, of, "allow", e, active);
   }
   return set(app, of, "allow");
 }
 
-/** 每一条权限和它的三档。`changed` 收到改过以后的权限。 */
-function entries(r, changed) {
+/** 每一条权限和它的三档。`changed` 收到改过以后的权限；`active`：看的是正在用的版本。 */
+function entries(r, changed, active = false) {
   if (r.items.length === 0) return h("p", {}, r.pure ? "没有任何权限：拿不到你的文件，不能联网，也留不下内容。" : "没有申请任何权限。");
   let before;
   return h("ul", { class: "rows permissions" }, r.items.map((e) => {
@@ -83,7 +87,7 @@ function entries(r, changed) {
         pick.disabled = true;
         fill(problem);
         try {
-          const now = await set(r.app, e.of, pick.value, e);
+          const now = await set(r.app, e.of, pick.value, e, active);
           if (now) return await changed(now, e.key);
           pick.value = e.choice;
         } catch (x) {
@@ -108,11 +112,12 @@ function entries(r, changed) {
           : h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
         e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
+        !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
         !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
-        e.auto && e.choice === "allow" && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
+        e.auto && e.choice === "allow" && !r.asked_below && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
           action("改次数", async () => {
-            const now = await set(r.app, e.of, "allow", e);
+            const now = await set(r.app, e.of, "allow", e, active);
             if (now) await changed(now, e.key);
           }, { class: "link", "aria-label": `改次数：${e.title}${e.scope ? `：${e.scope}` : ""}` })),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
@@ -120,6 +125,58 @@ function entries(r, changed) {
         problem),
       pick || tag(choices.allow));
   }));
+}
+
+/**
+ * 启用前：会自己运行的应用往网站提交时，先问还是自动。和权限里的开关是同一个，只为待启用的版本选，启用了才生效。
+ * `ready()`：填的次数存好了没有，没填好时返回 false。
+ */
+export function sending(r, changed) {
+  const all = r.runs_alone ? r.items.filter((e) => e.auto && e.scope && e.choice !== "deny") : [];
+  let saving = Promise.resolve(true);
+  const ready = () => saving;
+  if (all.length === 0) return { element: null, ready };
+  // 次数在这里改，上面那一条不再写
+  r.asked_below = true;
+  const one = (e) => {
+    const auto = e.choice === "allow";
+    const problem = h("p", { class: "error-text", role: "alert" });
+    const save = (choice, per_day) => {
+      const before = saving;
+      saving = before.then(async () => {
+        fill(problem);
+        try {
+          // 只改次数的先不重画：正要点“同意”的按钮不能换掉
+          const now = await run("set_permission", { app: r.app, of: e.of, choice, ...(e.seen ? { seen: e.seen } : {}), ...(per_day ? { per_day } : {}) });
+          if (choice !== e.choice) await changed(now, e.key);
+          return true;
+        } catch (x) {
+          if (x.code === "stale") {
+            toast(message(x));
+            await changed(null, e.key);
+          } else fill(problem, message(x));
+          return false;
+        }
+      });
+    };
+    const times = perDay(e.auto);
+    times.element.addEventListener("change", () => {
+      const n = times.value();
+      if (n) save("allow", n);
+      else saving = Promise.resolve(false);
+    });
+    const pick = (choice, ...text) => h("label", { class: "check" }, h("input", {
+      type: "radio", name: `sending ${e.key}`, value: choice, checked: (choice === "allow") === auto, onchange: () => save(choice),
+    }), h("span", {}, text));
+    return h("fieldset", { class: "how-long sending" }, h("legend", {}, "往 ", exact(e.scope.split("（")[0]), " 提交内容"),
+      e.can_send.map((x) => h("p", {}, u(x))), whole(e.send_full),
+      pick("ask", "每次问我（你不在时会等着，不会发）"),
+      pick("allow", "自动提交，不问我"),
+      auto && h("div", { class: "risk" }, h("p", {}, "以后的内容不会先给你看，发出去收不回。"), times.element),
+      problem);
+  };
+  return { element: h("section", { class: "sendings" }, h("h2", {}, "它自己运行时，要提交的内容先问你吗？"), all.map(one),
+    h("p", { class: "hint" }, "启用以后才生效，随时能在它的权限里改。")), ready };
 }
 
 /** “注意”：按清单算；因为收紧了，现在走不通的写明。 */
@@ -221,7 +278,7 @@ export function abilities(r, info, redraw, when = true) {
         if (!event.target.open) return opened.delete(info.app);
         opened.add(info.app);
         try {
-          fill(using, entries(await run("permissions", { app: info.app, active: true }), (_, at) => changed(null, at)));
+          fill(using, entries(await run("permissions", { app: info.app, active: true }), (_, at) => changed(null, at), true));
         } catch (e) {
           fill(using, h("p", { class: "error-text" }, message(e)));
         }

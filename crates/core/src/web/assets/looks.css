@@ -8,6 +8,61 @@ body[data-edge="glow"][data-lit] .page .app-card { box-shadow: 0 0 0 1px var(--h
 body[data-density="compact"] .row { min-height: 48px; }
 body[data-density="roomy"] .row { min-height: 64px; }
 
+/* 材质：色块。没有影子，按钮用主题色的浅底 */
+body[data-material="tonal"], .sketch[data-material="tonal"] { --shadow: 0 0 #0000; }
+body:is([data-material="tonal"], [data-material="glass"]) .app-ui { --fill-2: light-dark(color-mix(in srgb, var(--ink) 9%, transparent), color-mix(in srgb, var(--ink) 16%, transparent)); }
+body[data-material="tonal"] { --button: var(--accent-soft); --button-in: var(--accent-soft); }
+/* 玻璃：深色时影子看不出来，卡片里外的按钮都亮一层 */
+@supports (color: light-dark(#fff, #000)) {
+  body[data-material="glass"] { --button: light-dark(var(--surface), color-mix(in srgb, var(--ink) 15%, var(--surface))); --button-in: light-dark(var(--sunken), color-mix(in srgb, var(--ink) 15%, var(--surface))); }
+}
+.guard, dialog:not(.ui-sheet), .sketch { --button: initial; --button-in: initial; }
+body[data-material="tonal"] .ask-box { background: var(--surface); }
+
+/* 标题：大而粗 */
+body[data-titles="large"] { --text-title: calc(var(--font) * 2); }
+body[data-titles="large"] :is(h1, h2):not(.guard *, dialog *, .app-bar *) { font-weight: 700; }
+
+/* 列表：一行一块，外角大、里角小 */
+body[data-lists="apart"] .rows:not(:is(.steps, .result, .card, .rows, .trial-form, .materials, .folds, .guard, dialog) .rows) {
+  display: grid; gap: 3px; padding: 0; background: none !important; box-shadow: none !important; border-radius: 0;
+  & > :is(li, details) { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); min-width: 0; }
+  & > details[open] > summary { margin-left: 0; }
+  & > :is(li, details):first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+  & > :is(li, details):last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
+}
+@media (min-width: 1160px) { body[data-lists="apart"] .app-rows.app-rows > li { border-radius: var(--radius-m) !important; } }
+
+/* 应用的列表、动态也一样；已经在卡片、弹出的面板里的不再分 */
+body[data-lists="apart"] :is(.ui-list:not(:is(.ui-card, .ui-sheet, .guard, dialog) .ui-list), .timeline) {
+  display: grid; gap: 3px; padding: 0; background: none; box-shadow: none; border-radius: 0;
+  & > li { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); margin: 0; min-width: 0; }
+  & > li:first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+  & > li:last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
+  & > li::before { content: none; }
+  & > li > .detail { background: var(--sunken); }
+}
+
+/* 选中的：图标和字用主题色，或只在图标后面垫一块 */
+body[data-selected="tint"] { --picked: var(--accent); }
+body[data-selected="tint"] #nav a[aria-current] { color: var(--accent); }
+body[data-selected="pill"] #nav a[aria-current] { color: var(--ink); }
+/* 应用里选中的一页、一类，也照这里 */
+body[data-selected="pill"] .app-ui .ui-pills button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--accent-soft); }
+body[data-selected="tint"] .app-ui .ui-pills button:is([aria-selected="true"], [aria-pressed="true"]) { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+@media (min-width: 761px) { body[data-selected="pill"] #nav a[aria-current]:not(.nav-ask) { background: var(--accent-soft); box-shadow: none; border-radius: 99px; } }
+@media (max-width: 760px) {
+  body[data-selected="pill"] #nav a { background: none; isolation: isolate; gap: var(--s1); }
+  body[data-selected="pill"] #nav a[aria-current] .icon { color: var(--accent); }
+  body[data-selected="pill"] #nav a[aria-current]::before { content: ""; position: absolute; z-index: -1; left: calc(50% - 28px); top: 2px; width: 56px; height: 32px; border-radius: 16px; background: var(--accent-soft); }
+  body[data-selected="pill"] #nav .nav-main a { align-content: start; padding-top: calc(var(--s2) - 1px); min-height: 56px; }
+  /* 底栏贴着底边，和屏幕一样宽 */
+  body[data-bar="dock"] #nav { left: 0; right: 0; bottom: 0; max-width: none; translate: none; transform: none; }
+  body[data-bar="dock"] #nav .nav-main { --bar-round: 0; justify-content: space-around; padding: var(--s1) var(--s2) calc(var(--s1) + var(--safe-bottom)); box-shadow: 0 -.5px 0 var(--edge); }
+  body[data-bar="dock"] #nav .nav-main > li { flex: 1; display: grid; }
+  body[data-bar="dock"][data-tab] { --bar: 60px; }
+}
+
 /* 预览、试用时的一条 */
 #look-bar {
   position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); z-index: 6; width: max-content; max-width: calc(100vw - 24px);
@@ -97,6 +152,13 @@ body:has(#look-bar) #notice { bottom: 100px; }
 .sk-nav { display: flex; justify-content: space-around; margin: 0 calc(9 * var(--k)) calc(7 * var(--k)); padding: calc(5 * var(--k)); border-radius: min(var(--radius), calc(9 * var(--k))); background: var(--surface); box-shadow: 0 0 0 .5px var(--line-strong); }
 .sk-nav i { width: calc(8 * var(--k)); height: calc(8 * var(--k)); border-radius: 50%; background: var(--line-strong); }
 .sk-nav .on { background: var(--primary); }
+.sketch[data-material="glass"] .sk-nav { background: color-mix(in srgb, var(--surface) 55%, transparent); box-shadow: 0 0 0 .5px #0000004d, inset 0 1px 0 #ffffffb0; }
+.sketch[data-material="tonal"] :is(.sk-ask, .sk-app, .sk-nav) { box-shadow: none; background: var(--surface); }
+.sketch[data-selected] .sk-nav .on { background: var(--accent); }
+.sketch[data-selected="fill"] .sk-nav .on { background: var(--primary); }
+.sketch[data-selected="pill"] .sk-nav .on { box-shadow: 0 0 0 calc(3 * var(--k)) var(--accent-soft); }
+.sketch[data-bar="dock"] .sk-nav { margin: 0; border-radius: 0; }
+.sketch[data-lists="apart"] .sk-rows { gap: 2px; }
 
 @media (max-width: 760px) {
   #look-bar { bottom: calc(14px + var(--bar) + var(--safe-bottom)); width: calc(100vw - 24px); }
