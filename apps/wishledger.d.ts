@@ -470,7 +470,7 @@ type View = {
   action: Action;
   icon?: Icon | null;
   style?: ButtonStyle | null;
-} | /** 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。 里面和各处的 `detail` 里都不能再放 `popup`、写了 `detail` 的条目和 `canvas` */ {
+} | /** 一个按钮，点了弹出一块内容，如填一条新记录的表单；提交成功后自己关上。 里面和各处的 `detail` 里都不能再放 `popup`、`canvas`，列表不能写 `detail`、`quick`、`reorder`，按钮写进条目的 `children` */ {
   type: "popup";
   label: string;
   icon?: Icon | null;
