@@ -1445,6 +1445,8 @@ async function phoneMoves() {
   await at("正在换到许愿", () => document.documentElement.dataset.go === "side" && !!document.querySelector("#main > .page-wish"));
   await p.touchscreen.tap(...await middle("timeline"));
   await at("动画里点到了动态", () => location.hash === "#/timeline" && !!document.querySelector("#main > .page-timeline"));
+  await p.touchscreen.tap(...await middle("apps"));
+  await at("动画里点到了应用，也是淡入，不是往回退", () => location.hash === "#/apps" && !!document.querySelector("#main > .page-apps") && document.documentElement.dataset.go === "side");
   await p.evaluate(() => { document.adoptedStyleSheets = []; });
   await still();
   await went();
@@ -1680,6 +1682,18 @@ async function phoneBack() {
   await p.$eval(".page-explain a.back", (e) => e.click());
   await on(APPS, "#/app/expense");
   await p.evaluate(async () => (await import("/moves.js")).replace("#/open/expense"));
+  await on(APPS, "#/open/expense");
+  await back(APPS);
+  // 从应用的界面往回拖：露出的首页和回去以后的一样，松手后不跳一下
+  const tops = (box) => p.$$eval(`${box} .page-apps > *`, (all) => all.filter((e) => e.offsetHeight > 0).map((e) => Math.round(e.offsetTop - all[0].offsetTop)));
+  const before = await tops("#main >");
+  await to("#/open/expense");
+  await on(APPS, "#/open/expense");
+  await says({ back: "start", left: true });
+  await says({ back: "move", progress: 0.5, left: true });
+  await until("露出首页", () => p.evaluate(() => !!document.querySelector("#behind .page-apps")));
+  assert.deepEqual(await tops("#behind"), before, "露出的首页");
+  await says({ back: "cancel" });
   await on(APPS, "#/open/expense");
   await back(APPS);
   // 点了通知：回它的上一层

@@ -186,7 +186,7 @@
   body[data-under] #nav { z-index: 0; }
   /* 安卓版的键盘弹出时，剩下的地方留给正在填的 */
   [data-keyboard] #nav { display: none; }
-  body[data-page="open"] .page { padding-bottom: calc(var(--s3) + var(--safe-bottom)); gap: var(--s2); }
+  .page.page-open { padding-bottom: calc(var(--s3) + var(--safe-bottom)); gap: var(--s2); }
   .page-open > .app-head-stick { margin: calc(var(--s3) * -1 - var(--safe-top)) calc(var(--s4) * -1) 0; padding: calc(var(--s2) + var(--safe-top)) var(--s4) var(--s2); }
   body[data-page="open"]::before { content: none; }
   body[data-page="open"] .ui-result { bottom: calc(12px + var(--safe-bottom)); }

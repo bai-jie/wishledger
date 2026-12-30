@@ -117,7 +117,25 @@ export function droplet(parent, look = LOOK) {
   define(svg("linearGradient", { id: "glass-light", x1: 0, y1: 0, x2: .35, y2: 1 },
     ...[[0, .95], [.45, .3], [.6, .3], [1, .85]].map(([offset, o]) => svg("stop", { offset, "stop-color": "#fff", "stop-opacity": o }))));
   const glass = lens("drop", { ...look, blur: 0 });
-  let size = [1, 1], row = [1, 1], bent = false, round = 1, bending;
+  let size = [1, 1], row = [1, 1], bent = false, round = 1, bending, warm = false;
+  const lifted = (n) => { for (const e of [drop, shade, rim]) e.style.setProperty("--lift", n); };
+  /** 第一次弯折、画边和影子要准备很久，慢的机器上半秒多，第一下点底栏时画面会停住。
+      所以先悄悄画两帧，淡得看不出来。 */
+  function ready() {
+    if (warm) return;
+    warm = true;
+    setTimeout(() => {
+      if (bending || !bent) return;
+      glass.strength(.05);
+      glass.on(drop);
+      lifted(.01);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (bending) return;
+        drop.style.backdropFilter = "";
+        lifted(0);
+      }));
+    }, 300);
+  }
   return {
     /** 图标换了：重新放上（`parent` 可能清空过），再抄一份。 */
     renew(now) {
@@ -133,7 +151,7 @@ export function droplet(parent, look = LOOK) {
       bent = bend;
       round = curve;
       for (const [e, [w, h]] of [[drop, own], [shade, own], [lit, whole]]) { e.style.width = `${w}px`; e.style.height = `${h}px`; }
-      if (bend) glass.size(...own);
+      if (bend) glass.size(...own).then(ready);
     },
     /** 只换要不要弯折，大小不变；滚得快时先关掉。 */
     bend(on) { bent = on; glass.on(drop, on); },
@@ -154,7 +172,7 @@ export function droplet(parent, look = LOOK) {
       const path = (by) => `M${outline(wide - by * 2, tall - by * 2, lean, round).map(([a, b]) => `${px(a)} ${px(b)}`).join("L")}Z`;
       dark.setAttribute("d", path(1.2));
       line.setAttribute("d", path(.9));
-      for (const e of [drop, shade, rim]) e.style.setProperty("--lift", on.toFixed(3));
+      lifted(on.toFixed(3));
       const now = bent && on > .02;
       if (now) glass.strength(on);
       if (now !== bending) {
