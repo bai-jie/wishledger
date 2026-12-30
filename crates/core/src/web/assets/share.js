@@ -2,7 +2,7 @@
 
 import { importApp, inspectApp, onPhone, run } from "/api.js";
 import { armed } from "/apps.js";
-import { action, block, button, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
+import { action, block, button, confirm, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
 import { tile } from "/icons.js";
 import { replace } from "/moves.js";
 import { hand, store } from "/phone.js";
@@ -140,9 +140,9 @@ let typed = [];
 document.addEventListener("input", (e) => {
   if (e.target.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=file])") && !typed.includes(e.target)) typed.push(e.target);
 }, true);
-const busy = () => {
+const writing = () => {
   typed = typed.filter((e) => e.isConnected);
-  return document.querySelector("dialog[open], form[data-changed]") || typed.some((e) => e.value !== "");
+  return document.querySelector("form[data-changed]") || typed.some((e) => e.value !== "");
 };
 
 /** 先留着，等页面能显示了再看。 */
@@ -154,10 +154,26 @@ function look(got) {
   else location.hash = "#/received";
 }
 
+/** 弹出来问的时候又交来了别的：答应的话，看最后来的那个。 */
+let latest;
+
 /** 外面交来的，用户正在做别的就先问，不换掉他的页面。`what`：说收到了什么；`go`：去看。 */
-export function offer(what, go) {
+export async function offer(what, go) {
   document.getElementById("incoming")?.remove();
-  if (!busy()) return go();
+  const open = () => [...document.querySelectorAll("dialog[open]")];
+  if (open().length > 0) {
+    // 开着弹出的面板时，压在它下面的看不清、也点不到，所以也弹出来
+    const asked = latest;
+    latest = go;
+    if (asked) return;
+    const yes = await confirm({ title: what, body: writing() ? "正在填的还没有提交，现在去看就没有了。" : "现在开着的这个会关上。", ok: "看一看" });
+    const to = latest;
+    latest = undefined;
+    if (!yes) return;
+    for (const d of open()) d.close();
+    return to();
+  }
+  if (!writing()) return go();
   const box = h("div", { id: "incoming", role: "status" }, h("p", {}, what),
     h("div", { class: "buttons" }, button("看一看", () => { box.remove(); go(); }), button("不看", () => box.remove(), { class: "quiet" })));
   document.body.append(box);

@@ -1515,6 +1515,15 @@ async function sharingIn(receipt) {
   const has = (p, t, sel = "body") => until(`写着“${t}”`, () => p.$eval(sel, (e, t) => e.innerText.includes(t), t));
   const at = (p) => p.evaluate(() => location.hash);
   const submit = (p) => p.$eval(".ui-sheet[open] button[type=submit]", (e) => e.click());
+  const share = ({ p, shell }, shared) => p.evaluate((x) => window.shellSays(x), (shell.received = { shared }, { received: true }));
+  // 弹出来的面板盖住了整页，问的话要在它上面，真的点得到
+  const answer = ({ p }, name) => until(`点得到“${name}”`, () => p.evaluate((name) => {
+    const b = [...[...document.querySelectorAll("dialog[open]")].at(-1).querySelectorAll("button")].find((e) => e.textContent === name);
+    const r = b?.getBoundingClientRect();
+    if (!b || !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return false;
+    b.click();
+    return true;
+  }, name));
   const RECIPE = { title: "", text: "【十分钟<b>番茄\u202e牛腩】\u0007 https://example.com/r?a=1&b=2 点链接\n直接看\n" };
 
   // 没有收文字的应用：说清楚，替用户写好一句去许愿
@@ -1556,6 +1565,17 @@ async function sharingIn(receipt) {
   await has(link, "十分钟<b>番茄牛腩｜https://example.com/r?a=1&b=2｜点链接", ".ui-result");
   await link.close();
 
+  // 正填着它自己的那张表单时又分享来：答应了就换成新的
+  const same = await phoneShell("#/open/keeper");
+  await same.p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
+  await same.p.waitForSelector(".ui-sheet[open] input[name=field-title]");
+  await same.p.type(".ui-sheet[open] input[name=field-title]", "写到一半");
+  await share(same, { title: "新的", text: "https://example.com/new" });
+  await answer(same, "看一看");
+  await until("换成了新的", async () => await value(same.p, "url").catch(() => "") === "https://example.com/new");
+  assert.equal(await value(same.p, "title"), "新的");
+  await same.p.close();
+
   // 好几个都收得下：先选；收不下这一种的不在里面。太长的截掉，说一声
   await host.sample("todo");
   const long = await opened({ title: "读书摘抄", text: `${"字".repeat(19_990)}\n最后一行👨‍👩‍👧结尾${"字".repeat(50)}` });
@@ -1570,23 +1590,31 @@ async function sharingIn(receipt) {
   await long.close();
 
   // 开着的时候又分享来：正在填别的先问；只有一行的栏里不换行
-  const { p, shell } = await phoneShell("#/open/keeper");
+  const open = await phoneShell("#/open/keeper");
+  const { p, shell } = open;
   await p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
   await p.waitForSelector(".ui-sheet[open] input[name=field-title]");
   await p.type(".ui-sheet[open] input[name=field-title]", "写到一半");
-  const share = (shared) => p.evaluate((x) => window.shellSays(x), (shell.received = { shared }, { received: true }));
-  await share({ title: "", text: "买牛奶\n和鸡蛋" });
-  await p.waitForSelector("#incoming");
+
+  await share(open, { title: "", text: "别的" });
   await has(p, "收到了别的 app 分享来的内容");
-  assert.equal(await value(p, "title"), "写到一半");
+  await has(p, "正在填的还没有提交");
   await p.screenshot({ path: "/box/shots/分享进来-正在填别的.png" });
-  await p.$eval("#incoming button", (e) => e.click());
+  await answer(open, "取消");
+  assert.equal(await value(p, "title"), "写到一半");
+  // 问的时候又来一个：只问一次，看最后来的
+  await share(open, { title: "", text: "旧的" });
+  await has(p, "正在填的还没有提交");
+  await share(open, { title: "", text: "买牛奶\n和鸡蛋" });
+  await until("交出去了", () => shell.received === undefined);
+  await answer(open, "看一看");
   await until("去选应用", async () => await at(p) === "#/give");
+  assert.equal(await p.$("dialog[open]"), null);
   await p.waitForSelector("#main .rows a");
   await p.$$eval("#main .rows a", (all) => all.find((e) => e.textContent.includes("待办")).click());
   await until("填进待办", async () => await value(p, "title").catch(() => "") === "买牛奶 和鸡蛋");
   // 没有收到的也说清楚
-  await share({ error: "这张图片超过 20 MB，太大了" });
+  await share(open, { error: "这张图片超过 20 MB，太大了" });
   await until("说没有收到", async () => await at(p) === "#/give" || p.$("#incoming"));
   await p.$eval("#incoming button", (e) => e.click()).catch(() => {});
   await has(p, "这张图片超过 20 MB，太大了");

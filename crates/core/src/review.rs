@@ -224,7 +224,7 @@ pub(crate) fn takes_shared(m: &Manifest) -> Option<String> {
     .collect();
     (!what.is_empty()).then(|| {
         format!(
-            "手机上，在别的 app 里分享{}、选了它时：替你填进它的表单，你提交了才交给它",
+            "手机上，在别的 app 里分享{}并选了它时：替你填进它的表单，你提交了才交给它",
             what.join("、")
         )
     })

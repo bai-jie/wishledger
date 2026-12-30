@@ -93,7 +93,7 @@ fn a_manifest_says_which_form_takes_what() {
     }) else {
         panic!()
     };
-    let says = "分享文字、网址、图片、选了它时：替你填进它的表单，你提交了才交给它";
+    let says = "分享文字、网址、图片并选了它时：替你填进它的表单，你提交了才交给它";
     assert!(
         r.triggers.iter().any(|t| t.contains(says)),
         "{:?}",
