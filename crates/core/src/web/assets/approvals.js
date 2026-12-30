@@ -488,6 +488,8 @@ function told(p, apps) {
   return p.summary !== same && h("p", {}, exact(p.summary));
 }
 
+const picked = (p) => p.resources.some((r) => r.kind === "picked");
+
 /** 实际涉及的位置里，从参数看不出来的：路径经过符号链接、相对路径、别的网站。 */
 function elsewhere(p, home) {
   const a = p.args ?? {};
@@ -498,8 +500,8 @@ function elsewhere(p, home) {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
-    // “发到”那里写了
-    if (r.kind === "address") return false;
+    // “发到”那里、说明里写了
+    if (["address", "picked"].includes(r.kind)) return false;
     return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
@@ -530,7 +532,8 @@ function contents(p, apps, from, home) {
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
         : p.fields?.length > 0 ? p.fields.map(handed)
-        : Object.entries(p.args ?? {}).map(([name, v]) => given(name, v)),
+        // 当场选的只有编号，文件名在说明里
+        : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),
     ],
     p.reason && h("p", { class: "hint" }, "它说的原因：“", u(p.reason), "”"));

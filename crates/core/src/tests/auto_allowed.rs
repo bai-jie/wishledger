@@ -166,7 +166,7 @@ fn other_places_are_not_listed_until_agreed() {
     assert!(item(&e, "web", "state").unwrap().fixed.is_some());
 }
 
-/// 问模型、用密钥、请求别的应用、发通知：每一种权限都编得出请求，结果是“直接做”。
+/// 读当场选的文件、问模型、用密钥、请求别的应用、发通知：每一种权限都编得出请求，结果是“直接做”。
 #[test]
 fn every_kind_of_permission_is_listed() {
     let e = Env::new();
@@ -180,18 +180,21 @@ fn every_kind_of_permission_is_listed() {
     ));
     let m = json!({
         "permissions": {"fs.list": ["~/Downloads"], "fs.read": [{"setting": "out"}], "fs.move": ["~/Downloads"],
-            "fs.create": [{"setting": "out"}], "net.get": ["*.example.com"], "notify": true, "state": true,
+            "fs.read_raw": [{"picked": "file"}], "fs.create": [{"setting": "out"}], "net.get": ["*.example.com"], "notify": true, "state": true,
             "remind": true, "bb.do": true},
         "settings": {"out": {"title": "放在哪", "type": "folder", "required": true},
             "key": {"title": "密钥", "type": "secret", "required": true,
                 "send_to": "a.example.com", "send_as": {"header": "X-Key"}}},
+        "ui": {"actor": "main"},
         "llm_uses": {"sum": {"title": "总结"}},
     });
-    let p = package("all", 1, m, &actor(""));
+    let code = actor("")
+        + " export async function view(): Promise<View> { return { type: 'text', text: '' }; }";
+    let p = package("all", 1, m, &code);
     let keys: Vec<String> = (p.manifest.items(&Default::default()).iter())
         .map(|i| i.of.to_string())
         .collect();
-    assert_eq!(keys.len(), 11, "{keys:?}");
+    assert_eq!(keys.len(), 12, "{keys:?}");
     e.install(p);
     let secret = Command::SetSecret {
         id: None,

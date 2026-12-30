@@ -35,6 +35,7 @@ use crate::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
     optional::OptionalAnswer,
+    picking::PickedFile,
     progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
@@ -306,6 +307,9 @@ pub enum Command {
         /// 只在内存里，不给应用看
         #[serde(default)]
         tap: Option<String>,
+        /// 表单里当场选的文件，字段名 → 文件；`values` 里也要有那一项。要写 `tap`。只在内存里，见 `picking.rs`
+        #[serde(default, skip_serializing)]
+        picked: BTreeMap<String, PickedFile>,
     },
     /// 撤销一次运行里所有可撤销的操作
     UndoRun {
@@ -1066,6 +1070,9 @@ pub struct AppView {
     pub view: View,
     /// 在界面里填的内容可能会发给谁
     pub sends_to: Vec<String>,
+    /// 表单里当场选的文件最大多少字节；读不了选的文件时为空
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picks_up_to: Option<u64>,
 }
 
 /// 试问一句的结果。

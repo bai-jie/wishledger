@@ -219,7 +219,8 @@ export function needs(info, review) {
   const timed = info.triggers.some((t) => /^每[天隔]/.test(t));
   const often = info.triggers.some((t) => Number(/^每隔 (\d+) 分钟/.exec(t)?.[1]) < SHORT);
   const exact = often || info.triggers.some((t) => t.startsWith("每天"));
-  const files = review.permissions.some((p) => p.startsWith("fs."));
+  // 只读当场选的文件，用不着
+  const files = review.items.some((i) => i.of.permission.startsWith("fs.") && !i.of.item?.picked);
   const enabled = info.status === "enabled";
   const reminds = enabled && info.reminders && !info.reminders.silent;
   return live((state, redraw) => {

@@ -20,7 +20,7 @@ pub mod time;
 
 use std::{
     collections::HashMap,
-    sync::{Mutex, OnceLock, atomic::AtomicU64},
+    sync::{Arc, Mutex, OnceLock, atomic::AtomicU64},
     time::Duration,
 };
 
@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::{
     agent::Session,
     core::{Core, LoadedApp},
+    picking::Picks,
     progress::Chat,
     sandbox::Stop,
     sends::{InRun, Sending},
@@ -83,6 +84,8 @@ pub struct Cx<'a> {
     pub(crate) sending: Option<&'a Sending>,
     /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用
     pub read: &'a OnceLock<FileRead>,
+    /// 引起这次运行的那一下当场选的文件；不是用户刚点的、别的应用请求的没有
+    pub(crate) picked: Option<Arc<Picks>>,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
     /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准

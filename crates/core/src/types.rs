@@ -94,6 +94,8 @@ pub enum Resource {
     Event(String),
     /// 用到的密钥在密钥库里的名字
     Secret(String),
+    /// 用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字
+    Picked(String),
 }
 
 /// 预演结果：如果执行，会发生什么。

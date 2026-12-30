@@ -158,7 +158,7 @@ export function chats({ api, act, off, busy, again, root, keyOf, place }) {
     now = null;
     live.replaceChildren();
     if (text !== undefined) draft = "";
-    act(v.action, text === undefined ? {} : { text }, text === undefined ? "再试一次" : "发送", mine, "chat");
+    act(v.action, text === undefined ? {} : { text }, text === undefined ? "再试一次" : "发送", mine, { from: "chat" });
     follows = true;
     again();
     paintLive(true);

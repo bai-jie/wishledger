@@ -26,7 +26,8 @@ use crate::{
     core::{Core, LoadedApp, Pending, find_app, save_app},
     ledger::DbResult,
     limits,
-    manifest::{Config, ItemNow, Manifest, PermissionItem, SECRET, Scope, ScopeItem},
+    manifest::{Config, ItemNow, Manifest, PICKED, PermissionItem, SECRET, Scope, ScopeItem},
+    picking::{self, WHAT},
     review::{
         PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
     },
@@ -234,6 +235,7 @@ pub fn item_text(of: &PermissionItem) -> String {
         None => title.into(),
         Some(ScopeItem::Literal(s)) => format!("{title}：{s}"),
         Some(ScopeItem::Setting { setting }) => format!("{title}：设置“{setting}”决定的"),
+        Some(ScopeItem::Picked { .. }) => format!("{title}：{WHAT}"),
     }
 }
 
@@ -296,12 +298,23 @@ fn without(a: &LoadedApp, denied: &BTreeSet<PermissionItem>, home: &std::path::P
             false => &[],
         };
         for key in std::iter::once(key.as_str()).chain(others.iter().copied()) {
+            // 当场选的和选定的文件夹分开记，一样没有了才算没有这项权限
+            if let Some(Scope::Picked(_)) = &i.scope {
+                if let Some(Scope::Picked(all)) = permissions.get_mut(PICKED) {
+                    all.retain(|k| k != key);
+                }
+                if matches!(permissions.get(key), Some(Scope::Folders(f)) if f.is_empty()) {
+                    permissions.remove(key);
+                }
+                continue;
+            }
+            let picks = picking::allows(&permissions, key);
             let gone = match (&i.scope, permissions.get_mut(key)) {
                 (Some(Scope::On), Some(_)) => true,
                 (Some(s), Some(now)) => !more(now, Some(s), home),
                 _ => false,
             };
-            if gone {
+            if gone && !picks {
                 permissions.remove(key);
             }
         }
@@ -415,7 +428,10 @@ impl Look<'_> {
                 PermissionEntry {
                     key: i.of.to_string(),
                     title: self.app.permission_title(&i.of.permission),
-                    about: said_about(self.app, self.others, &i.of.permission),
+                    about: match &i.of.item {
+                        Some(ScopeItem::Picked { .. }) => picking::about(&i.of.permission).into(),
+                        _ => said_about(self.app, self.others, &i.of.permission),
+                    },
                     scope: self.scope(i),
                     unset: i.scope.is_none(),
                     choice,
@@ -456,7 +472,14 @@ impl Look<'_> {
         let text = text.trim_start_matches('：');
         match (scope, &i.shown) {
             (Scope::On, shown) => shown.clone(),
-            (Scope::Secrets(_), Some(title)) => Some(format!("{title}：{text}")),
+            // 设置名和密钥同名时只写一遍
+            (Scope::Secrets(ids), Some(title)) => {
+                let named = |id: &String| self.secrets.get(id).is_some_and(|s| s.title == *title);
+                match &ids[..] {
+                    [id] if named(id) => Some(text.into()),
+                    _ => Some(format!("{title}：{text}")),
+                }
+            }
             _ => Some(text.into()),
         }
     }
@@ -490,9 +513,16 @@ impl Look<'_> {
         }
         let has = |k: &&&str| self.app.permissions.contains_key(**k);
         let others = capability::OTHER_READS.iter().filter(has);
+        let picked = matches!(of.item, Some(ScopeItem::Picked { .. }));
         for other in others.filter(|_| of.permission == capability::FILE_CONTENT) {
             let title = capability::permission_title(other);
-            out.push(format!("“{title}”在这个文件夹里也一样收紧。"));
+            match picked {
+                true if picking::allows(&self.app.permissions, other) => {
+                    out.push(format!("当场选的文件，“{title}”也一样收紧。"));
+                }
+                true => {}
+                false => out.push(format!("“{title}”在这个文件夹里也一样收紧。")),
+            }
         }
         out
     }
@@ -506,6 +536,10 @@ impl Look<'_> {
         };
         let late = format!("那时会来问你，{wait}没有答复就算不允许，那一次可能做不成。");
         let mut out: Vec<String> = self.beyond(of);
+        // 只在用户操作时用得到，不会自己运行时来问
+        if let Some(ScopeItem::Picked { .. }) = of.item {
+            return out;
+        }
         let settings = &self.app.config.settings;
         let alone: Vec<_> = (m.triggers.iter().zip(trigger_texts(m, Some(settings))))
             .filter(|(t, _)| match t.event.as_str() {

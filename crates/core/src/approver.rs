@@ -23,10 +23,11 @@ use crate::{
     ledger::{DbResult, Store},
     limits::LimitsNow,
     manifest::{
-        ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home, valid_domain,
-        valid_folder,
+        ItemNow, PICKED, PermissionItem, Permissions, SECRET, Scope, ScopeItem, expand_home,
+        valid_domain, valid_folder,
     },
     optional::{Closed, Group, OptionalChoice, Why, is_on, kept_in, of_group},
+    picking,
     secrets::{same_address, site_in, site_shown},
     sends::PerDay,
     types::{Preview, Resource},
@@ -560,6 +561,8 @@ impl Approver<'_> {
             (Scope::Domains(d), Resource::Address(a)) => d.iter().any(|s| same_address(s, a)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
+            // 用哪种读法另外看
+            (Scope::Picked(_), Resource::Picked(_)) => true,
             _ => false,
         }
     }
@@ -591,6 +594,15 @@ impl Approver<'_> {
         {
             return deny("设置里没有选这个密钥".into()).detail(id);
         }
+        if (resources.iter()).any(|r| matches!(r, Resource::Picked(_))) {
+            if !picking::allows(permissions, key) {
+                return deny(format!("清单的 {key} 权限不含你当场选的文件"));
+            }
+            if !q.tapped || resources.len() > 1 {
+                return deny("你当场选的文件，只有选了、提交的那一次能读".into());
+            }
+            return allow("你刚在它的界面里选了这个文件".into());
+        }
         let Some(scope) = permissions.get(key) else {
             return deny(format!("清单里没有 {key} 权限"));
         };
@@ -612,7 +624,11 @@ impl Approver<'_> {
                 deny(format!("超出清单的 {key} 权限")).detail(&site_shown(a, None))
             }
             Some(
-                Resource::Path(r) | Resource::Domain(r) | Resource::Event(r) | Resource::Secret(r),
+                Resource::Path(r)
+                | Resource::Domain(r)
+                | Resource::Event(r)
+                | Resource::Secret(r)
+                | Resource::Picked(r),
             ) => deny(format!("超出清单的 {key} 权限")).detail(r),
             None if resources.is_empty() => deny("不清楚涉及什么资源".into()),
             None => allow(format!("清单的 {key} 权限")),
@@ -690,13 +706,18 @@ impl Approver<'_> {
             let Some(scope) = i.scope.clone() else {
                 continue;
             };
-            match (permissions.get_mut(&i.of.permission), scope) {
+            let key = match scope {
+                Scope::Picked(_) => PICKED,
+                _ => &i.of.permission,
+            };
+            match (permissions.get_mut(key), scope) {
                 (Some(Scope::Folders(all)), Scope::Folders(s))
                 | (Some(Scope::Domains(all)), Scope::Domains(s))
                 | (Some(Scope::Events(all)), Scope::Events(s))
-                | (Some(Scope::Secrets(all)), Scope::Secrets(s)) => all.extend(s),
+                | (Some(Scope::Secrets(all)), Scope::Secrets(s))
+                | (Some(Scope::Picked(all)), Scope::Picked(s)) => all.extend(s),
                 (_, scope) => {
-                    permissions.insert(i.of.permission.clone(), scope);
+                    permissions.insert(key.into(), scope);
                 }
             }
         }
@@ -824,7 +845,8 @@ impl Approver<'_> {
             Resource::Path(p) => self.in_folders(&r.folders, p),
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
             Resource::Address(a) => r.domains.iter().any(|s| domain_matches(s, site_in(a))),
-            Resource::Event(_) | Resource::Secret(_) => false,
+            // 不知道在哪个文件夹，管文件夹的规则对不上；是用户自己点着选的
+            Resource::Event(_) | Resource::Secret(_) | Resource::Picked(_) => false,
         };
         let resources = &q.preview.resources;
         let scoped = !(r.folders.is_empty() && r.domains.is_empty());

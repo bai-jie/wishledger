@@ -773,7 +773,7 @@ function start(box, { name, data, code, theme, send, ended }) {
 // ---------- 界面里的全部画布 ----------
 
 /**
- * `code()` 取应用的代码；`act(a, {}, label, key, "canvas")`：做一个操作；`enabled()`：现在能不能操作；
+ * `code()` 取应用的代码；`act(a, {}, label, key, { from: "canvas" })`：做一个操作；`enabled()`：现在能不能操作；
  * `busy`：还没做完的操作，按名字；`calm()`：要不要减少动态。
  */
 export function canvases({ code, act, enabled = () => false, busy = new Map(), calm }) {
@@ -796,7 +796,7 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
       send(name, data) {
         if (!act || !enabled()) return false;
         one.asked = true;
-        act({ name, data }, {}, one.v.label, `${one.key}#${++one.count}`, "canvas");
+        act({ name, data }, {}, one.v.label, `${one.key}#${++one.count}`, { from: "canvas" });
         return true;
       },
       ended(why) {

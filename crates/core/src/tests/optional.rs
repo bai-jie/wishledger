@@ -84,6 +84,7 @@ pub(super) fn tap(name: &str) -> Command {
 
 pub(super) fn tap_on(app: &str, version: u32, name: &str) -> Command {
     Command::AppAct {
+        picked: Default::default(),
         app: app.into(),
         version,
         action: name.into(),

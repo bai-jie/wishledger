@@ -72,6 +72,8 @@ mod office;
 mod one_step;
 mod optional;
 mod pdf;
+/// 当场选定一个文件。
+mod picking;
 #[path = "tests/pictures.rs"]
 mod pictures;
 mod updates;

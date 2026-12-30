@@ -182,6 +182,36 @@ export default async function main(m: Message) { if ((m as any).source === "manu
 """,
 }
 # 用到时才要权限的应用：点了才提交；手动运行（等于它自己运行）也试一次，接住了不说
+# 只看用户当场选的文件，另一个字段可以不选；试着读别的都读不到
+PICKER = {
+    "manifest.json": json.dumps({
+        "id": "picker", "version": 1, "name": "数一数", "icon": "file", "color": "teal",
+        "ui": {"actor": "main"}, "triggers": [], "permissions": {"fs.read": [{"picked": "file"}], "state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "column", children: [
+    { type: "text", text: value ? `上次：${value}` : "还没有数过" },
+    { type: "form", submit: "数一数", action: { name: "count" }, fields: [
+      { name: "doc", label: "哪一份", kind: "file", required: true },
+      { name: "old", label: "以前的一份", kind: "file" },
+      { name: "note", label: "备注", kind: "text" },
+    ] },
+    { type: "button", label: "再读一次", action: { name: "again" } },
+  ] };
+}
+const tell = async (path: string) => {
+  try { return `${(await fs.read({ path })).content.trim().split("\\n").length} 行`; }
+  catch (e: any) { return e.code; }
+};
+export async function act(a: UiAction): Promise<string> {
+  if (a.name === "again") return `再读：${await tell("picked:doc")}`;
+  const said = `${a.values.doc} ${await tell("picked:doc")}，以前的 ${a.values.old ? await tell("picked:old") : "没选"}，旁边的 ${await tell("~/别处/旁边的.txt")}`;
+  await state.set({ key: "last", value: a.values.doc });
+  return said;
+}
+""",
+}
 EXPORTER = {
     "manifest.json": json.dumps({
         "id": "exporter", "version": 1, "name": "读书笔记", "icon": "note", "color": "green",
@@ -665,6 +695,10 @@ class Host:
 
     def exporter(self):
         self.install("exporter", EXPORTER)
+
+    def picker(self):
+        old(HOME / "别处/旁边的.txt")
+        self.install("picker", PICKER)
 
     def filler(self):
         self.install("filler", FILLER)

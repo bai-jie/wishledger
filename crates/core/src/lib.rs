@@ -48,6 +48,7 @@ pub mod news;
 pub mod optional;
 pub mod os_sandbox;
 mod partial;
+pub mod picking;
 pub(crate) mod picture;
 pub mod process;
 pub mod progress;

@@ -143,7 +143,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "文件，绝对路径或以 `~/` 开头"
+            "description": "文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有"
           },
           "first_line": {
             "type": [
@@ -241,7 +241,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "文件，绝对路径或以 `~/` 开头"
+            "description": "文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有"
           }
         },
         "required": [
@@ -281,7 +281,7 @@
         "properties": {
           "path": {
             "type": "string",
-            "description": "图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页"
+            "description": "图片，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页"
           },
           "page": {
             "type": [
@@ -1952,6 +1952,21 @@
                       "required": [
                         "setting"
                       ]
+                    },
+                    {
+                      "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                      "type": "object",
+                      "properties": {
+                        "picked": {
+                          "type": "string",
+                          "enum": [
+                            "file"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "picked"
+                      ]
                     }
                   ]
                 },
@@ -2018,6 +2033,21 @@
                     },
                     "required": [
                       "setting"
+                    ]
+                  },
+                  {
+                    "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                    "type": "object",
+                    "properties": {
+                      "picked": {
+                        "type": "string",
+                        "enum": [
+                          "file"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "picked"
                     ]
                   }
                 ]
@@ -2904,6 +2934,21 @@
                                   "required": [
                                     "setting"
                                   ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
                                 }
                               ]
                             },
@@ -2970,6 +3015,21 @@
                                 },
                                 "required": [
                                   "setting"
+                                ]
+                              },
+                              {
+                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                "type": "object",
+                                "properties": {
+                                  "picked": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "picked"
                                 ]
                               }
                             ]
@@ -3938,6 +3998,21 @@
                                   "required": [
                                     "setting"
                                   ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
                                 }
                               ]
                             },
@@ -4004,6 +4079,21 @@
                                 },
                                 "required": [
                                   "setting"
+                                ]
+                              },
+                              {
+                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                "type": "object",
+                                "properties": {
+                                  "picked": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "picked"
                                 ]
                               }
                             ]
@@ -4739,6 +4829,21 @@
                           "setting"
                         ],
                         "description": "引用一个设置的值"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "picked": {
+                            "type": "string",
+                            "enum": [
+                              "file"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "picked"
+                        ],
+                        "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限"
                       }
                     ]
                   },
@@ -5616,6 +5721,29 @@
             ],
             "description": "界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。\n只在内存里，不给应用看",
             "default": null
+          },
+          "picked": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "data": {
+                  "type": "string",
+                  "description": "base64"
+                }
+              },
+              "required": [
+                "name",
+                "data"
+              ],
+              "description": "网页交来的一个文件。不写进账本，也不打印内容。"
+            },
+            "description": "表单里当场选的文件，字段名 → 文件；`values` 里也要有那一项。要写 `tap`。只在内存里，见 `picking.rs`",
+            "writeOnly": true
           }
         },
         "required": [
@@ -9639,6 +9767,21 @@
                                       "required": [
                                         "setting"
                                       ]
+                                    },
+                                    {
+                                      "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                      "type": "object",
+                                      "properties": {
+                                        "picked": {
+                                          "type": "string",
+                                          "enum": [
+                                            "file"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "picked"
+                                      ]
                                     }
                                   ]
                                 },
@@ -10422,6 +10565,21 @@
                                   },
                                   "required": [
                                     "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
                                   ]
                                 }
                               ]
@@ -11816,6 +11974,23 @@
                                   "kind",
                                   "value"
                                 ]
+                              },
+                              {
+                                "description": "用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字",
+                                "type": "object",
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "const": "picked"
+                                  },
+                                  "value": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "kind",
+                                  "value"
+                                ]
                               }
                             ]
                           }
@@ -12462,6 +12637,21 @@
                                   },
                                   "required": [
                                     "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
                                   ]
                                 }
                               ]
@@ -13537,6 +13727,21 @@
                                   "required": [
                                     "setting"
                                   ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
                                 }
                               ]
                             },
@@ -13603,6 +13808,21 @@
                                 },
                                 "required": [
                                   "setting"
+                                ]
+                              },
+                              {
+                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                "type": "object",
+                                "properties": {
+                                  "picked": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "picked"
                                 ]
                               }
                             ]
@@ -14597,6 +14817,21 @@
                                           },
                                           "required": [
                                             "setting"
+                                          ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
                                           ]
                                         }
                                       ]
@@ -17707,6 +17942,7 @@
                               "type": "string"
                             },
                             "kind": {
+                              "description": "file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{\"picked\": \"file\"}]`",
                               "oneOf": [
                                 {
                                   "type": "string",
@@ -17740,6 +17976,11 @@
                                   "description": "开关，值是 \"true\" 或 \"false\"",
                                   "type": "string",
                                   "const": "toggle"
+                                },
+                                {
+                                  "description": "由用户当场选一个文件，值是文件名，没选是空文字",
+                                  "type": "string",
+                                  "const": "file"
                                 }
                               ]
                             },
@@ -18442,6 +18683,15 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "picks_up_to": {
+                "description": "表单里当场选的文件最大多少字节；读不了选的文件时为空",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint64",
+                "minimum": 0
               }
             },
             "required": [
@@ -20009,6 +20259,23 @@
                           "kind",
                           "value"
                         ]
+                      },
+                      {
+                        "description": "用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "picked"
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ]
                       }
                     ]
                   }
@@ -20283,6 +20550,21 @@
                                         },
                                         "required": [
                                           "setting"
+                                        ]
+                                      },
+                                      {
+                                        "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                        "type": "object",
+                                        "properties": {
+                                          "picked": {
+                                            "type": "string",
+                                            "enum": [
+                                              "file"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "picked"
                                         ]
                                       }
                                     ]
@@ -21105,6 +21387,23 @@
                               "kind",
                               "value"
                             ]
+                          },
+                          {
+                            "description": "用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "picked"
+                              },
+                              "value": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "value"
+                            ]
                           }
                         ]
                       }
@@ -21379,6 +21678,21 @@
                                             },
                                             "required": [
                                               "setting"
+                                            ]
+                                          },
+                                          {
+                                            "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                            "type": "object",
+                                            "properties": {
+                                              "picked": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "file"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "picked"
                                             ]
                                           }
                                         ]
@@ -28446,6 +28760,21 @@
                                   "required": [
                                     "setting"
                                   ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
+                                  ]
                                 }
                               ]
                             },
@@ -28512,6 +28841,21 @@
                                 },
                                 "required": [
                                   "setting"
+                                ]
+                              },
+                              {
+                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                "type": "object",
+                                "properties": {
+                                  "picked": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "picked"
                                 ]
                               }
                             ]
@@ -29471,6 +29815,21 @@
                               "required": [
                                 "setting"
                               ]
+                            },
+                            {
+                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                              "type": "object",
+                              "properties": {
+                                "picked": {
+                                  "type": "string",
+                                  "enum": [
+                                    "file"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "picked"
+                              ]
                             }
                           ]
                         },
@@ -29721,6 +30080,21 @@
                                 },
                                 "required": [
                                   "setting"
+                                ]
+                              },
+                              {
+                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                "type": "object",
+                                "properties": {
+                                  "picked": {
+                                    "type": "string",
+                                    "enum": [
+                                      "file"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "picked"
                                 ]
                               }
                             ]
@@ -32080,6 +32454,21 @@
                                     "required": [
                                       "setting"
                                     ]
+                                  },
+                                  {
+                                    "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                    "type": "object",
+                                    "properties": {
+                                      "picked": {
+                                        "type": "string",
+                                        "enum": [
+                                          "file"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "picked"
+                                    ]
                                   }
                                 ]
                               },
@@ -32146,6 +32535,21 @@
                                   },
                                   "required": [
                                     "setting"
+                                  ]
+                                },
+                                {
+                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                  "type": "object",
+                                  "properties": {
+                                    "picked": {
+                                      "type": "string",
+                                      "enum": [
+                                        "file"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "picked"
                                   ]
                                 }
                               ]
@@ -33173,6 +33577,21 @@
                                               "required": [
                                                 "setting"
                                               ]
+                                            },
+                                            {
+                                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                              "type": "object",
+                                              "properties": {
+                                                "picked": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "file"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "picked"
+                                              ]
                                             }
                                           ]
                                         },
@@ -33438,6 +33857,21 @@
                                           "required": [
                                             "setting"
                                           ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
+                                          ]
                                         }
                                       ]
                                     },
@@ -33548,6 +33982,21 @@
                                           },
                                           "required": [
                                             "setting"
+                                          ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
                                           ]
                                         }
                                       ]
@@ -33945,6 +34394,21 @@
                                               "required": [
                                                 "setting"
                                               ]
+                                            },
+                                            {
+                                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                              "type": "object",
+                                              "properties": {
+                                                "picked": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "file"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "picked"
+                                              ]
                                             }
                                           ]
                                         },
@@ -34210,6 +34674,21 @@
                                           "required": [
                                             "setting"
                                           ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
+                                          ]
                                         }
                                       ]
                                     },
@@ -34320,6 +34799,21 @@
                                           },
                                           "required": [
                                             "setting"
+                                          ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
                                           ]
                                         }
                                       ]
@@ -34717,6 +35211,21 @@
                                               "required": [
                                                 "setting"
                                               ]
+                                            },
+                                            {
+                                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                              "type": "object",
+                                              "properties": {
+                                                "picked": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "file"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "picked"
+                                              ]
                                             }
                                           ]
                                         },
@@ -34982,6 +35491,21 @@
                                           "required": [
                                             "setting"
                                           ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
+                                          ]
                                         }
                                       ]
                                     },
@@ -35092,6 +35616,21 @@
                                           },
                                           "required": [
                                             "setting"
+                                          ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
                                           ]
                                         }
                                       ]
@@ -35496,6 +36035,21 @@
                                               "required": [
                                                 "setting"
                                               ]
+                                            },
+                                            {
+                                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                              "type": "object",
+                                              "properties": {
+                                                "picked": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "file"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "picked"
+                                              ]
                                             }
                                           ]
                                         },
@@ -35761,6 +36315,21 @@
                                           "required": [
                                             "setting"
                                           ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
+                                          ]
                                         }
                                       ]
                                     },
@@ -35871,6 +36440,21 @@
                                           },
                                           "required": [
                                             "setting"
+                                          ]
+                                        },
+                                        {
+                                          "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                          "type": "object",
+                                          "properties": {
+                                            "picked": {
+                                              "type": "string",
+                                              "enum": [
+                                                "file"
+                                              ]
+                                            }
+                                          },
+                                          "required": [
+                                            "picked"
                                           ]
                                         }
                                       ]
@@ -36279,6 +36863,21 @@
                                                     "required": [
                                                       "setting"
                                                     ]
+                                                  },
+                                                  {
+                                                    "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "picked": {
+                                                        "type": "string",
+                                                        "enum": [
+                                                          "file"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "picked"
+                                                    ]
                                                   }
                                                 ]
                                               },
@@ -36544,6 +37143,21 @@
                                                 "required": [
                                                   "setting"
                                                 ]
+                                              },
+                                              {
+                                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                                "type": "object",
+                                                "properties": {
+                                                  "picked": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "file"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "picked"
+                                                ]
                                               }
                                             ]
                                           },
@@ -36654,6 +37268,21 @@
                                                 },
                                                 "required": [
                                                   "setting"
+                                                ]
+                                              },
+                                              {
+                                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                                "type": "object",
+                                                "properties": {
+                                                  "picked": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "file"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "picked"
                                                 ]
                                               }
                                             ]
@@ -44248,6 +44877,7 @@
                       "type": "string"
                     },
                     "kind": {
+                      "description": "file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{\"picked\": \"file\"}]`",
                       "oneOf": [
                         {
                           "type": "string",
@@ -44281,6 +44911,11 @@
                           "description": "开关，值是 \"true\" 或 \"false\"",
                           "type": "string",
                           "const": "toggle"
+                        },
+                        {
+                          "description": "由用户当场选一个文件，值是文件名，没选是空文字",
+                          "type": "string",
+                          "const": "file"
                         }
                       ]
                     },

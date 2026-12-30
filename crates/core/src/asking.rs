@@ -36,6 +36,7 @@ use crate::{
     manifest::{ItemNow, PermissionItem},
     models::Chosen,
     optional::{self, Closed, Group, OptionalAnswer, OptionalOffer},
+    picking::Picks,
     secrets::site_shown,
     send_items::SendItems,
     sends::{self, InRun, PerDay},
@@ -364,6 +365,14 @@ impl AskedInRun {
     }
 }
 
+/// 正在做的一次界面操作。
+struct Tap {
+    /// 界面给那一下起的名字
+    name: String,
+    /// 那一下当场选的文件
+    picks: Arc<Picks>,
+}
+
 #[derive(Default)]
 pub struct Approvals {
     state: Mutex<State>,
@@ -372,8 +381,8 @@ pub struct Approvals {
     changed: Condvar,
     /// 还在进行的运行里，用户说过这次运行里都允许的；运行结束就没有了
     whole_runs: Mutex<Vec<Weak<Mutex<Vec<Allowed>>>>>,
-    /// 正在做的界面操作：事件 → 界面给那一下起的名字
-    taps: Mutex<BTreeMap<i64, String>>,
+    /// 正在做的界面操作，按引起它的事件
+    taps: Mutex<BTreeMap<i64, Tap>>,
     /// 正在填设置的卡，填到了哪里：答复之前只在这里
     pub(crate) filling: Mutex<BTreeMap<i64, Draft>>,
 }
@@ -404,8 +413,9 @@ impl Approvals {
         new.then_some(Answering(self, id))
     }
 
-    pub(crate) fn tapped(&self, event: i64, tap: String) -> Tapped<'_> {
-        self.taps.lock().unwrap().insert(event, tap);
+    pub(crate) fn tapped(&self, event: i64, name: String, picks: Picks) -> Tapped<'_> {
+        let picks = Arc::new(picks);
+        (self.taps.lock().unwrap()).insert(event, Tap { name, picks });
         Tapped(self, event)
     }
 
@@ -413,6 +423,16 @@ impl Approvals {
     pub(crate) fn is_tapped(&self, a: &AskedInRun) -> bool {
         let taps = self.taps.lock().unwrap();
         a.event.is_some_and(|e| taps.contains_key(&e))
+    }
+
+    fn tap_name(&self, event: i64) -> Option<String> {
+        Some(self.taps.lock().unwrap().get(&event)?.name.clone())
+    }
+
+    /// 那一下当场选的文件；已经做完了就没有。先用 `Broker::tapped` 看能不能给。
+    pub(crate) fn picks(&self, a: &AskedInRun) -> Option<Arc<Picks>> {
+        let taps = self.taps.lock().unwrap();
+        Some(taps.get(&a.event?)?.picks.clone())
     }
 }
 
@@ -708,7 +728,7 @@ impl Core {
             tap: None,
         };
         p.digest = digest(&p, &p.args);
-        p.tap = event.and_then(|e| self.approvals.taps.lock().unwrap().get(&e).cloned());
+        p.tap = event.and_then(|e| self.approvals.tap_name(e));
         self.record_ask(a, ASK_USER, &basis, None)?;
         let id = a.request_id;
         (self.approvals.questions.lock().unwrap()).insert(id, q.clone());
@@ -911,7 +931,7 @@ impl Core {
                 .map_err(RequestError::failed)?;
         }
         // 不存下来：没等到答复的，那一下已经过去了
-        p.tap = event.and_then(|e| self.approvals.taps.lock().unwrap().get(&e).cloned());
+        p.tap = event.and_then(|e| self.approvals.tap_name(e));
         let title = format!("等你批准（{} 秒内）", limit.as_secs());
         let by = match p.askers.first() {
             Some(a) => format!("（由应用 {a} 引起）"),

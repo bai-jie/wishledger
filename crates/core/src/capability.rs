@@ -254,7 +254,7 @@ types! {
         created_dirs: Vec<String>,
     }
     FsReadArgs {
-        /// 文件，绝对路径或以 `~/` 开头
+        /// 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有
         path: String,
         /// 从第几行开始（从 1 数），默认从头
         #[serde(default)]
@@ -275,7 +275,7 @@ types! {
         encoding: TextEncoding,
     }
     FsReadRawArgs {
-        /// 文件，绝对路径或以 `~/` 开头
+        /// 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有
         path: String,
     }
     FsReadRawReply {
@@ -285,7 +285,7 @@ types! {
         size: u64,
     }
     FsReadImageArgs {
-        /// 图片，绝对路径或以 `~/` 开头。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页
+        /// 图片，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页
         path: String,
         /// 只用于 PDF，也必须写：看第几页，第一页是 1。这一页要大半是图片；另外的字、图形、公章、批注照原样叠上，叠不全的写在回复的 `not_drawn` 里。取不准的会失败（`unsupported`）并说明原因
         #[serde(default, skip_serializing_if = "Option::is_none")]
