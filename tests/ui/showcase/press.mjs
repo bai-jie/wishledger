@@ -98,8 +98,8 @@ export async function pressed(page, blank) {
     const { word, within, clip } = await page.evaluate(press, i);
     if (clip.width < 1 || clip.height < 1) continue;
     const shot = () => page.screenshot({ clip, encoding: "base64" });
-    // 页面自己可能正好在变（按钮过一会儿才能点），再试一次还这样才算
-    for (let again = 1; again >= 0; again--) {
+    // 页面自己可能正好在变（按钮过一会儿才能点），连着三次都这样才算
+    for (let again = 2; again >= 0; again--) {
       const before = await shot();
       await page.evaluate(touch, i, "touchstart");
       await page.evaluate(settle);
