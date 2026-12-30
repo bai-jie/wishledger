@@ -54,6 +54,7 @@ pub(crate) mod picture;
 pub mod process;
 pub mod progress;
 pub mod providers;
+pub mod qr;
 pub mod review;
 pub mod runs;
 pub mod sandbox;

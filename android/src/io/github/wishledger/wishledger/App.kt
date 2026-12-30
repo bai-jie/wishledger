@@ -15,7 +15,10 @@ class App : Application() {
         // 上次被系统结束时留下的，那些请求已经作废
         Notes.closeWaiting(this)
         noticeStopped()
-        Thread { SharedFiles.clean(this) }.start()
+        Thread {
+            SharedFiles.clean(this)
+            Photos.clean(this, all = false)
+        }.start()
     }
 
     /** 用户在系统里停掉了正在“保持运行”的 app：照用户的意思，不再自己开着，说一声怎么恢复。 */

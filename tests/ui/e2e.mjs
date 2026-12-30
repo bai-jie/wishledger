@@ -529,6 +529,8 @@ async function appPages() {
 
   step("应用的界面：图片");
   await album();
+  step("应用的界面：二维码");
+  await codes();
   step("应用自己画的，里面有图片");
   await sketching();
   step("应用自己画的");
@@ -985,7 +987,10 @@ async function approving() {
   assert.equal((await host.files("Inbox")).filter((f) => f.startsWith("好/")).length, 3);
   await go("#/timeline?app=evil");
   await see("个请求被拒绝");
+}
 
+/** 别的要问用户、要他当场给的。放在 offline 后面：那一步要的请求五分钟就过期，机器忙时等不到这些做完。 */
+async function asking() {
   step("往网站提交：计划、待批准、改成允许、不知道有没有成功");
   await sending();
   step("整个网址都是密钥");
@@ -996,6 +1001,16 @@ async function approving() {
   await optional();
   step("当场选一个文件：只给这一个、只有这一次");
   await picking();
+  step("当场要一张照片：电脑上选图片文件");
+  const receipt = await snapping();
+  if (NAME === "chromium") {
+    step("手机上拍照、选照片：取消、拍不了、界面被收回过");
+    await snappingOnPhone(receipt);
+  } else skip("手机上拍照、选照片：取消、拍不了、界面被收回过");
+  if (NAME === "chromium") {
+    step("手机上从别的 app 分享进来：替用户填好，他交了应用才拿到");
+    await sharingIn(receipt);
+  } else skip("手机上从别的 app 分享进来：替用户填好，他交了应用才拿到");
   step("在要权限的卡上填设置；开关打开、收回");
   await filling();
 
@@ -1086,6 +1101,8 @@ async function offline() {
   await host.resume();
   await until("恢复", async () => !(await page.$("#offline")), 20000);
   await until("恢复后可以点", () => page.$eval(".approve", (e) => !e.disabled));
+  await sleep(500); // WebKit 报得晚一点
+  expectErrors = false;
 }
 
 /** 真的等五分钟。 */
@@ -1110,6 +1127,7 @@ async function quitting() {
   await click("运行一次");
   await until("又在等批准", async () => JSON.parse(await cli("--json", "approvals")).data.some((p) => p.app === "evil"));
   await go("#/wish"); // 这一页有变化时要重新取数据
+  expectErrors = true;
   await host.terminate();
   await until("断开提示", () => page.$("#offline"), 20000);
   await host.serve();
@@ -1388,6 +1406,223 @@ async function picking() {
     await until("这一张收起来了", async () => !(await asking()) || !(await page.$eval("dialog.asking", (e) => e.innerText)).includes(name));
   }
   await tells("账单.csv 4 行，以前的 denied，旁边的 denied");
+}
+
+/** 应用要一张照片：电脑上选图片文件，看得到选的是哪一张。返回这张照片，手机上接着用。 */
+async function snapping() {
+  const receipt = await page.evaluate(() => {
+    const e = Object.assign(document.createElement("canvas"), { width: 300, height: 400 });
+    e.getContext("2d").fillRect(40, 60, 200, 30);
+    return e.toDataURL("image/jpeg").split(",")[1];
+  });
+  const box = ".ui-sheet input[name=field-bill]";
+  const give = (name, data) => page.$eval(box, (e, name, data) => {
+    const d = new DataTransfer();
+    d.items.add(new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: "image/jpeg" }));
+    e.files = d.files;
+    e.dispatchEvent(new Event("change", { bubbles: true }));
+  }, name, data);
+  await host.snapper();
+  await host.enable("snapper");
+  await go("#/open/snapper");
+  await click("记一笔", ".app-ui");
+  await click("新的一笔", ".app-ui");
+  await page.waitForSelector(box);
+  assert.equal(await page.$eval(box, (e) => e.accept), "image/*");
+  // 名字像照片，其实不是：小图画不出来，换成图标；交上去由核心说
+  await give("假的.jpg", btoa("not a picture"));
+  await until("没有小图", async () => (await page.$(".ui-sheet .ui-file.on")) && !(await page.$(".ui-sheet .ui-thumb")));
+  await give("收据.jpg", receipt);
+  await until("看得到是哪一张", () => page.$eval(".ui-sheet .ui-thumb", (e) => e.naturalWidth === 300));
+  await type(".ui-sheet input[name=field-shop]", "巷口小馆");
+  await shot("要照片", { only: ["", "-深色", "-手机"] });
+  await click("记下", ".ui-sheet");
+  await tells("巷口小馆，收据.jpg，300 × 400");
+  return Buffer.from(receipt, "base64");
+}
+
+/** 手机上：拍、选都由外壳做，没有拍成也说得清；开着相机时界面被收回过，回来接着填。 */
+async function snappingOnPhone(receipt) {
+  const asked = [];
+  let next = {};
+  const { p, shell } = await phoneShell("#/open/snapper", { photo: (args) => { asked.push(args); return next; } });
+  const press = (sel) => p.$eval(sel, (e) => e.click());
+  const named = (name) => `.ui-sheet button[aria-label="${name}"]`;
+  const says = (p, t, sel = ".app-ui") => until(`写着“${t}”`, () => p.$eval(sel, (e, t) => e.innerText.includes(t), t));
+  const thumb = (p) => until("看得到是哪一张", () => p.$eval(".ui-sheet .ui-thumb", (e) => e.naturalWidth === 300));
+  const told = (p, t) => until(`结果里有“${t}”`, () => p.$eval(".ui-result", (e, t) => e.innerText.includes(t), t));
+  await p.$$eval(".app-ui [role=tab], .app-ui .ui-tabs button", (all) => all.find((e) => e.textContent.includes("记一笔")).click());
+  await press(".app-ui [aria-haspopup=dialog]");
+  await p.waitForSelector(named("收据：拍照"));
+  assert.equal(await p.$(".ui-sheet input[type=file]"), null);
+  await p.type(".ui-sheet input[name=field-shop]", "巷口小馆");
+  await press(".ui-sheet button[type=submit]");
+  await says(p, "还没有照片，先拍一张，或选一张");
+  assert.equal(await p.evaluate(() => document.activeElement.getAttribute("aria-label")), "收据：拍照");
+  // 没拍就回来：和没点过一样
+  await press(named("收据：拍照"));
+  await until("请外壳拍", () => asked.length === 1);
+  assert.equal(asked[0].from, "camera");
+  assert.deepEqual(JSON.parse(asked[0].place), { app: "snapper", form: { name: "add" }, field: "bill", values: { shop: "巷口小馆" } });
+  next = { error: "这台手机上没有能拍照的 app" };
+  await until("能再点了", async () => { await press(named("收据：拍照")); return asked.length > 1; });
+  await says(p, "这台手机上没有能拍照的 app");
+  const taken = async (id, from) => {
+    next = { id, name: `IMG_${id}.jpg` };
+    shell.held.set(id, receipt);
+    await press(named(`收据：${from}`));
+    await thumb(p);
+    assert.equal(shell.held.size, 0);
+  };
+  await taken("1", "拍照");
+  await says(p, "IMG_1.jpg");
+  await sleep(300);
+  await p.screenshot({ path: "/box/shots/手机上拍照.png" });
+  await press(named("不选收据"));
+  await until("又是两个按钮", () => p.$(named("收据：选照片")));
+  await taken("2", "选照片");
+  assert.equal(asked.at(-1).from, "album");
+  await press(".ui-sheet button[type=submit]");
+  await told(p, "巷口小馆，IMG_2.jpg，300 × 400");
+  await p.close();
+
+  // 开着相机时界面被收回过：新开的页面从首页起，回到那张表单，外面的两层都打开；没有拍成的话，填过的字也在
+  const { place } = asked.at(-1);
+  const again = async (got) => {
+    const back = await phoneShell("", { "photo-back": { place, ...got }, held: new Map([["3", receipt]]) });
+    await until("回到那张表单", () => back.p.$eval(".ui-sheet[open] input[name=field-shop]", (e) => e.value === "巷口小馆"));
+    assert.equal(await back.p.evaluate(() => location.hash), "#/open/snapper");
+    return back.p;
+  };
+  const none = await again({ error: "相机没有交回照片，请再拍一次" });
+  await says(none, "相机没有交回照片，请再拍一次");
+  await none.close();
+  const back = await again({ id: "3", name: "IMG_3.jpg" });
+  await thumb(back);
+  await back.$eval(".ui-sheet button[type=submit]", (e) => e.click());
+  await told(back, "巷口小馆，IMG_3.jpg，300 × 400");
+  await back.close();
+
+  // 回来时核心还没有起来，页面打不开：起来以后自己打开，照片也在
+  const early = await phoneShell("#/open/snapper", { down: true, "photo-back": { place, id: "4", name: "IMG_4.jpg" }, held: new Map([["4", receipt]]) });
+  await says(early.p, "这一页没有打开", "#main");
+  early.shell.down = false;
+  await thumb(early.p);
+  await early.p.close();
+}
+
+/** 手机上从别的 app 分享进来：填进收它的表单；用户没交以前，应用没有运行过，也不知道有过。 */
+async function sharingIn(receipt) {
+  const runs = (app) => page.evaluate(async (app) => (await (await import("/api.js")).run("timeline", { app, limit: 50, attention_first: false })).length, app);
+  const opened = async (shared, at = "", more = {}) => (await phoneShell(at, { received: { shared }, ...more })).p;
+  const value = (p, name) => p.$eval(`.app-ui [name=field-${name}], .ui-sheet[open] [name=field-${name}]`, (e) => e.value);
+  const has = (p, t, sel = "body") => until(`写着“${t}”`, () => p.$eval(sel, (e, t) => e.innerText.includes(t), t));
+  const at = (p) => p.evaluate(() => location.hash);
+  const submit = (p) => p.$eval(".ui-sheet[open] button[type=submit]", (e) => e.click());
+  const share = ({ p, shell }, shared) => p.evaluate((x) => window.shellSays(x), (shell.received = { shared }, { received: true }));
+  // 弹出来的面板盖住了整页，问的话要在它上面，真的点得到
+  const answer = ({ p }, name) => until(`点得到“${name}”`, () => p.evaluate((name) => {
+    const b = [...[...document.querySelectorAll("dialog[open]")].at(-1).querySelectorAll("button")].find((e) => e.textContent === name);
+    const r = b?.getBoundingClientRect();
+    if (!b || !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))) return false;
+    b.click();
+    return true;
+  }, name));
+  const RECIPE = { title: "", text: "【十分钟<b>番茄\u202e牛腩】\u0007 https://example.com/r?a=1&b=2 点链接\n直接看\n" };
+
+  // 没有收文字的应用：说清楚，替用户写好一句去许愿
+  const none = await opened(RECIPE);
+  assert.equal(await at(none), "#/give");
+  await has(none, "还没有应用收得下");
+  await none.screenshot({ path: "/box/shots/分享进来-没有应用收.png" });
+  await none.$eval("#main .button.primary", (e) => e.click());
+  await until("到了许愿页，写好了一句", () => none.$eval("#main textarea", (e) => e.value.startsWith("做一个收藏夹")));
+  await none.close();
+
+  // 只有一个收图片的：直接到它那里，外面的两层都打开
+  const before = await runs("snapper");
+  const image = await opened({ id: "9", name: "IMG_9.jpg", title: "", text: "" }, "", { held: new Map([["9", receipt]]) });
+  assert.equal(await at(image), "#/open/snapper");
+  await until("看得到是哪一张", () => image.$eval(".ui-sheet[open] .ui-thumb", (e) => e.naturalWidth === 300));
+  await has(image, "分享来的替你填好了");
+  await sleep(300);
+  await image.screenshot({ path: "/box/shots/分享进来-图片.png" });
+  assert.equal(await runs("snapper"), before, "还没有交，应用不该运行过");
+  await submit(image);
+  await has(image, "，IMG_9.jpg，300 × 400", ".ui-result");
+  assert.equal(await runs("snapper"), before + 1);
+  await image.close();
+
+  // 网址、标题、其余的字各归各的，看不见的控制字符去掉
+  await host.keeper();
+  await host.enable("keeper");
+  const enabled = await runs("keeper");
+  const link = await opened(RECIPE);
+  assert.equal(await at(link), "#/open/keeper");
+  await until("填好了", async () => await value(link, "url") === "https://example.com/r?a=1&b=2");
+  assert.equal(await value(link, "title"), "十分钟<b>番茄牛腩");
+  assert.equal(await value(link, "note"), "点链接\n直接看");
+  assert.equal(await runs("keeper"), enabled);
+  await sleep(300);
+  await link.screenshot({ path: "/box/shots/分享进来-网址.png" });
+  await submit(link);
+  await has(link, "十分钟<b>番茄牛腩｜https://example.com/r?a=1&b=2｜点链接", ".ui-result");
+  await link.close();
+
+  // 正填着它自己的那张表单时又分享来：答应了就换成新的
+  const same = await phoneShell("#/open/keeper");
+  await same.p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
+  await same.p.waitForSelector(".ui-sheet[open] input[name=field-title]");
+  await same.p.type(".ui-sheet[open] input[name=field-title]", "写到一半");
+  await share(same, { title: "新的", text: "https://example.com/new" });
+  await answer(same, "看一看");
+  await until("换成了新的", async () => await value(same.p, "url").catch(() => "") === "https://example.com/new");
+  assert.equal(await value(same.p, "title"), "新的");
+  await same.p.close();
+
+  // 好几个都收得下：先选；收不下这一种的不在里面。太长的截掉，说一声
+  await host.sample("todo");
+  const long = await opened({ title: "读书摘抄", text: `${"字".repeat(19_990)}\n最后一行👨‍👩‍👧结尾${"字".repeat(50)}` });
+  assert.equal(await at(long), "#/give");
+  await has(long, "只会放进前 2 万个字");
+  assert.deepEqual(await long.$$eval("#main .rows strong", (all) => all.map((e) => e.textContent).sort()), ["待办", "收藏夹<b>"].sort());
+  await long.screenshot({ path: "/box/shots/分享进来-选应用.png" });
+  await long.$$eval("#main .rows a", (all) => all.find((e) => e.textContent.includes("收藏夹")).click());
+  await until("放进了备注", async () => (await value(long, "note").catch(() => "")).length > 19_000);
+  assert.equal(await value(long, "title"), "读书摘抄");
+  await has(long, "文字太长，只放了前 2 万个字");
+  await long.close();
+
+  // 开着的时候又分享来：正在填别的先问；只有一行的栏里不换行
+  const open = await phoneShell("#/open/keeper");
+  const { p, shell } = open;
+  await p.$eval(".app-ui [aria-haspopup=dialog]", (e) => e.click());
+  await p.waitForSelector(".ui-sheet[open] input[name=field-title]");
+  await p.type(".ui-sheet[open] input[name=field-title]", "写到一半");
+
+  await share(open, { title: "", text: "别的" });
+  await has(p, "收到了别的 app 分享来的内容");
+  await has(p, "正在填的还没有提交");
+  await p.screenshot({ path: "/box/shots/分享进来-正在填别的.png" });
+  await answer(open, "取消");
+  assert.equal(await value(p, "title"), "写到一半");
+  // 问的时候又来一个：只问一次，看最后来的
+  await share(open, { title: "", text: "旧的" });
+  await has(p, "正在填的还没有提交");
+  await share(open, { title: "", text: "买牛奶\n和鸡蛋" });
+  await until("交出去了", () => shell.received === undefined);
+  await answer(open, "看一看");
+  await until("去选应用", async () => await at(p) === "#/give");
+  assert.equal(await p.$("dialog[open]"), null);
+  await p.waitForSelector("#main .rows a");
+  await p.$$eval("#main .rows a", (all) => all.find((e) => e.textContent.includes("待办")).click());
+  await until("填进待办", async () => await value(p, "title").catch(() => "") === "买牛奶 和鸡蛋");
+  // 没有收到的也说清楚
+  await share(open, { error: "这张图片超过 20 MB，太大了" });
+  await until("说没有收到", async () => await at(p) === "#/give" || p.$("#incoming"));
+  await p.$eval("#incoming button", (e) => e.click()).catch(() => {});
+  await has(p, "这张图片超过 20 MB，太大了");
+  await p.close();
 }
 
 /** 清单里写了 optional 的：点到才问，和要发的内容在一张卡上；自己运行时得不到，也不来问。 */
@@ -2230,15 +2465,16 @@ async function phoneMoves() {
 }
 
 /** 像在安卓的外壳里那样打开：同样的地址和消息通道，命令由登录着的那一页转给核心。 */
-async function phoneShell(at = "") {
+async function phoneShell(at = "", more = {}) {
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
   await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
-  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。 */
-  const shell = { on: false, left: 0 };
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。`held`、`received`、`photo-back` 是它替页面拿着的，只给一次；`more` 里写它怎么答；`down`：核心没有在运行。 */
+  const shell = { on: false, left: 0, held: new Map(), ...more };
   await p.exposeFunction("toShell", async (said) => {
     const { id, path, body } = JSON.parse(said);
     if (!path.startsWith("/shell/")) {
+      if (shell.down) return JSON.stringify({ id, status: 503, body: "{}" });
       const r = await page.evaluate(async (path, body) => {
         const headers = { "Content-Type": "application/json", "X-Wishledger-Token": localStorage.getItem("wishledger-token") };
         const r = await fetch(path, { method: "POST", headers, body });
@@ -2251,14 +2487,21 @@ async function phoneShell(at = "") {
       shell.on = args.on;
       if (args.leave) shell.left += 1;
     }
+    const once = (k) => { const got = shell[k]; delete shell[k]; return got ?? {}; };
     const answer = path === "/shell/status" ? { files: true, notifications: true, exact: true, battery: true, keep: false, stopped: false, maker: "Google", failure: null }
-      : path === "/shell/received" ? {} : null;
+      : path === "/shell/photo" ? await shell.photo(args)
+      : ["/shell/received", "/shell/photo-back"].includes(path) ? once(path.slice(7)) : null;
     return JSON.stringify({ id, status: 200, body: JSON.stringify(answer) });
   });
   await p.setRequestInterception(true);
   p.on("request", async (r) => {
     if (r.url().startsWith("data:")) return r.continue();
     const path = new URL(r.url()).pathname;
+    if (path.startsWith("/held/")) {
+      const body = shell.held.get(path.slice(6));
+      shell.held.delete(path.slice(6));
+      return r.respond(body ? { status: 200, contentType: "image/jpeg", body } : { status: 404, body: "" });
+    }
     if (path !== "/channel") {
       const { headers, body } = await page.evaluate(async (path) => {
         const r = await fetch(path);
@@ -3304,6 +3547,66 @@ async function album() {
   assert.equal(seen.length, 1, "一天只记一条");
   // 后面的步骤要从没有收紧过的开始
   await cli("permissions", "album", "--set", "fs.read_image:@folder", "allow", "--yes");
+}
+
+/** 二维码：截图里一格一格读出来，和核心编的一样，四边有留白；核心编的解得出，由单元测试查。 */
+async function codes() {
+  await host.codes();
+  await enable(page, "codes");
+  await openIt();
+  await page.waitForSelector(".app-ui .qr");
+  const made = () => page.evaluate(async () => {
+    const { run } = await import("/api.js");
+    const all = [];
+    JSON.stringify((await run("app_view", { app: "codes" })).view, (k, v) => { if (k === "code") all.push(v); return v; });
+    return all;
+  });
+  const same = async (sel, { size, cells }) => {
+    const png = await (await page.$(sel)).screenshot({ encoding: "base64" });
+    const blank = await browser.newPage();
+    const seen = await blank.evaluate(async (png, side) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${png}`;
+      await image.decode();
+      const c = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+      c.drawImage(image, 0, 0);
+      const dot = (x, y) => {
+        const [r, g, b] = c.getImageData((x + 0.5) * image.width / side, (y + 0.5) * image.height / side, 1, 1).data;
+        return Math.max(r, g, b) < 30 ? "1" : Math.min(r, g, b) > 225 ? "0" : "?";
+      };
+      return Array.from({ length: side }, (_, y) => Array.from({ length: side }, (_, x) => dot(x, y)).join(""));
+    }, png, size + 8);
+    await blank.close();
+    const margin = Array(4).fill("0".repeat(size + 8));
+    const rows = Array.from({ length: size }, (_, y) => `0000${cells.slice(y * size, (y + 1) * size)}0000`);
+    assert.deepEqual(seen, [...margin, ...rows, ...margin]);
+  };
+  const first = await made();
+  await same(".app-ui .qr", first[0]);
+  await page.emulateMediaFeatures([{ name: "prefers-color-scheme", value: "dark" }]);
+  await same(".app-ui .qr", first[0]);
+  await page.emulateMediaFeatures([]);
+  assert.equal(await page.$eval(".app-ui .qr", (e) => e.getAttribute("aria-label")), "扫一扫，连家里的 Wi-Fi");
+
+  // 里面写的一字不差；内容换了，图也换，展开的还开着
+  await click("看里面写了什么", ".app-ui");
+  const inside = () => page.$eval(".app-ui .ui-qr details[open]", (e) => e.innerText);
+  assert.ok((await inside()).includes("WIFI:T:WPA;S:家里<b>;P:pass0;;"));
+  await shot("界面-二维码", { only: ["", "-深色", "-手机"] });
+  await click("换密码", ".app-ui");
+  await until("换了", async () => (await inside()).includes("P:pass1;;"));
+  await see("这个二维码画不出来：内容太长（1200 字节，最多 1000");
+  const next = await made();
+  assert.equal(next.length, 2, "太长的没有编");
+  assert.notEqual(next[0].cells, first[0].cells);
+  await same(".app-ui .qr", next[0]);
+
+  await click("我的名片", ".app-ui");
+  await until("弹出的", () => page.$(".ui-sheet .qr"));
+  await sleep(500);
+  await same(".ui-sheet .qr", next[1]);
+  await page.keyboard.press("Escape");
+  await until("关了", async () => !(await page.$(".ui-sheet")));
 }
 
 /** 画布里的图片：代码只写名字，图由系统画；能在上面画；收紧以后跟着没有。接着 album。 */
@@ -4808,7 +5111,7 @@ const PARTS = {
   界面: [open, appPages, () => host.wish_command(), home],
   许愿: [open, someApps, wishes, removing],
   模型: [open, () => host.sample("tidy-downloads"), models],
-  批准: [open, () => host.drink(), approving, offline, quitting],
+  批准: [open, () => host.drink(), approving, offline, asking, quitting],
   基本: [basics, folders, tightening],
 };
 

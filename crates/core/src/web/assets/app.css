@@ -91,6 +91,8 @@
 .tile .icon { width: 56%; height: 56%; }
 .tile.small { width: 26px; height: 26px; border-radius: 8px; }
 .tile.big { width: 52px; height: 52px; border-radius: 16px; }
+/* 二维码（qr.js）：深色里也是白底黑格，反过来的有的手机扫不出 */
+.qr { display: block; width: min(100%, 288px); aspect-ratio: 1; background: #fff; fill: #000; border-radius: var(--radius-s); shape-rendering: crispEdges; }
 * { box-sizing: border-box; }
 /* 应用自己画的有自己的行高 */
 :where(:not(.app-ui, .app-ui *, .ui-sheet, .ui-sheet *, .ui-viewer, .ui-viewer *)) { line-height: var(--leading); }
@@ -624,6 +626,9 @@ dialog .buttons { justify-content: flex-end; }
 #late { position: fixed; inset: calc(12px + var(--safe-top)) 12px auto auto; z-index: 4; width: min(420px, calc(100vw - 24px)); display: grid; gap: var(--s2); justify-items: start; background: var(--bad-soft); box-shadow: inset 0 0 0 1px var(--bad); border-radius: var(--radius-m); padding: var(--s3) var(--s4); font-size: var(--text-s); overflow-wrap: anywhere; }
 #late ul { display: grid; gap: var(--s2); list-style: none; margin: 0; padding: 0; max-height: min(240px, 35vh); overflow-y: auto; }
 #too-fast { position: fixed; inset: calc(12px + var(--safe-top)) auto auto 50%; transform: translateX(-50%); z-index: 4; width: max-content; max-width: calc(100vw - 24px); background: var(--ink); color: var(--bg); border-radius: var(--radius-m); padding: var(--s2) var(--s4); font-size: var(--text-s); pointer-events: none; }
+/* 分享来的内容，交给应用以前先看一眼 */
+.gift { display: grid; gap: var(--s2); padding: var(--s4); background: var(--surface); border-radius: var(--radius-m); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.gift img { max-width: 100%; max-height: 240px; border-radius: var(--radius-s); }
 #incoming { position: fixed; right: 24px; bottom: 24px; z-index: 5; width: min(420px, calc(100vw - 32px)); display: grid; gap: var(--s2); background: var(--surface); box-shadow: var(--shadow), inset 0 0 0 1px var(--line-strong); border-radius: var(--radius-m); padding: var(--s3) var(--s4); overflow-wrap: anywhere; }
 #offline { position: fixed; inset: auto 0 0 0; z-index: 4; background: var(--bad); color: var(--surface); padding: var(--s2) var(--s6); font-size: var(--text-s); text-align: center; }
 

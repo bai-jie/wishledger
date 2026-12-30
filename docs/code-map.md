@@ -52,6 +52,10 @@
 - 应用界面：`ui/`（`mod.rs` 画界面和界面操作，`view.rs` 部件的格式和检查，`fit.rs` 太长、太多时怎么办，`walk.rs` 界面的例子，`glance.rs` 首页的要点，`picture.rs` 查权限、取图片），前端在 `web/assets/`（`view.js` 外框和操作，`widgets.js` 部件，`pictures.js` 取图片和看大图，`view.css` 样子）。
 - 对话：`llm.ask` 的 `messages`（`model_call.rs` 的 `chat_body`），写到哪里、停止在 `progress.rs` 和 `broker.rs`（停止后哪些不做），网页在 `chat.js`，回答的排版在 `rich.js`。
 - 画布：`ui/canvas.rs`（把代码交给网页、启用前试一遍），`ui/canvas_js/`（引擎里先执行的 `prelude.js`、没有浏览器时检查的 `check.js`、给应用看的声明），网页里 `canvas.js` 核对单子并画、`canvas-worker.js` 开引擎，`sound.js` 合成声音；上限在 `canvas.rs`，和网页里 `canvas.js`、`sound.js` 的一致，有测试核对。
+- 二维码：`qr.rs`（编成格子、终端里的画法），网页在 `qr.js`。
+- 拍照、选照片：表单的字段写 `photo` 的，网页在 `widgets.js`，手机那一头是 `Photos.kt`。
+- 从别的 app 分享进来：清单的 `ui.receives` 在 `manifest.rs`（`Receive`），和界面对不对得上在 `ui/walk.rs`；网页在 `give.js`（认出标题和网址、选应用），手机那一头是 `Files.kt` 的 `Received`。
+- 替用户放进表单的（分享来的、开着相机时页面被系统收回过的）：`prefill.js`。
 - 首页的常用：`home.rs`。
 - 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`），网页在 `look.js`，外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`。
 - 特效：`effects.css`、`effects.js`。
@@ -60,4 +64,4 @@
 
 - 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来。
 - 图标：`packaging/icon.py`。
-- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的文件在 `Files.kt`；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
+- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的在 `Files.kt`，拍照和相册在 `Photos.kt`，等页面来取的图片由 `Page.kt` 给；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。

@@ -39,17 +39,17 @@
 .ui-row { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s2); align-items: center; }
 .ui-row > .ui-text:first-child { flex: 1 1 auto; }
 .ui-row > :is(.ui-card, .ui-column, .ui-stat) { flex: 1 1 200px; align-self: stretch; }
-.ui-row > :is(.ui-form, .ui-chart, .ui-table, .ui-group, .ui-calendar) { flex: 1 1 280px; }
+.ui-row > :is(.ui-form, .ui-chart, .ui-table, .ui-group, .ui-calendar, .ui-qr) { flex: 1 1 280px; }
 .ui-grid { display: grid; gap: calc(var(--gap) * .8); grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--text) * 9.3)), 1fr)); }
 .ui-grid.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: var(--gap); align-items: start; }
 
 /* 卡片：靠底色和很淡的影子分块 */
-.ui-card, .ui-stat:not(.main), .ui-list, .ui-chart, .ui-calendar:not(.week), .ui-form, .ui-table {
+.ui-card, .ui-stat:not(.main), .ui-list, .ui-chart, .ui-calendar:not(.week), .ui-form, .ui-table, .ui-qr {
   background: color-mix(in srgb, var(--surface) var(--solid, 100%), transparent); border-radius: var(--round); box-shadow: var(--shine, 0 0), var(--shadow);
 }
 .ui-card { display: grid; gap: var(--s3); padding: var(--s4); align-content: start; }
 /* 卡片里和弹出的里面不再套卡片 */
-:is(.ui-card, .ui-sheet) :is(.ui-list, .ui-chart, .ui-calendar, .ui-form:not(.quick), .ui-table), .ui-card .ui-stat, .ui-chart .ui-table { background: none; box-shadow: none; padding: 0; border-radius: 0; }
+:is(.ui-card, .ui-sheet) :is(.ui-list, .ui-chart, .ui-calendar, .ui-form:not(.quick), .ui-table, .ui-qr), .ui-card .ui-stat, .ui-chart .ui-table { background: none; box-shadow: none; padding: 0; border-radius: 0; }
 .ui-sheet :is(.ui-card, .ui-stat:not(.main)), .ui-card .ui-form.quick { background: var(--fill); box-shadow: none; }
 .ui-title { display: flex; align-items: center; gap: var(--s2); }
 /* 和系统的页面一样三层：段标题 18，卡片和图的名字 15，都是 600；组名（.ui-head）13，灰 */
@@ -267,6 +267,14 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-file .icon { flex: none; width: 1.3em; height: 1.3em; }
 .app-ui .ui-file input { position: absolute; inset: 0; width: 100%; height: 100%; min-height: 0; padding: 0; opacity: 0; cursor: pointer; }
 .ui-file:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--hue); }
+.ui-file-is { flex: 1; min-width: 0; min-height: 44px; display: flex; align-items: center; gap: var(--s2); padding: var(--s2) var(--s3); }
+/* 照片：看得出是哪一张，名字和大小写在旁边 */
+.ui-file:has(.ui-thumb) :is(label, .ui-file-is) { display: grid; grid-template-columns: auto 1fr; column-gap: var(--s3); row-gap: 0; padding: var(--s2); }
+.ui-thumb { grid-row: 1 / 3; width: 64px; height: 64px; object-fit: cover; border-radius: var(--round-small); background: var(--fill-2); }
+.ui-file:has(.ui-thumb) b { align-self: end; }
+.ui-file:has(.ui-thumb) small { align-self: start; }
+.ui-snap { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s2); }
+.app-ui .ui-snap button.ui-press { min-height: 48px; border-radius: var(--round-small); background: var(--fill); }
 .app-ui .ui-file button.ui-more { flex: none; width: 44px; height: 44px; background: none; box-shadow: none; color: var(--muted); }
 .ui-field { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; min-width: 0; }
 .ui-field legend { padding: 0; margin-bottom: var(--s2); }
@@ -434,6 +442,15 @@ button.ui-day { cursor: pointer; }
 .ui-image .ui-pic img { object-fit: contain; position: relative; }
 .ui-image .ui-pic canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; }
 .ui-image .ui-pic[data-state="ready"] img { filter: drop-shadow(0 2px 10px #0003); }
+.ui-qr { margin: 0; display: grid; justify-items: center; gap: var(--s3); padding: var(--s4); text-align: center; }
+.ui-qr figcaption { display: grid; gap: var(--s1); }
+.ui-qr figcaption span, .ui-qr details { color: var(--muted); font-size: var(--small); }
+.ui-qr strong { font-weight: 600; }
+.ui-qr details { justify-self: stretch; }
+.ui-qr details[open] { padding-left: 0; }
+.ui-qr summary { font-weight: 400; }
+.ui-qr summary, .ui-qr details[open] > summary { margin-inline: auto; }
+.ui-qr details > :not(summary) { text-align: start; }
 .ui-image > figcaption { color: var(--muted); font-size: var(--small); padding: 0 var(--s1); }
 .ui-album { display: grid; gap: var(--s1); grid-template-columns: repeat(auto-fill, minmax(max(96px, 30%), 1fr)); }
 .ui-album figure { margin: 0; min-width: 0; }

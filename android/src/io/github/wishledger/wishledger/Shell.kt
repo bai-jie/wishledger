@@ -8,10 +8,12 @@ import android.content.res.Resources
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.DocumentsContract
+import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -31,6 +33,23 @@ class Shell(private val at: MainActivity) {
     private var out: Pair<Uri, Writer>? = null
     private val none = JSONObject()
     private var askedAt = 0L
+    private var snap: Snap? = null
+
+    /**
+     * 正开着相机或相册。`place`：页面说的，放回哪里；`file`：相机拍到哪一个里，相册的没有。
+     * `back`：页面重新开过，原来等着的不在了，回答时把 `place` 也还给它。
+     */
+    private inner class Snap(val place: String, val file: String?, var back: Boolean, var done: ((JSONObject) -> Unit)?) {
+        var answer: JSONObject? = null
+
+        /** 有了结果，也有人等着，才回答。 */
+        fun settle() {
+            val tell = done ?: return
+            val got = answer ?: return
+            if (snap == this) snap = null
+            tell(if (back) got.put("place", place) else got)
+        }
+    }
 
     fun asked(what: String, args: JSONObject, done: (JSONObject) -> Unit) {
         when (what) {
@@ -87,6 +106,13 @@ class Shell(private val at: MainActivity) {
             "end" -> writer.execute { done(saved(end(args.getBoolean("ok")))) }
             "share" -> share(args.getString("name"), args.getString("text"), done)
             "received" -> done(Received.take())
+            "photo" -> photo(args.getString("from") == "camera", args.getString("place"), done)
+            // 页面刚打开时来问：上次开着相机时，页面是不是被收回过
+            "photo-back" -> snap?.let {
+                it.back = true
+                it.done = done
+                it.settle()
+            } ?: done(none)
             "browse" -> done(JSONObject().put("opened", browse(args.getString("page"))))
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
@@ -211,6 +237,55 @@ class Shell(private val at: MainActivity) {
         done(file?.let { arrayOf(it) })
     }
 
+    /** 拍一张，或选一张。相机和相册都是系统的，不用权限。 */
+    private fun photo(camera: Boolean, place: String, done: (JSONObject) -> Unit) {
+        // 页面一次只拍一张，前一次的已经没有人等了
+        snap?.file?.let { Photos.drop(at, it) }
+        val name = if (camera) Photos.make(at) else null
+        val s = Snap(place, name, false, done)
+        snap = s
+        val ways = if (name != null) listOf(Photos.camera(at, name))
+        else listOf(
+            Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"),
+            Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"),
+        )
+        if (ways.any { runCatching { at.startActivityForResult(it, PHOTO) }.isSuccess }) return
+        name?.let { Photos.drop(at, it) }
+        s.answer = JSONObject().put("error", if (camera) "这台手机上没有能拍照的 app" else "打不开相册")
+        s.settle()
+    }
+
+    /** 相机、相册关了。`ok`：用户拍了、选了；`file`：选的是哪一张。 */
+    fun shot(ok: Boolean, file: Uri?) {
+        val s = snap ?: return
+        writer.execute {
+            val got = runCatching {
+                when {
+                    s.file != null -> Photos.take(at, s.file, ok) ?: JSONObject().apply { if (ok) put("error", "相机没有交回照片，请再拍一次") }
+                    file != null -> Pictures.offer(files, file)
+                    else -> JSONObject()
+                }
+            }.getOrElse {
+                Log.w("wishledger", "照片读不了", it)
+                JSONObject().put("error", "这张照片打不开，换一张试试")
+            }
+            at.runOnUiThread {
+                s.answer = got
+                s.settle()
+            }
+        }
+    }
+
+    /** 界面可能要被收回：相机、相册还开着的话，记下放回哪里。 */
+    fun save(b: Bundle) {
+        snap?.let { b.putBundle(SNAP, Bundle().apply { putString("place", it.place); putString("file", it.file) }) }
+    }
+
+    fun restore(b: Bundle) {
+        val s = b.getBundle(SNAP) ?: return
+        snap = Snap(s.getString("place") ?: return, s.getString("file"), true, null)
+    }
+
     private fun saved(yes: Boolean) = JSONObject().put("saved", yes)
 
     private fun works(f: () -> Unit) = runCatching(f).onFailure { Log.w("wishledger", "存不了", it) }.isSuccess
@@ -236,6 +311,8 @@ class Shell(private val at: MainActivity) {
         const val SAVE = 1
         const val ASK_NOTIFY = 2
         const val OPEN = 3
+        const val PHOTO = 4
+        private const val SNAP = "snap"
         /** 和核心的 `version::release_page` 拼出来的一样。 */
         private val RELEASE = Regex("https://github\\.com/[\\w-][\\w.-]*/[\\w-][\\w.-]*/releases/tag/dev-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9a-f]{7}")
         private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS

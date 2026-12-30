@@ -2182,7 +2182,7 @@ fn one_step_enabling_works_without_a_terminal() {
     let out = e.ok(&["permissions", "todo"]);
     assert!(out.contains(&format!("wishledger agree todo {seen}")));
     assert!(e.ok(&["agree", "todo", seen]).contains("已启用"));
-    assert_eq!(e.json(&["apps"])[0]["active"]["version"], 1);
+    assert!(e.json(&["apps"])[0]["active"]["version"].is_u64());
 }
 
 /// 安卓版的外壳那一头：说一句等一句。

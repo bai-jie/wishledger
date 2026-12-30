@@ -2002,6 +2002,52 @@
         "properties": {
           "actor": {
             "type": "string"
+          },
+          "receives": {
+            "type": "array",
+            "items": {
+              "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+              "type": "object",
+              "properties": {
+                "action": {
+                  "description": "哪张表单：它的 `action` 的 `name`",
+                  "type": "string"
+                },
+                "text": {
+                  "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "link": {
+                  "description": "文字里的第一个网址",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "description": "标题，如网页的名字；有的 app 不给",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "image": {
+                  "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "action"
+              ]
+            },
+            "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限"
           }
         },
         "required": [
@@ -3036,6 +3082,52 @@
                     "properties": {
                       "actor": {
                         "type": "string"
+                      },
+                      "receives": {
+                        "type": "array",
+                        "items": {
+                          "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "description": "哪张表单：它的 `action` 的 `name`",
+                              "type": "string"
+                            },
+                            "text": {
+                              "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "link": {
+                              "description": "文字里的第一个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "title": {
+                              "description": "标题，如网页的名字；有的 app 不给",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "image": {
+                              "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "action"
+                          ]
+                        },
+                        "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限"
                       }
                     },
                     "required": [
@@ -4152,6 +4244,52 @@
                     "properties": {
                       "actor": {
                         "type": "string"
+                      },
+                      "receives": {
+                        "type": "array",
+                        "items": {
+                          "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "description": "哪张表单：它的 `action` 的 `name`",
+                              "type": "string"
+                            },
+                            "text": {
+                              "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "link": {
+                              "description": "文字里的第一个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "title": {
+                              "description": "标题，如网页的名字；有的 app 不给",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "image": {
+                              "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "action"
+                          ]
+                        },
+                        "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限"
                       }
                     },
                     "required": [
@@ -14274,6 +14412,52 @@
                     "properties": {
                       "actor": {
                         "type": "string"
+                      },
+                      "receives": {
+                        "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限",
+                        "type": "array",
+                        "items": {
+                          "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "description": "哪张表单：它的 `action` 的 `name`",
+                              "type": "string"
+                            },
+                            "text": {
+                              "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "link": {
+                              "description": "文字里的第一个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "title": {
+                              "description": "标题，如网页的名字；有的 app 不给",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "image": {
+                              "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "action"
+                          ]
+                        }
                       }
                     },
                     "additionalProperties": false,
@@ -17750,6 +17934,37 @@
                     ]
                   },
                   {
+                    "description": "二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么",
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "const": "qr"
+                      },
+                      "text": {
+                        "description": "扫出来的文字，最多 1000 字节（汉字一个算 3 字节）",
+                        "type": "string"
+                      },
+                      "label": {
+                        "description": "扫了会怎样，如 \"扫一扫，连家里的 Wi-Fi\"",
+                        "type": "string"
+                      },
+                      "note": {
+                        "description": "下面补充的一句，如 Wi-Fi 的名称",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "type",
+                      "text",
+                      "label"
+                    ]
+                  },
+                  {
                     "type": "object",
                     "properties": {
                       "type": {
@@ -18626,6 +18841,10 @@
                                   "const": "file"
                                 }
                               ]
+                            },
+                            "photo": {
+                              "description": "只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读",
+                              "type": "boolean"
                             },
                             "value": {
                               "description": "一开始填着的",
@@ -29756,6 +29975,52 @@
                     "properties": {
                       "actor": {
                         "type": "string"
+                      },
+                      "receives": {
+                        "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限",
+                        "type": "array",
+                        "items": {
+                          "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                          "type": "object",
+                          "properties": {
+                            "action": {
+                              "description": "哪张表单：它的 `action` 的 `name`",
+                              "type": "string"
+                            },
+                            "text": {
+                              "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "link": {
+                              "description": "文字里的第一个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "title": {
+                              "description": "标题，如网页的名字；有的 app 不给",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "image": {
+                              "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "action"
+                          ]
+                        }
                       }
                     },
                     "additionalProperties": false,
@@ -31608,6 +31873,52 @@
                   "description": "有自己的界面：同一个版本",
                   "type": "boolean"
                 },
+                "receives": {
+                  "description": "它的界面能收别的 app 分享来的什么：同一个版本",
+                  "type": "array",
+                  "items": {
+                    "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                    "type": "object",
+                    "properties": {
+                      "action": {
+                        "description": "哪张表单：它的 `action` 的 `name`",
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "link": {
+                        "description": "文字里的第一个网址",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "title": {
+                        "description": "标题，如网页的名字；有的 app 不给",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "image": {
+                        "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "action"
+                    ]
+                  }
+                },
                 "glance": {
                   "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
                   "type": [
@@ -32221,6 +32532,52 @@
               "ui": {
                 "description": "有自己的界面：同一个版本",
                 "type": "boolean"
+              },
+              "receives": {
+                "description": "它的界面能收别的 app 分享来的什么：同一个版本",
+                "type": "array",
+                "items": {
+                  "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                  "type": "object",
+                  "properties": {
+                    "action": {
+                      "description": "哪张表单：它的 `action` 的 `name`",
+                      "type": "string"
+                    },
+                    "text": {
+                      "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "link": {
+                      "description": "文字里的第一个网址",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "description": "标题，如网页的名字；有的 app 不给",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "image": {
+                      "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "action"
+                  ]
+                }
               },
               "glance": {
                 "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
@@ -32846,6 +33203,52 @@
                   "ui": {
                     "description": "有自己的界面：同一个版本",
                     "type": "boolean"
+                  },
+                  "receives": {
+                    "description": "它的界面能收别的 app 分享来的什么：同一个版本",
+                    "type": "array",
+                    "items": {
+                      "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                      "type": "object",
+                      "properties": {
+                        "action": {
+                          "description": "哪张表单：它的 `action` 的 `name`",
+                          "type": "string"
+                        },
+                        "text": {
+                          "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "link": {
+                          "description": "文字里的第一个网址",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "title": {
+                          "description": "标题，如网页的名字；有的 app 不给",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "image": {
+                          "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "action"
+                      ]
+                    }
                   },
                   "glance": {
                     "description": "应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有",
@@ -33666,6 +34069,52 @@
                       "properties": {
                         "actor": {
                           "type": "string"
+                        },
+                        "receives": {
+                          "description": "手机上，别的 app 分享来的文字、网址、图片能放进它的哪张表单，一张写一项。用户选了这个应用，\n系统就打开它的界面、替用户填好；用户自己提交以后应用才拿得到，所以不用权限",
+                          "type": "array",
+                          "items": {
+                            "description": "一张表单能收分享来的什么，各放进哪个字段（写字段的 `name`）。`text`、`link`、`image` 至少写一样",
+                            "type": "object",
+                            "properties": {
+                              "action": {
+                                "description": "哪张表单：它的 `action` 的 `name`",
+                                "type": "string"
+                              },
+                              "text": {
+                                "description": "分享来的文字；也写了 `link` 时，是去掉那个网址以后的",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "link": {
+                                "description": "文字里的第一个网址",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "title": {
+                                "description": "标题，如网页的名字；有的 app 不给",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "image": {
+                                "description": "一张图片，放进 `kind: \"file\"` 的字段",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "action"
+                            ]
+                          }
                         }
                       },
                       "additionalProperties": false,
@@ -45991,6 +46440,37 @@
             "properties": {
               "type": {
                 "type": "string",
+                "const": "qr"
+              },
+              "text": {
+                "type": "string",
+                "description": "扫出来的文字，最多 1000 字节（汉字一个算 3 字节）"
+              },
+              "label": {
+                "type": "string",
+                "description": "扫了会怎样，如 \"扫一扫，连家里的 Wi-Fi\""
+              },
+              "note": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "下面补充的一句，如 Wi-Fi 的名称"
+              }
+            },
+            "required": [
+              "type",
+              "text",
+              "label"
+            ],
+            "description": "二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
                 "const": "list"
               },
               "title": {
@@ -46863,6 +47343,10 @@
                           "const": "file"
                         }
                       ]
+                    },
+                    "photo": {
+                      "description": "只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读",
+                      "type": "boolean"
                     },
                     "value": {
                       "description": "一开始填着的",

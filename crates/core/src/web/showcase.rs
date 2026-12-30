@@ -9,6 +9,7 @@ use super::{CHARACTERS, NAMES};
 use crate::{
     capability,
     command::{CommandErrorCode, Response},
+    qr::Qr,
     timeline::{Operation, OperationStatus},
 };
 
@@ -203,6 +204,24 @@ fn check_operation(o: &Operation) -> Vec<String> {
     capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
+/// 二维码的格子要是核心编的，截图才真的扫得出。
+fn check_codes(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().flat_map(check_codes).collect(),
+        Value::Object(o) => {
+            let mut out: Vec<_> = o.values().flat_map(check_codes).collect();
+            if o.get("type").is_some_and(|t| t == "qr") {
+                let want = json!(Qr::new(o["text"].as_str().unwrap_or_default()).ok());
+                if o.get("code") != Some(&want) {
+                    out.push(format!("{} 的 code 应当是 {want}", o["text"]));
+                }
+            }
+            out
+        }
+        _ => vec![],
+    }
+}
+
 fn check(command: &str, data: &Value) -> Result<(), String> {
     if data == "$pending" {
         return Ok(());
@@ -221,7 +240,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
-        "phone_received" => return Ok(()),
+        "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的
         "third_party" => return Ok(()),
         "phone_browse" => return Ok(()),
@@ -297,6 +316,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         Response::Run(d) | Response::Triggered(d) => {
             d.operations.iter().flat_map(check_operation).collect()
         }
+        Response::AppView(_) => check_codes(data),
         _ => vec![],
     };
     problems.is_empty().then_some(()).ok_or(problems.join("；"))

@@ -25,7 +25,7 @@ use crate::{
         Config, Example, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, check_setting,
     },
     picking::{self, WHAT},
-    review::{HAS_UI, about, trigger_texts},
+    review::{about, trigger_texts, ui_texts},
     text::json_text,
     ui::look::{Color, Icon},
     uninstall::{AppData, data_of},
@@ -455,7 +455,7 @@ impl Core {
             Some(a) => Some(self.app_info(a)?.name),
         };
         let mut triggers = trigger_texts(m, None);
-        triggers.extend(m.ui.iter().map(|_| HAS_UI.into()));
+        triggers.extend(ui_texts(m));
         let titled = |k: &String| match m.settings.get(k) {
             Some(s) => format!("{k}（{}）", s.title),
             None => k.clone(),
