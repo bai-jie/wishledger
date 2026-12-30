@@ -766,6 +766,8 @@ wishledger ui ──(数据目录里的 socket)──► 常驻进程 ──► 
 **清透**，接近苹果的 Liquid Glass，按 iOS 27 调整后的：
 - 玻璃只用在浮着的一层：底栏、应用顶上的按钮、菜单、弹出的面板，透出并弯折后面的内容；内容的卡片不透明，应用的浮动按钮仍用自己的颜色，只加边上的光；少上色，颜色留给主要按钮和选中的那一项（[材质](https://developer.apple.com/design/human-interface-guidelines/materials)、[颜色](https://developer.apple.com/design/human-interface-guidelines/color)、[标签栏](https://developer.apple.com/design/human-interface-guidelines/tab-bars)）。
 - iOS 27 让玻璃后面散得更开，边缘加一圈暗边，高光更亮，用户能从最透调到完全着色，内容滚到浮着的栏下面时有统一的一层（[WWDC26](https://developer.apple.com/videos/play/wwdc2026/102/)）。“透明程度”就是照这个加的。
+- 底栏压在深色内容上会跟着变深、压在浅色上变浅，因为后面的颜色真的透过来一部分；但字不会像苹果那样在黑白之间换。网页读不到自己后面是什么颜色，要知道就得边滚边截图，会掉帧；所以改成留够底色，不管后面是什么，字都够清楚。
+- 顶上的淡出照苹果的滚动边缘效果（[滚动](https://developer.apple.com/design/human-interface-guidelines/scroll-views)）：又淡又模糊，只在上面有浮着的东西、并且滚动了才有。
 
 **柔彩**，接近 Material 3 Expressive。它是 Material 3 的延续，不是新的一代（[说明](https://m3.material.io/blog/building-with-m3-expressive)、[2026 年 5 月的更新](https://m3.material.io/blog/whats-new-at-io26)）：
 - 从一种颜色调出整套；安卓版可以取壁纸的颜色（[动态颜色](https://developer.android.com/develop/ui/views/theming/dynamic-colors)）。

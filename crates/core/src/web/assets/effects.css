@@ -76,7 +76,7 @@ body.offline #light { opacity: 0 !important; }
     --sheet-pane: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent);
     --veil: color-mix(in srgb, var(--bg) calc(100% - 9% * var(--clear, 1)), transparent);
     --rim: inset 0 1.5px 1px -.5px light-dark(#fff, #ffffff80), inset 0 -1px 1px -.5px light-dark(#ffffffd9, #ffffff47), inset 0 0 7px light-dark(#ffffff80, #ffffff1a), 0 0 0 .5px light-dark(#00000038, #000000b3), 0 8px 26px -8px #0000004d;
-    --frost: blur(3px) saturate(200%);
+    --frost: blur(5px) saturate(200%);
 
     & .page .app-bar .round { background: var(--pane); box-shadow: var(--rim); -webkit-backdrop-filter: var(--frost); backdrop-filter: var(--frost); }
     @media (max-width: 760px) {
