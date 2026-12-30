@@ -729,7 +729,7 @@ function keyInput(old, all, site) {
   const told = h("span", { class: "hint" });
   const mine = () => (all.some((s) => s.id === old?.secret && s.send_to === site()) ? old.secret : null);
   function draw() {
-    const match = all.filter((s) => s.send_to === site());
+    const match = all.filter((s) => s.send_to === site() && !s.address);
     const before = pick.value;
     fill(pick, h("option", { value: "paste" }, mine() ? "换一个新的密钥…" : "粘贴密钥"),
       match.map((s) => h("option", { value: s.id }, s.id === mine() ? `现在的密钥（${s.id}）` : `密钥库里的：${s.title}（${s.id}）`)),
@@ -781,14 +781,15 @@ function secrets(data, redraw) {
   const row = (s) => h("div", { class: "resource" },
     h("div", { class: "app-main" },
       h("strong", {}, named(s.title, s.id)), s.missing && [" ", tag(["值不见了，要重新填", "bad"])],
-      h("p", {}, "只会发给 ", u(s.send_to)),
+      h("p", {}, s.address ? ["整个网址都是密钥，只会往 ", u(s.send_to), " 提交"] : ["只会发给 ", u(s.send_to)]),
       h("p", { class: "meta" }, usedBy(s) ?? "没有用到")),
     h("div", { class: "buttons" },
       action("换值", async () => {
-        const value = input("new_value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+        const value = input("new_value", { type: "password", autocomplete: "new-password", placeholder: s.address ? "粘贴完整的网址" : "粘贴到这里" });
         const yes = await confirm({
           title: `换掉“${s.title}”的值`,
-          body: [h("p", {}, "用它的地方不用改，马上改用新的值。旧的值找不回来。"), field("新的密钥", value)], ok: "换掉",
+          body: [h("p", {}, "用它的地方不用改，马上改用新的值。旧的值找不回来。"),
+            s.address && h("p", {}, "换了网址就是换了地方：以前同意的不再算，会重新问你。"), field(s.address ? "新的网址" : "新的密钥", value)], ok: "换掉",
         });
         const pasted = value.value.trim();
         value.value = "";
@@ -814,18 +815,27 @@ function secrets(data, redraw) {
   const site = input("send_to", { placeholder: "api.example.com" });
   const name = input("secret_title", { maxlength: "100" });
   const value = input("value", { type: "password", autocomplete: "new-password", placeholder: "粘贴到这里" });
+  const where = field("只发给哪个网站", site);
+  // 网站从粘贴的网址里取
+  const whole = h("input", { type: "checkbox", name: "whole_address", onchange: () => {
+    where.hidden = whole.checked;
+    value.placeholder = whole.checked ? "粘贴完整的网址" : "粘贴到这里";
+  } });
   const add = async () => {
     if (!value.value.trim()) throw invalid("还没有粘贴密钥");
     // 常有人贴来整个网址
-    const to = host(site.value) || site.value.trim();
+    const address = whole.checked;
+    const to = address ? host(value.value) : host(site.value) || site.value.trim();
+    if (!to) throw invalid(address ? "这不是完整的网址，要从 https:// 开始粘贴" : "还没有填只发给哪个网站");
     const clear = handIn(site, name, value);
-    await storing("set_secret", { title: name.value.trim() || `${to} 的密钥`, send_to: to, value: value.value.trim() });
+    await storing("set_secret", { title: name.value.trim() || `${to} 的${address ? "网址" : "密钥"}`, send_to: to, value: value.value.trim(), address });
     if (!clear()) saved(form);
     await redraw();
   };
   const form = h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
-    field("只发给哪个网站", site), field("密钥", value), field("名称（可以不填）", name),
+    h("label", { class: "check" }, whole, "整个网址都是密钥，如 Discord、Slack 的 webhook"),
+    where, field("密钥", value), field("名称（可以不填）", name),
     h("div", { class: "buttons" }, action("添加", add, { type: "submit" })));
   return [h("h1", {}, "密钥"),
     data.secrets.length > 0 ? h("ul", { class: "rows" }, data.secrets.map((s) => h("li", {}, row(s)))) : h("p", { class: "lead" }, "还没有密钥。"),

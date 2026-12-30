@@ -46,6 +46,9 @@ pub struct PermissionReview {
     pub unmatched: Vec<String>,
     /// 什么时候运行
     pub triggers: Vec<String>,
+    /// 你不在时它也会自己运行
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub runs_alone: bool,
     /// 要请求的、别的应用实现的能力，各由谁来做
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<Need>,
@@ -1019,6 +1022,7 @@ impl Core {
             risks,
             permissions,
             triggers,
+            runs_alone: a.manifest.triggers.iter().any(|t| t.event != "manual"),
             provides,
             changes,
             digest,

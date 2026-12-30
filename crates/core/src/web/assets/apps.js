@@ -13,7 +13,7 @@ import { leaving, missing } from "/uninstall.js";
 import { afterSeen } from "/approvals.js";
 import { blind } from "/resources.js";
 import { storing } from "/secret.js";
-import { abilities, helpers, names as quoted, offered } from "/permissions.js";
+import { abilities, helpers, names as quoted, offered, sending } from "/permissions.js";
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
@@ -86,7 +86,7 @@ export async function one(root, { id }) {
     seen = now;
     // 设置里能选的密钥
     for (const s of settings) {
-      if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to);
+      if (s.spec.type === "secret") s.choices = secrets.filter((x) => x.send_to === s.spec.send_to && !!x.address === !!whole(s));
     }
     const redraw = () => draw(true);
     const ready = info.status !== "not_enabled_yet";
@@ -296,6 +296,7 @@ function steps(info, review, settings, redraw) {
   const broken = !!p?.error || !!views.get(info.app)?.its;
   if (!settings.length) delete names.fill_settings;
   if (!review.needs?.length || review.together) delete names.choose_provider;
+  const ask = now === "confirm_permissions" ? sending(review, redraw) : null;
   const body = {
     fill_settings: () => fillSettings(info, review, settings, redraw),
     choose_provider: () => lacking(review, info, settings, redraw),
@@ -304,10 +305,12 @@ function steps(info, review, settings, redraw) {
       why(review),
       abilities(review, info, redraw),
       helpers(review),
+      ask.element,
       review.together && h("p", { class: "hint" }, "先启用", quoted(offered(review)), "，再预演它；看过预演，它才会启用。"),
       h("div", { class: "buttons wide" }, review.together
-        ? armed(acting(`同意，启用${quoted(offered(review))}`, () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))
+        ? armed(acting(`同意，启用${quoted(offered(review))}`, async () => (await ask.ready()) && enableTogether(info, review, redraw), { class: "primary" }, waiting()))
         : acting("同意这些权限", async () => {
+          if (!(await ask.ready())) return;
           await run("confirm_permissions", { app: info.app, digest: review.digest });
           outdated.delete(info.app);
           await redraw();
@@ -497,7 +500,9 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
       [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
       [s.spec.description && u(s.spec.description),
-        s.spec.type === "secret" && [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"],
+        s.spec.type === "secret" && (whole(s) ? [" 粘贴完整的网址。它本身就是密钥：只会往 ", u(s.spec.send_to), " 提交，应用和记录里都看不到。",
+          Object.keys(whole(s)).length > 0 && ["发送时另加 ", u(Object.entries(whole(s)).map(([k, v]) => `${k}=${v}`).join("、")), "。"]]
+          : [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"]),
         info.active && s.value !== s.active_value
           ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
@@ -517,17 +522,20 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
 }
 
+/** 整个网址都是密钥的，发送时另加的固定参数；不是这种就没有。 */
+const whole = (s) => s.spec.send_as?.url;
+
 /** 密钥：选密钥库里已有的，或粘贴新的（保存时才存进去）。只传名字，不传值给应用。 */
 function secretInput(s, changed) {
   const paste = h("input", {
-    type: "password", autocomplete: "off", spellcheck: "false", placeholder: "粘贴到这里",
+    type: "password", autocomplete: "off", spellcheck: "false", placeholder: whole(s) ? `粘贴 https://${s.spec.send_to}/… 的完整网址` : "粘贴到这里",
     "aria-label": `粘贴${s.spec.title}`, oninput: changed,
   });
   let have = s.value ?? "";
   const save = async () => {
     if (!paste.value.trim()) return have;
     const clear = handIn(paste);
-    const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim() });
+    const made = await storing("set_secret", { title: s.spec.title, send_to: s.spec.send_to, value: paste.value.trim(), address: !!whole(s) });
     // 后面的步骤失败再点一次时，不要又存一条
     clear();
     have = made.id;

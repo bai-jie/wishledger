@@ -8736,6 +8736,13 @@
                             "notice"
                           ]
                         },
+                        "can_send": {
+                          "description": "往网站提交的才有：能提交到哪里、提交什么",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
                         "contracts": {
                           "description": "它能请求哪些能力，约定用 `Contract` 看",
                           "type": "array",
@@ -8769,6 +8776,10 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "runs_alone": {
+                    "description": "你不在时它也会自己运行",
+                    "type": "boolean"
                   },
                   "needs": {
                     "description": "要请求的、别的应用实现的能力，各由谁来做",
@@ -9326,6 +9337,13 @@
                         "notice"
                       ]
                     },
+                    "can_send": {
+                      "description": "往网站提交的才有：能提交到哪里、提交什么",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
                     "contracts": {
                       "description": "它能请求哪些能力，约定用 `Contract` 看",
                       "type": "array",
@@ -9359,6 +9377,10 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "runs_alone": {
+                "description": "你不在时它也会自己运行",
+                "type": "boolean"
               },
               "needs": {
                 "description": "要请求的、别的应用实现的能力，各由谁来做",
@@ -13107,6 +13129,13 @@
                                 "notice"
                               ]
                             },
+                            "can_send": {
+                              "description": "往网站提交的才有：能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
                             "contracts": {
                               "description": "它能请求哪些能力，约定用 `Contract` 看",
                               "type": "array",
@@ -13140,6 +13169,10 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "runs_alone": {
+                        "description": "你不在时它也会自己运行",
+                        "type": "boolean"
                       },
                       "needs": {
                         "description": "要请求的、别的应用实现的能力，各由谁来做",

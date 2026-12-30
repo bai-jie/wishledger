@@ -29,7 +29,7 @@ use crate::{
     review::{
         PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
     },
-    secrets::{number, site_in},
+    secrets::{number, site_in, site_shown},
     sends::{PerDay, StagedSend},
 };
 
@@ -79,6 +79,9 @@ pub struct PermissionEntry {
     /// 往网站提交的才有：选“允许”时最多自动提交几次，和已经自动提交了几次
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto: Option<AutoSends>,
+    /// 往网站提交的才有：能提交到哪里、提交什么
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub can_send: Vec<String>,
     /// 它能请求哪些能力，约定用 `Contract` 看
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub contracts: Vec<String>,
@@ -391,6 +394,7 @@ impl Look<'_> {
                         .then(|| hash(&json!([i.of, everywhere, choice, opens]))),
                     opens,
                     auto: self.auto(&i.of, choice),
+                    can_send: self.can_send(&i.of),
                     contracts: capability::for_apps()
                         .filter(|c| c.permission == i.of.permission)
                         .map(|c| c.name.to_string())
@@ -490,17 +494,28 @@ impl Look<'_> {
         out
     }
 
+    /// 往网站提交的：能提交到哪里、提交什么。
+    fn can_send(&self, of: &PermissionItem) -> Vec<String> {
+        let here = self.items(self.app).into_iter().find(|i| i.of == *of);
+        let sites = match here.and_then(|i| i.scope) {
+            Some(Scope::Domains(d)) if of.permission == capability::SEND => d,
+            _ => vec![],
+        };
+        let one = |d: &String| match d.contains('@') {
+            true => format!(
+                "只能提交到 {}，就这一个地址，提交什么不限。",
+                site_shown(d, Some(self.secrets))
+            ),
+            false => format!("可以提交到 {d} 上的任何地址，提交什么不限。"),
+        };
+        sites.iter().map(one).collect()
+    }
+
     fn opens(&self, of: &PermissionItem) -> Vec<String> {
         let mut out: Vec<String> = vec![];
         if of.permission == capability::SEND {
             out.push("以后它往这里提交的内容不会先给你看，发出去的收不回。".into());
-            let here = self.items(self.app).into_iter().find(|i| i.of == *of);
-            if let Some(Scope::Domains(d)) = here.and_then(|i| i.scope) {
-                out.extend(d.iter().map(|d| match d.contains('@') {
-                    true => format!("只能提交到 {} 的这一个地址，提交什么不限。", site_in(d)),
-                    false => format!("可以提交到 {d} 上的任何地址，提交什么不限。"),
-                }));
-            }
+            out.extend(self.can_send(of));
             if !self.app.manifest.provides.is_empty() {
                 out.push(
                     "别的应用请求它时也一样：别的应用交给它的内容，也可能不经你看就提交。".into(),

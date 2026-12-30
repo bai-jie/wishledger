@@ -142,6 +142,22 @@ POSTER = {
 }
 """,
 }
+# 整个网址都是密钥，会自己运行（事件没有人发，测试里用手动触发）
+WEBHOOK = {
+    "manifest.json": json.dumps({
+        "id": "webhook", "version": 1, "name": "开播提醒",
+        "triggers": [{"event": "manual", "actor": "main"}, {"event": "stream.started", "actor": "main"}],
+        "settings": {"to": {"title": "频道的网址", "type": "secret", "required": True,
+                            "send_to": "hooks.example.com", "send_as": {"url": {"wait": "true"}}}},
+        "permissions": {"net.send": [{"setting": "to"}], "state": True},
+    }),
+    "main.ts": """export default async function main(_m: Message, context: Context) {
+  const r = await net.send({ secret: context.settings.to, method: "POST", json: { content: "开播了" } });
+  await state.set({ key: "last", value: r.body });
+  return `对方说 ${r.body}`;
+}
+""",
+}
 # 界面想冒充系统的应用
 PANEL = {
     "manifest.json": json.dumps({
@@ -387,15 +403,17 @@ class Site(http.server.BaseHTTPRequestHandler):
     broken = False
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers["Content-Length"])).decode()
-        self.got.append({"host": self.headers["Host"], "path": self.path, "body": body, "once": self.headers["Idempotency-Key"]})
+        sent = self.rfile.read(int(self.headers["Content-Length"])).decode()
+        self.got.append({"host": self.headers["Host"], "path": self.path, "body": sent, "once": self.headers["Idempotency-Key"]})
         if Site.broken:  # 收下了，但没有回复就断开
             self.close_connection = True
             return
         self.send_response(200)
-        self.send_header("Content-Length", "2")
+        body = self.path.encode() if self.path.startswith("/api/webhooks/") else b"ok"
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(b"ok")
+        # 像真的网站那样，把收到的网址送回来
+        self.wfile.write(body)
 
     def log_message(self, *a):
         pass
@@ -557,6 +575,9 @@ class Host:
 
     def poster(self):
         self.install("poster", POSTER)
+
+    def webhook(self):
+        self.install("webhook", WEBHOOK)
 
     def site_got(self):
         return Site.got
