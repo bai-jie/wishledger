@@ -1389,7 +1389,7 @@
             "type": "integer",
             "format": "uint32",
             "minimum": 0,
-            "description": "像验证码、重置密码、登录提醒而没有列出来的有几封；不看 `from` 和 `subject`，这段时间里的都算"
+            "description": "这一次看到的里面，像验证码、重置密码、登录提醒而没有列出来的有几封，不管 `from`、`subject`；分几次列的要加起来"
           }
         },
         "required": [

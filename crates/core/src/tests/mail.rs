@@ -766,6 +766,23 @@ fn rules_and_tightening_stop_the_event_too() {
     assert_eq!(says(&e.trigger("r")), "denied|denied");
 }
 
+/// 只靠新邮件运行的应用不一定自己列：清单里要写的 `mail.list` 不算没用到，别的照样算。
+#[test]
+fn watching_uses_the_list_permission() {
+    let (e, _) = with_mail(|o| o.check_types = true);
+    let unused = |p: Package| match e.run(Command::Check { package: p.into() }) {
+        Response::Checked(c) => {
+            assert!(c.problems.is_empty(), "{c:?}");
+            c.unused_permissions
+        }
+        r => panic!("{r:?}"),
+    };
+    assert_eq!(unused(watcher("w", SUBJECTS)), ["mail.read"]);
+    let timer = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}]});
+    let idle = reader("r", 1, timer, "return '';");
+    assert_eq!(unused(idle), ["mail.list", "mail.read"]);
+}
+
 /// 应用只能碰用户选的那个文件夹。
 #[test]
 fn only_the_chosen_folder() {

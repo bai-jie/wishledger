@@ -280,7 +280,7 @@ if (message.kind === "event" && message.type === "mail.received") {
 }
 ```
 
-- 一来就要处理的（记账、提醒）用 `mail.received`：约 5 分钟看一次，新来的合成一批，每封只给一次，启用以前的不给；必须有 `mail.list` 权限。隔一段时间总结一次的用 `timer`，到时再用 `mail.list` 列，`since_ms` 写从什么时候起（`time.now` 的 `unix_ms` 减去几小时，或 `state` 里记的上次），要没读过的写 `unread: true`；`next` 不是 null 就写进 `before` 接着列，列几次就停，并说没有列全。
+- 一来就要处理的（记账、提醒）用 `mail.received`：约 5 分钟看一次，新来的合成一批，每封只给一次，启用以前的不给；一批放不下的（`remaining`）过一会儿接着给，不用自己去列。清单里必须有 `mail.list` 权限，代码里用不到它也要写。隔一段时间总结一次的用 `timer`，到时再用 `mail.list` 列，`since_ms` 写从什么时候起（`time.now` 的 `unix_ms` 减去几小时，或 `state` 里记的上次），要没读过的写 `unread: true`；`next` 不是 null 就写进 `before` 接着列，列几次就停，并说没有列全。
 - 只有 `mail.received` 这一个 trigger 时，用户手动运行收到的也是它，里面是最近的 5 封，可能处理过了。所以记一笔、通知一次这类事，做完用 `state` 记下邮件的 `id`，记过的跳过。
 - 主题、发件人、时间就够的，不读正文，也不申请 `mail.read`。要读的先按发件人和主题挑出来：每读一封都要等邮箱回答，算在 60 秒里，一次运行最多读 20 封左右，剩下的说还有几封。盯着谁、什么字做成设置，和名字、地址、主题都用 `includes` 比，先都 `toLowerCase()`。
 - 只能读：发信、回信、删除、移动、标成已读都做不到；应用读过的，在用户那里仍是没读过。
