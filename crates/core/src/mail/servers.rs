@@ -108,11 +108,7 @@ const ALL: &[One] = &[
     },
     One {
         name: "iCloud 邮箱",
-        domains: &[
-            ("icloud.com", APPLE),
-            ("me.com", APPLE),
-            ("mac.com", APPLE),
-        ],
+        domains: &[("icloud.com", APPLE), ("me.com", APPLE), ("mac.com", APPLE)],
         host: None,
         help: "在 account.apple.com 的“登录与安全 → App 专用密码”里生成一个，填在这里。不要填 Apple 账户的密码。",
     },
@@ -173,8 +169,7 @@ const APPLE: &str = "imap.mail.me.com";
 const WEB: &str = "在网页版的设置里打开 IMAP，填给其他软件用的授权码（有的叫客户端专用密码）。";
 const APP: &str = "在网页版的账号安全设置里生成一个“应用专用密码”，填在这里。";
 
-const MICROSOFT: &str =
-    "微软的邮箱（Outlook、Hotmail）不再让其他软件用密码收信，加不了。可以在那边设一条规则，把邮件自动转发到另一个邮箱，再加那个邮箱。";
+const MICROSOFT: &str = "微软的邮箱（Outlook、Hotmail）不再让其他软件用密码收信，加不了。可以在那边设一条规则，把邮件自动转发到另一个邮箱，再加那个邮箱。";
 const PROTON: &str = "Proton 的邮件是加密存的，其他软件不能直接收，加不了。";
 
 /// 加不了的。
@@ -198,11 +193,7 @@ const BLOCKED: &[(&str, &[&str], &str)] = &[
         ],
         MICROSOFT,
     ),
-    (
-        "Proton",
-        &["proton.me", "protonmail.com", "pm.me"],
-        PROTON,
-    ),
+    ("Proton", &["proton.me", "protonmail.com", "pm.me"], PROTON),
 ];
 
 /// 给界面的一整张表。
@@ -243,7 +234,8 @@ pub fn host(address: &str) -> Option<&'static str> {
 pub fn blocked(address: &str) -> Option<&'static str> {
     let d = domain(address);
     let mut all = BLOCKED.iter();
-    all.find(|(_, domains, _)| domains.contains(&d)).map(|x| x.2)
+    all.find(|(_, domains, _)| domains.contains(&d))
+        .map(|x| x.2)
 }
 
 /// 登录时用的名字，先试前面的。苹果的只要 `@` 前面的，不行再用整个地址。
@@ -259,7 +251,9 @@ pub fn address(s: &str) -> Option<String> {
     let s = s.trim().to_ascii_lowercase();
     let (name, site) = s.split_once('@')?;
     let ok = (1..=64).contains(&name.len())
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-=&~".contains(&b))
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._+-=&~".contains(&b))
         && is_host(site);
     ok.then_some(s)
 }
@@ -268,14 +262,18 @@ pub fn address(s: &str) -> Option<String> {
 pub fn is_host(s: &str) -> bool {
     let label = |l: &str| {
         (1..=63).contains(&l.len())
-            && l.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && l.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
             && !l.starts_with('-')
             && !l.ends_with('-')
     };
     s.len() <= 253
         && s.contains('.')
         && s.split('.').all(label)
-        && !s.rsplit('.').next().is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
+        && !s
+            .rsplit('.')
+            .next()
+            .is_some_and(|l| l.bytes().all(|b| b.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -304,11 +302,30 @@ mod tests {
     #[test]
     fn addresses_and_hosts() {
         assert_eq!(address(" Me.Too@QQ.com ").as_deref(), Some("me.too@qq.com"));
-        for bad in ["", "me", "me@", "@qq.com", "me@qq", "a/b@qq.com", "a b@qq.com", "me@1.2.3.4", "我@qq.com", "a@b@c.com", "a@-b.com"] {
+        for bad in [
+            "",
+            "me",
+            "me@",
+            "@qq.com",
+            "me@qq",
+            "a/b@qq.com",
+            "a b@qq.com",
+            "me@1.2.3.4",
+            "我@qq.com",
+            "a@b@c.com",
+            "a@-b.com",
+        ] {
             assert_eq!(address(bad), None, "{bad}");
         }
         assert!(is_host("imap.example.com"));
-        for bad in ["localhost", "127.0.0.1", "a..b", "Example.com", "a.com:993", "[::1]"] {
+        for bad in [
+            "localhost",
+            "127.0.0.1",
+            "a..b",
+            "Example.com",
+            "a.com:993",
+            "[::1]",
+        ] {
             assert!(!is_host(bad), "{bad}");
         }
         assert_eq!(names("me@icloud.com", APPLE), ["me", "me@icloud.com"]);

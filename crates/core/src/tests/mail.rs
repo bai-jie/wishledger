@@ -139,7 +139,10 @@ fn told(e: &Env, app: &str) -> Vec<String> {
         .filter(|p| p["mailbox"] != "")
         .map(|p| {
             let mails = p["mails"].as_array().unwrap();
-            let names: Vec<_> = mails.iter().map(|m| m["subject"].as_str().unwrap()).collect();
+            let names: Vec<_> = mails
+                .iter()
+                .map(|m| m["subject"].as_str().unwrap())
+                .collect();
             format!("{}+{}-{}", names.join("|"), p["remaining"], p["hidden"])
         })
         .collect()
@@ -200,7 +203,10 @@ fn an_account_is_kept_only_after_logging_in() {
         let f = f.unwrap().path();
         if f.is_file() && f.file_name().unwrap() != "secrets.json" {
             let b = fs::read(&f).unwrap();
-            assert!(!b.windows(CODE.len()).any(|w| w == CODE.as_bytes()), "{f:?}");
+            assert!(
+                !b.windows(CODE.len()).any(|w| w == CODE.as_bytes()),
+                "{f:?}"
+            );
         }
     }
 
@@ -247,7 +253,7 @@ fn a_mail_code_can_not_be_used_as_a_secret() {
     add(&e);
     let id = secrets(&e).remove(0).id;
     let app = |site: &str| {
-        let key = json!({"title": "密钥", "type": "secret", "required": true, "send_to": site, "send_as": "bearer"});
+        let key = json!({"title": "密钥", "type": "secret", "required": true, "send_to": site, "send_as": {"header": "Authorization"}});
         let m = json!({"settings": {"key": key}, "permissions": {"net.get": ["*.example.com"]}});
         package("k", 1, m, &actor(""))
     };
@@ -291,7 +297,10 @@ fn choosing_a_mailbox() {
     assert_eq!(accounts(&e).accounts[0].used_by, ["w"]);
     let r = e.permissions("w");
     let text = format!("{:?}", r.triggers);
-    assert!(text.contains("me@example.com 的收件箱里来了新邮件时"), "{text}");
+    assert!(
+        text.contains("me@example.com 的收件箱里来了新邮件时"),
+        "{text}"
+    );
     assert_eq!(r.sensitive_mail, Some(false));
     // 删了邮箱：启用不了，说清楚是哪个
     e.run(Command::RemoveMailAccount {
@@ -306,9 +315,18 @@ fn listing_and_reading() {
     let (e, mail) = mail_env();
     add(&e);
     let day = 24 * 60 * MIN;
-    mail.deliver(letter("老师 <t@school.example>", "作业一", "第一课"), now(&e) - 3 * day);
-    mail.deliver(letter("t@school.example", "作业二", "第二课"), now(&e) - day);
-    mail.deliver(letter("Shop <no-reply@shop.example>", "发货了", "在路上"), now(&e) - MIN);
+    mail.deliver(
+        letter("老师 <t@school.example>", "作业一", "第一课"),
+        now(&e) - 3 * day,
+    );
+    mail.deliver(
+        letter("t@school.example", "作业二", "第二课"),
+        now(&e) - day,
+    );
+    mail.deliver(
+        letter("Shop <no-reply@shop.example>", "发货了", "在路上"),
+        now(&e) - MIN,
+    );
     mail.change(|s| s.folders.get_mut("INBOX").unwrap().letters[1].seen = true);
     let got = ask(
         &e,
@@ -320,7 +338,7 @@ fn listing_and_reading() {
          const last = await mail.list({ mailbox, limit: 1 });
          const older = await mail.list({ mailbox, before: last.next, limit: 5 });
          const newer = await mail.list({ mailbox, after: all.mails[2].id });
-         const late = await mail.list({ mailbox, since_ms: Date.now() - 2 * 86400000 });
+         const late = await mail.list({ mailbox, since_ms: (await time.now()).unix_ms - 2 * 86400000 });
          const one = await mail.read({ mailbox, id: all.mails[2].id });
          return [names(all), names(unread), names(from), names(last), names(older), names(newer), names(late),
            one.from.name, one.from.address, one.text.trim(), one.unread, one.attachments.length].join('\\n');",
@@ -330,7 +348,10 @@ fn listing_and_reading() {
 
     // 账本里没有正文，只有校验和
     let ledger = whole_ledger(&e);
-    assert!(ledger.contains("作业一") && !ledger.contains("第一课"), "{ledger}");
+    assert!(
+        ledger.contains("作业一") && !ledger.contains("第一课"),
+        "{ledger}"
+    );
     // 只读：没有一条会改邮箱的命令
     let heard = mail.heard();
     assert!(heard.iter().any(|c| c.contains("BODY.PEEK[]")), "{heard:?}");
@@ -342,7 +363,10 @@ fn listing_and_reading() {
             || reads.iter().any(|r| word.starts_with(r))
             || word.starts_with("FETCH")
             || word == "UID FETCH";
-        assert!(ok && !(c.contains("BODY[") && !c.contains("BODY.PEEK[")), "{c}");
+        assert!(
+            ok && !(c.contains("BODY[") && !c.contains("BODY.PEEK[")),
+            "{c}"
+        );
     }
 }
 
@@ -350,10 +374,23 @@ fn listing_and_reading() {
 fn mails_that_look_like_codes_are_held_back() {
     let (e, mail) = mail_env();
     add(&e);
-    mail.deliver(letter("a@example.org", "晚上吃什么", "随便"), now(&e) - 3 * MIN);
-    mail.deliver(letter("no-reply@bank.example", "登录验证码", "验证码是 839201"), now(&e) - 2 * MIN);
+    mail.deliver(
+        letter("a@example.org", "晚上吃什么", "随便"),
+        now(&e) - 3 * MIN,
+    );
+    mail.deliver(
+        letter("no-reply@bank.example", "登录验证码", "验证码是 839201"),
+        now(&e) - 2 * MIN,
+    );
     // 主题看不出来，读了正文才知道
-    mail.deliver(letter("no-reply@site.example", "你好", "你的验证码是 839201，5 分钟内有效"), now(&e) - MIN);
+    mail.deliver(
+        letter(
+            "no-reply@site.example",
+            "你好",
+            "你的验证码是 839201，5 分钟内有效",
+        ),
+        now(&e) - MIN,
+    );
     let body = "const l = await mail.list({ mailbox }); const out = [l.mails.length, l.hidden];
          for (const m of l.mails) try { const r = await mail.read({ mailbox, id: m.id }); out.push(r.subject); }
            catch (e) { out.push(e.code); }
@@ -370,7 +407,10 @@ fn mails_that_look_like_codes_are_held_back() {
     let Response::Permissions(r) = e.run(on("a", true)) else {
         panic!()
     };
-    assert_eq!((r.sensitive_mail, r.needs_confirmation), (Some(true), false));
+    assert_eq!(
+        (r.sensitive_mail, r.needs_confirmation),
+        (Some(true), false)
+    );
     assert!(r.risks.iter().any(|x| x.contains("验证码")), "{r:?}");
     assert_eq!(says(&e.trigger("a")), "3|0|你好|登录验证码|晚上吃什么");
     assert_eq!(ask(&e, "b", body), "2|1|denied|晚上吃什么");
@@ -381,7 +421,12 @@ fn mails_that_look_like_codes_are_held_back() {
     e.run(on("a", true));
     let timer = json!({"triggers": [{"event": "timer", "every": "30d", "actor": "main"}]});
     e.install(reader("a", 2, timer.clone(), "return 'x';"));
-    assert!(e.permissions("a").risks.iter().any(|x| x.contains("验证码")));
+    assert!(
+        e.permissions("a")
+            .risks
+            .iter()
+            .any(|x| x.contains("验证码"))
+    );
     let no_mail = package("a", 3, timer.clone(), &actor("return 'x';"));
     e.enable(no_mail.clone());
     let x = e.fail(on("a", true));
@@ -415,7 +460,10 @@ fn attachments_go_to_the_app_but_not_to_the_ledger() {
          return [text.trim(), a.name, a.type, a.size, f.name, f.size, f.data.length, gone].join('|');",
     );
     let size = content.len();
-    let want = format!("请查收|a.pdf|application/pdf|{size}|a.pdf|{size}|{}|not_found", b64.len());
+    let want = format!(
+        "请查收|a.pdf|application/pdf|{size}|a.pdf|{size}|{}|not_found",
+        b64.len()
+    );
     assert_eq!(got, want);
     let ledger = whole_ledger(&e);
     assert!(!ledger.contains(&b64) && !ledger.contains("请查收"));
@@ -448,10 +496,16 @@ fn new_mails_come_once() {
     assert_eq!(told(&e, "w").len(), 1);
 
     // 像验证码的只给个数；全是的话不运行，也不留记录
-    mail.deliver(letter("no-reply@bank.example", "登录验证码", "839201"), now(&e));
+    mail.deliver(
+        letter("no-reply@bank.example", "登录验证码", "839201"),
+        now(&e),
+    );
     note(&mail, &e, "三");
     pass(&e, 5 * MIN);
-    mail.deliver(letter("no-reply@bank.example", "登录验证码", "839202"), now(&e));
+    mail.deliver(
+        letter("no-reply@bank.example", "登录验证码", "839202"),
+        now(&e),
+    );
     pass(&e, 5 * MIN);
     note(&mail, &e, "四");
     pass(&e, 5 * MIN);
@@ -502,10 +556,10 @@ fn new_mails_after_breaks() {
     assert_eq!(told(&e, "w")[2..], ["编号换了+0-0"]);
 
     // 换了授权码：接着看，不从头来
-    note(&mail, &e, "换授权码时");
+    note(&mail, &e, "换过以后");
     add(&e);
     pass(&e, 0);
-    assert_eq!(told(&e, "w")[3..], ["换授权码时+0-0"]);
+    assert_eq!(told(&e, "w")[3..], ["换过以后+0-0"]);
 }
 
 #[test]
@@ -602,7 +656,8 @@ fn a_refused_login_is_not_tried_over_and_over() {
         address: USER.into(),
     });
     assert!(x.message.contains("授权码"), "{x}");
-    let Response::MailAccount(a) = e.run(account(Some("imap.example.com"), Some("changed-code"))) else {
+    let Response::MailAccount(a) = e.run(account(Some("imap.example.com"), Some("changed-code")))
+    else {
         panic!()
     };
     assert_eq!(a.problem, None);
@@ -664,7 +719,15 @@ fn rules_and_tightening_stop_the_event_too() {
     let body = "const mailbox = context.settings.inbox; const out = [];
         for (const f of [() => mail.read({ mailbox, id: '7-3' }), () => mail.attachment({ mailbox, id: '7-3', number: 1 })])
           try { await f(); } catch (e) { out.push(e.code); } return out.join('|');";
-    enable(&e, reader("r", 1, json!({"triggers": [{"event": "timer", "every": "30d", "actor": "main"}]}), body));
+    enable(
+        &e,
+        reader(
+            "r",
+            1,
+            json!({"triggers": [{"event": "timer", "every": "30d", "actor": "main"}]}),
+            body,
+        ),
+    );
     super::switches::choose(&e, "r", "mail.read:@inbox", Choice::Deny);
     assert_eq!(says(&e.trigger("r")), "denied|denied");
 }
@@ -686,7 +749,7 @@ fn only_the_chosen_folder() {
            try { await mail.list({ mailbox: m }); out.push('ok'); } catch (e) { out.push(e.code); }
          return out.join('|');",
     );
-    assert_eq!(got, "not_permitted|not_permitted|invalid_args|not_permitted");
+    assert_eq!(got, "denied|denied|denied|denied");
 }
 
 /// 慢的邮箱：到时间就算了，不会一直等；停用以后马上停下。
@@ -696,12 +759,17 @@ fn slow_servers_are_given_up() {
     add(&e);
     mail.change(|s| {
         s.tricks = Some(Arc::new(|c| {
-            c.starts_with("FETCH").then(|| Trick::Wait(Duration::from_secs(5)))
+            c.starts_with("FETCH")
+                .then(|| Trick::Wait(Duration::from_secs(5)))
         }));
     });
     note(&mail, &e, "一");
     let t = std::time::Instant::now();
-    let got = ask(&e, "a", "try { await mail.list({ mailbox }); } catch (e) { return e.code; }");
+    let got = ask(
+        &e,
+        "a",
+        "try { await mail.list({ mailbox }); } catch (e) { return e.code; }",
+    );
     assert_eq!(got, "network");
     assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
 }
@@ -736,7 +804,10 @@ fn previews_use_the_latest_mails() {
     for n in 1..=7 {
         note(&mail, &e, &format!("第 {n} 封"));
     }
-    mail.deliver(letter("no-reply@bank.example", "登录验证码", "839201"), now(&e));
+    mail.deliver(
+        letter("no-reply@bank.example", "登录验证码", "839201"),
+        now(&e),
+    );
     enable(&e, watcher("w", SUBJECTS));
     let d = e.trigger("w");
     assert_eq!(says(&d), "第 3 封|第 4 封|第 5 封|第 6 封|第 7 封+0-1");
@@ -755,7 +826,8 @@ fn what_a_manifest_may_say_about_mail() {
         let p = package("x", 1, m, &actor(""));
         p.manifest.validate()
     };
-    let good = json!({"settings": {"inbox": inbox}, "permissions": {"mail.list": at}, "triggers": on});
+    let good =
+        json!({"settings": {"inbox": inbox}, "permissions": {"mail.list": at}, "triggers": on});
     check(good.clone()).unwrap();
     let change = |path: &str, v: Value| {
         let mut m = good.clone();

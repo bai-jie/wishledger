@@ -131,7 +131,10 @@ fn not_a_tls_server_and_limits() {
     c.budget = 50_000;
     assert!(matches!(c.line(soon()), Err(MailError::Failed(_))));
     // 没有人听的端口
-    let addr = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
+    let addr = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
     let e = connect(&[addr], soon()).unwrap_err().to_string();
     assert!(e.contains("拒绝了连接"), "{e}");
 }

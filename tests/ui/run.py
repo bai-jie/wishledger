@@ -14,6 +14,8 @@ UI_JOBS=2 最多同时跑两份，1 就是一份接一份。
 
 import collections, http.server, json, os, pathlib, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
 
+import fake_mail
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
 BROWSER = os.environ.get("UI_BROWSER") or "chromium"
@@ -109,6 +111,24 @@ KEYED = {
         "triggers": [{"event": "manual", "actor": "main"}],
     }),
     "main.ts": "export default async function main(_m: Message, context: Context) { return context.settings.key; }\n",
+}
+# 来了新邮件就运行的应用
+MAILS = {
+    "manifest.json": json.dumps({
+        "id": "mails", "version": 1, "name": "来信提醒", "icon": "mail", "color": "indigo",
+        "settings": {"inbox": {"title": "看哪个邮箱", "type": "mailbox", "required": True}},
+        "triggers": [{"event": "mail.received", "mailbox": {"setting": "inbox"}, "actor": "main"}],
+        "permissions": {"mail.list": [{"setting": "inbox"}], "mail.read": [{"setting": "inbox"}], "notify": True},
+    }),
+    "main.ts": """export default async function main(message: Message, context: Context) {
+  const { mails, hidden } = message.payload as MailReceivedPayload;
+  for (const m of mails) {
+    const { text } = await mail.read({ mailbox: context.settings.inbox, id: m.id }, { reason: "看看说了什么" });
+    await notify({ title: m.subject, body: `${m.from.name}（${m.from.address}）：${text.trim()}` });
+  }
+  return `来了 ${mails.length} 封，没给看 ${hidden} 封`;
+}
+""",
 }
 # 用模型的应用
 ASKER = {
@@ -585,7 +605,7 @@ def command(*args):
 
 
 # 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
-PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80}
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "基本": 110, "批准": 90}
 # 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
 # 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
 ROOM, LOW = 5700, 2000
@@ -596,6 +616,7 @@ class Host:
     mcps = []
     models = None
     site = None
+    mail = None
 
     def cli(self, *args):
         r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
@@ -607,8 +628,10 @@ class Host:
         if not self.site:
             self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
             threading.Thread(target=self.site.serve_forever, daemon=True).start()
+            self.mail = fake_mail.start()
         self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
-                                       env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
+                                       env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_MAIL": self.mail,
+                                            "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
         for _ in range(100):
             if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
                 return
@@ -752,6 +775,19 @@ class Host:
 
     def filler(self):
         self.install("filler", FILLER)
+
+    def mails(self):
+        self.install("mails", MAILS)
+
+    def mail_comes(self, sender, subject, text):
+        fake_mail.comes(sender, subject, text)
+
+    def mail_code(self, code):
+        """邮箱那边换了授权码，以前的作废。"""
+        fake_mail.change_code(code)
+
+    def mail_heard(self):
+        return fake_mail.heard
 
     def site_got(self):
         return Site.got

@@ -82,7 +82,11 @@ fn parser() -> MessageParser {
 fn open(raw: &[u8], only_head: bool) -> Result<Message<'static>, String> {
     let end = [&b"\n\r\n"[..], b"\n\n"]
         .iter()
-        .filter_map(|e| raw.windows(e.len()).position(|w| w == *e).map(|i| i + e.len()))
+        .filter_map(|e| {
+            raw.windows(e.len())
+                .position(|w| w == *e)
+                .map(|i| i + e.len())
+        })
         .min()
         .unwrap_or(raw.len());
     let (head, body) = raw.split_at(end);
@@ -104,7 +108,10 @@ fn head(m: &Message) -> Head {
     let subject = line(r.subject().unwrap_or_default(), MAX_NAME);
     Head {
         sensitive: private::by_subject(&subject, &from.address),
-        date_ms: r.date().filter(|d| d.is_valid()).map(|d| d.to_timestamp() * 1000),
+        date_ms: r
+            .date()
+            .filter(|d| d.is_valid())
+            .map(|d| d.to_timestamp() * 1000),
         from,
         subject,
     }
@@ -171,19 +178,19 @@ fn is_body(p: &MessagePart) -> bool {
     matches!(p.role(), TextBody | HtmlBody | CopiedBody)
 }
 
-fn attachment(raw: &[u8], number: u32) -> Result<Taken, String> {
+/// 没有这个编号的附件就没有。
+fn attachment(raw: &[u8], number: u32) -> Result<Option<Taken>, String> {
     let m = open(raw, false)?;
     let (text, links) = body(&m);
     let i = (number as usize).wrapping_sub(1);
     let all = leaves(&m);
     let p = all.get(i).filter(|p| !is_body(p));
-    let p = p.ok_or_else(|| format!("这封邮件没有编号是 {number} 的附件"))?;
-    Ok(Taken {
+    Ok(p.map(|p| Taken {
         data: base64(&p.decoded()),
         name: name_of(p, i),
         kind: kind_of(p),
         sensitive: head(&m).sensitive || private::by_text(&text, &links),
-    })
+    }))
 }
 
 fn kind_of(p: &MessagePart) -> String {
@@ -230,7 +237,10 @@ fn file_name(name: &str, i: usize, kind: &str) -> String {
     if name.chars().count() <= most {
         return name.into();
     }
-    let end = name.rsplit_once('.').map(|(_, e)| e).filter(|e| e.len() <= 10);
+    let end = name
+        .rsplit_once('.')
+        .map(|(_, e)| e)
+        .filter(|e| e.len() <= 10);
     let short: String = name.chars().take(most).collect();
     end.map_or(short.clone(), |e| format!("{short}….{e}"))
 }
@@ -283,7 +293,15 @@ fn body(m: &Message) -> (String, Vec<String>) {
     }
     let mut plain = String::new();
     for p in r.text_body().filter(|p| matches!(p.kind(), PartKind::Text)) {
-        add(&mut plain, &tidy(&text_of(&p)));
+        let text = tidy(&text_of(&p));
+        let written = text.split_whitespace().filter(|w| w.contains("://"));
+        let room = MAX_LINKS.saturating_sub(links.len());
+        links.extend(
+            written
+                .take(room)
+                .map(|w| w.chars().take(2000).collect::<String>()),
+        );
+        add(&mut plain, &text);
     }
     // 有的信文字版只写一句“请用支持 HTML 的软件打开”
     let count = |s: &str| s.chars().filter(|c| !c.is_whitespace()).count();
@@ -480,7 +498,9 @@ fn next_tag(html: &str, mut at: usize) -> Option<Tag<'_>> {
         if !close && matches!(name.as_str(), "script" | "style") {
             let stop = format!("</{name}");
             let rest = &b[end..];
-            at = end + (rest.windows(stop.len())).position(|w| w.eq_ignore_ascii_case(stop.as_bytes()))?;
+            at = end
+                + (rest.windows(stop.len()))
+                    .position(|w| w.eq_ignore_ascii_case(stop.as_bytes()))?;
             continue;
         }
         return Some(Tag {
@@ -498,11 +518,17 @@ fn attribute(rest: &str, name: &str) -> Option<String> {
     let b = rest.as_bytes();
     let mut at = 0;
     while at < b.len() {
-        while b.get(at).is_some_and(|c| c.is_ascii_whitespace() || *c == b'/') {
+        while b
+            .get(at)
+            .is_some_and(|c| c.is_ascii_whitespace() || *c == b'/')
+        {
             at += 1;
         }
         let from = at;
-        while b.get(at).is_some_and(|c| !c.is_ascii_whitespace() && !b"=/".contains(c)) {
+        while b
+            .get(at)
+            .is_some_and(|c| !c.is_ascii_whitespace() && !b"=/".contains(c))
+        {
             at += 1;
         }
         let found = b[from..at].eq_ignore_ascii_case(name.as_bytes());
@@ -517,10 +543,14 @@ fn attribute(rest: &str, name: &str) -> Option<String> {
             }
             let quote = b.get(at).copied().filter(|c| b"\"'".contains(c));
             let from = at + usize::from(quote.is_some());
-            let end = b.get(from..).unwrap_or_default().iter().position(|c| match quote {
-                Some(q) => *c == q,
-                None => c.is_ascii_whitespace(),
-            });
+            let end = b
+                .get(from..)
+                .unwrap_or_default()
+                .iter()
+                .position(|c| match quote {
+                    Some(q) => *c == q,
+                    None => c.is_ascii_whitespace(),
+                });
             let to = end.map_or(b.len(), |e| from + e);
             value = rest.get(from..to).unwrap_or_default();
             at = to + usize::from(quote.is_some());

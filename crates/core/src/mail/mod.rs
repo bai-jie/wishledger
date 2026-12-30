@@ -62,12 +62,22 @@ pub struct MailPolicy {
 
 impl Default for MailPolicy {
     fn default() -> Self {
-        Self {
+        let usual = Self {
             timeout: Duration::from_secs(40),
             every: Duration::from_secs(300),
             #[cfg(any(test, debug_assertions))]
-            test_server: test_server(),
+            test_server: None,
+        };
+        // 假邮箱不怕看得勤
+        #[cfg(any(test, debug_assertions))]
+        if let Some(a) = test_server() {
+            return Self {
+                every: Duration::from_secs(2),
+                test_server: Some(a),
+                ..usual
+            };
         }
+        usual
     }
 }
 
@@ -391,7 +401,11 @@ impl Core {
         let wait = self.mail_wait(stop);
         let reader = self.mail_reader(stop);
         self.in_folder(place, wait, |imap, now| {
-            let after = s.after.map(|id| same_set(id, now)).transpose()?.unwrap_or(0);
+            let after = s
+                .after
+                .map(|id| same_set(id, now))
+                .transpose()?
+                .unwrap_or(0);
             let mut to = match s.before {
                 Some(id) => {
                     let uid = same_set(id, now)?.saturating_sub(1);
@@ -495,8 +509,7 @@ impl Core {
         let is_it = |a: &&Attached| a.number == number;
         let spec = parts.get((number as usize).wrapping_sub(1));
         let (Some(a), Some(spec)) = (letter.attachments.iter().find(is_it), spec) else {
-            let m = format!("这封邮件没有编号是 {number} 的附件");
-            return Err(MailError::Gone(m));
+            return Err(letter::no_attachment(number));
         };
         // 编码以后要大三分之一多，另有换行
         let raw_most = most * 3 / 2;

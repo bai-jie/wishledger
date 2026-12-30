@@ -223,20 +223,23 @@ impl Core {
                 }
             }
         }
-        let accounts = self.all_accounts()?.into_iter().map(|(address, a)| MailInfo {
-            used_by: (users.iter())
-                .filter(|(x, _)| *x == address)
-                .map(|(_, app)| app.clone())
-                .collect(),
-            problem: a.refused.map(|r| r.why).or_else(|| {
-                (self.secret_missing(&a.secret)).then(|| "授权码不见了，请重新填".into())
-            }),
-            address,
-            host: a.host,
-            port: a.port,
-            user: a.user,
-            notice: None,
-        });
+        let accounts = self
+            .all_accounts()?
+            .into_iter()
+            .map(|(address, a)| MailInfo {
+                used_by: (users.iter())
+                    .filter(|(x, _)| *x == address)
+                    .map(|(_, app)| app.clone())
+                    .collect(),
+                problem: a.refused.map(|r| r.why).or_else(|| {
+                    (self.secret_missing(&a.secret)).then(|| "授权码不见了，请重新填".into())
+                }),
+                address,
+                host: a.host,
+                port: a.port,
+                user: a.user,
+                notice: None,
+            });
         Ok(MailAccounts {
             accounts: accounts.collect(),
             servers: servers::all(),
@@ -273,11 +276,14 @@ impl Core {
         let port = new.port.unwrap_or(servers::PORT);
         // 443 会和网站的密钥混在一起；另外几个是不加密的，或发信用的
         if matches!(port, 0 | 25 | 80 | 110 | 143 | 443 | 465 | 587 | 995) {
-            return Err(invalid("端口不对：要填收信的、加密的 IMAP 端口，一般是 993"));
+            return Err(invalid(
+                "端口不对：要填收信的、加密的 IMAP 端口，一般是 993",
+            ));
         }
         let code = code.map(|c| SecretValue(c.0.split_whitespace().collect()));
         if let Some(c) = &code {
-            c.check().map_err(|e| invalid(e.replace("密钥", "授权码")))?;
+            c.check()
+                .map_err(|e| invalid(e.replace("密钥", "授权码")))?;
         }
         // 从看原来的到存完，中间不能有别的改动
         let _one = self.mailboxes.setting.lock().unwrap();
@@ -303,7 +309,8 @@ impl Core {
         let secret = match code {
             Some(c) => {
                 let id = same.map(|o| o.secret.clone());
-                let saved = self.set_secret(id, format!("{address} 的授权码"), &at, Some(c), false)?;
+                let saved =
+                    self.set_secret(id, format!("{address} 的授权码"), &at, Some(c), false)?;
                 notice = saved.notice;
                 saved.id
             }
@@ -391,9 +398,8 @@ impl Core {
     pub(super) fn usable_account(&self, address: &str) -> MailResult<MailAccount> {
         let failed = |e: rusqlite::Error| MailError::Failed(format!("账本出错：{e}"));
         let a = self.mail_account(address).map_err(failed)?;
-        let a = a.ok_or_else(|| {
-            MailError::Gone(format!("没有加过 {address} 这个邮箱，或已经删了"))
-        })?;
+        let a =
+            a.ok_or_else(|| MailError::Gone(format!("没有加过 {address} 这个邮箱，或已经删了")))?;
         let now = self.steady_now().map_err(failed)?;
         match &a.refused {
             Some(r) if !r.may_try(now) => Err(MailError::Login(r.why.clone())),

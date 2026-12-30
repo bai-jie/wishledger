@@ -8,7 +8,8 @@ use std::{
 };
 
 use rustls::{
-    ClientConfig, ClientConnection, RootCertStore, StreamOwned, pki_types::ServerName,
+    ClientConfig, ClientConnection, RootCertStore, StreamOwned,
+    pki_types::ServerName,
     version::{TLS12, TLS13},
 };
 
@@ -96,12 +97,7 @@ pub(super) struct Conn {
 }
 
 impl Conn {
-    pub fn open(
-        host: &str,
-        port: u16,
-        policy: &MailPolicy,
-        wait: Wait,
-    ) -> Result<Self, MailError> {
+    pub fn open(host: &str, port: u16, policy: &MailPolicy, wait: Wait) -> Result<Self, MailError> {
         #[cfg(any(test, debug_assertions))]
         if let Some(a) = policy.test_server {
             let socket = connect(&[a], wait)?;

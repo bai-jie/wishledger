@@ -16,7 +16,12 @@ fn word(charset: &str, raw: &[u8]) -> String {
 
 /// 拼一封信：信头里的 `\n` 换成邮件的换行，正文照原样。
 fn mail(head: &str, body: &[u8]) -> Vec<u8> {
-    [head.trim_start().replace('\n', "\r\n").as_bytes(), b"\r\n\r\n", body].concat()
+    [
+        head.trim_start().replace('\n', "\r\n").as_bytes(),
+        b"\r\n\r\n",
+        body,
+    ]
+    .concat()
 }
 
 fn ask<T: DeserializeOwned>(job: LetterJob) -> Result<T, String> {
@@ -63,7 +68,10 @@ fn chinese_heads_as_they_really_are() {
     // 不编码，直接写
     let raw = |s: &str| [b"Subject: ".as_slice(), &gbk(s), b"\r\n\r\n"].concat();
     assert_eq!(head_of(&raw("今天的作业")).subject, "今天的作业");
-    assert_eq!(head_of(&raw("您的十二月电子账单")).subject, "您的十二月电子账单");
+    assert_eq!(
+        head_of(&raw("您的十二月电子账单")).subject,
+        "您的十二月电子账单"
+    );
     let utf8 = "Subject: 今天的作业\r\n\r\n".as_bytes();
     assert_eq!(head_of(utf8).subject, "今天的作业");
     // 引号里的编码过的名字，和没有名字的
@@ -79,16 +87,23 @@ fn chinese_heads_as_they_really_are() {
 #[test]
 fn heads_that_try_to_trick_the_reader() {
     let long = "很长".repeat(1000);
-    let s = format!(
-        "From: \"a\u{202e}b\u{200b}c\" <x@y.cn>\nSubject: 一行\u{85}\u{2028}两行 {long}"
-    );
+    let s =
+        format!("From: \"a\u{202e}b\u{200b}c\" <x@y.cn>\nSubject: 一行\u{85}\u{2028}两行 {long}");
     let h = head_of(&mail(&s, b""));
     assert_eq!(h.from.name, "abc");
-    assert!(h.subject.starts_with("一行两行 很长"), "{}", &h.subject[..60]);
+    assert!(
+        h.subject.starts_with("一行两行 很长"),
+        "{}",
+        &h.subject[..60]
+    );
     assert!(h.subject.ends_with('…'));
     assert_eq!(h.subject.chars().count(), MAX_NAME + 1);
     // 坏的只坏自己那一封
-    let all = vec![base64(b"\0\0\0"), base64(b"Subject: ok\r\n\r\n"), base64(b"")];
+    let all = vec![
+        base64(b"\0\0\0"),
+        base64(b"Subject: ok\r\n\r\n"),
+        base64(b""),
+    ];
     let all: Vec<Head> = ask(LetterJob::Heads(all)).unwrap();
     assert_eq!(all.len(), 3);
     assert_eq!(all[1].subject, "ok");
@@ -121,12 +136,18 @@ fn bodies_in_whatever_encoding() {
     assert_eq!(one("text/html", &gbk(html)), text);
     // 西文的不要当成中文
     let (cafe, ..) = encoding_rs::WINDOWS_1252.encode("Un café, s'il vous plaît.");
-    assert_eq!(one("text/plain; charset=iso-8859-1", &cafe), "Un café, s'il vous plaît.");
+    assert_eq!(
+        one("text/plain; charset=iso-8859-1", &cafe),
+        "Un café, s'il vous plaît."
+    );
     // 坏了一个字的，别的字还在
     let mut broken = gbk("很长的一段话，中间坏了一处，后面的还能看");
     broken[8..10].fill(0xff);
     let s = one("text/plain; charset=gbk", &broken);
-    assert!(s.starts_with("很长的一") && s.ends_with("后面的还能看"), "{s}");
+    assert!(
+        s.starts_with("很长的一") && s.ends_with("后面的还能看"),
+        "{s}"
+    );
 }
 
 #[test]
@@ -145,7 +166,8 @@ fn damaged_transfer_encodings() {
     assert_eq!(read(&raw).text, "你好 a=b =ZZ 100%");
 }
 
-const TWO: &str = "Subject: a\nMIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=\"xx\"";
+const TWO: &str =
+    "Subject: a\nMIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=\"xx\"";
 
 fn parts(all: &[(&str, &str)]) -> Vec<u8> {
     let mut out = String::from("看不到的说明\r\n");
@@ -164,7 +186,10 @@ fn the_plain_version_unless_it_says_nothing() {
     let l = read(&mail(TWO, &parts(&[(plain, &same), (rich, &html)])));
     assert_eq!(l.text, same);
     assert_eq!(l.attachments, []);
-    let l = read(&mail(TWO, &parts(&[(plain, "请用支持 HTML 的软件打开。"), (rich, &html)])));
+    let l = read(&mail(
+        TWO,
+        &parts(&[(plain, "请用支持 HTML 的软件打开。"), (rich, &html)]),
+    ));
     assert!(l.text.starts_with("第一段\n正文很长，"), "{}", l.text);
     let l = read(&mail(TWO, &parts(&[(rich, &html)])));
     assert!(l.text.starts_with("第一段\n正文很长，"));
@@ -180,7 +205,10 @@ fn only_what_people_see_in_a_page() {
 <table><tr><td>金额</td><td>¥128.00</td></tr><tr><td>号码</td><td>12345678</td></tr></table>
 <p style="font-size:0.9em;display:block">看得&nbsp;见 <a href="https://example.com/a?b=1&amp;c=2">点这里</a><br/>下一行</p>
 <p style="display:none">没有写完"#;
-    let l = read(&mail("Content-Type: text/html; charset=utf-8", html.as_bytes()));
+    let l = read(&mail(
+        "Content-Type: text/html; charset=utf-8",
+        html.as_bytes(),
+    ));
     assert_eq!(
         l.text,
         "您好 & 欢迎\n金额 ¥128.00\n号码 12345678\n看得 见 点这里\n下一行\n没有写完"
@@ -205,7 +233,9 @@ fn attachments_and_their_names() {
     let pdf = base64(b"%PDF-1.7 fake");
     let gb = word("GBK", &gbk("电子发票.pdf"));
     let at = |name: &str| {
-        format!("Content-Type: application/pdf\nContent-Disposition: attachment; {name}\nContent-Transfer-Encoding: base64")
+        format!(
+            "Content-Type: application/pdf\nContent-Disposition: attachment; {name}\nContent-Transfer-Encoding: base64"
+        )
     };
     let heads = [
         at(&format!("filename=\"{gb}\"")),
@@ -214,7 +244,8 @@ fn attachments_and_their_names() {
         at("filename=\"电子发票.pdf\""),
         at("filename=\"../../电子\\\\发票.pdf\""),
         at("x=1"),
-        "Content-Type: image/png; name=logo.png\nContent-Disposition: inline\nContent-ID: <a>".into(),
+        "Content-Type: image/png; name=logo.png\nContent-Disposition: inline\nContent-ID: <a>"
+            .into(),
         "Content-Type: message/rfc822".into(),
         "Content-Type: text/calendar; charset=utf-8; method=REQUEST".into(),
     ];
@@ -246,7 +277,7 @@ fn attachments_and_their_names() {
     );
     let take = |number| {
         let data = base64(&raw);
-        ask::<Taken>(LetterJob::Attachment { data, number })
+        ask::<Option<Taken>>(LetterJob::Attachment { data, number }).unwrap()
     };
     let t = take(3).unwrap();
     assert_eq!(unbase64(&t.data).unwrap(), b"%PDF-1.7 fake");
@@ -255,7 +286,7 @@ fn attachments_and_their_names() {
     assert!(String::from_utf8(inner).unwrap().ends_with("里面的信"));
     // 正文不是附件；没有的
     for n in [0, 1, 11, u32::MAX] {
-        assert!(take(n).unwrap_err().contains("没有编号"), "{n}");
+        assert!(take(n).is_none(), "{n}");
     }
     // 直接写了 GBK 的
     let mut raw = mail(&mixed, &parts(&all[..1]));
@@ -289,7 +320,11 @@ fn a_letter_that_was_cut_uses_the_list_from_the_server() {
     };
     let specs = vec![
         spec("1", "text/plain", &[]),
-        spec("2", "application/pdf", &[("NAME", &word("gbk", &gbk("一.pdf")))]),
+        spec(
+            "2",
+            "application/pdf",
+            &[("NAME", &word("gbk", &gbk("一.pdf")))],
+        ),
         spec("3", "application/zip", &[("NAME*", "UTF-8''%E4%BA%8C.zip")]),
         spec("4", "image/png\r\nX: y", &[("NAME", "a\"b;c\r\n.png")]),
     ];
@@ -300,7 +335,14 @@ fn a_letter_that_was_cut_uses_the_list_from_the_server() {
     let names: Vec<_> = (l.attachments.iter())
         .map(|a| (a.number, a.name.as_str(), a.size))
         .collect();
-    assert_eq!(names, [(2, "一.pdf", 5700), (3, "二.zip", 5700), (4, "a\"b;c.png", 5700)]);
+    assert_eq!(
+        names,
+        [
+            (2, "一.pdf", 5700),
+            (3, "二.zip", 5700),
+            (4, "a\"b;c.png", 5700)
+        ]
+    );
     assert_eq!(l.attachments[2].kind, "image/pngx:y");
     let part = |data: &str, encoding: &str| {
         let (data, encoding) = (base64(data.as_bytes()), encoding.into());
@@ -314,13 +356,19 @@ fn a_letter_that_was_cut_uses_the_list_from_the_server() {
 
 #[test]
 fn letters_that_give_access_to_an_account() {
-    let l = read(&mail("Subject: 你好\nFrom: a@b.cn", "您的验证码是 839201，请勿泄露。".as_bytes()));
+    let l = read(&mail(
+        "Subject: 你好\nFrom: a@b.cn",
+        "您的验证码是 839201，请勿泄露。".as_bytes(),
+    ));
     assert!(l.head.sensitive);
     // 只在网页的链接里看得出
     let html = r#"<p>你好，张三：<p><a href="https://example.com/reset-password?token=1">继续</a>"#;
     let head = "Subject: hi\nContent-Type: text/html; charset=utf-8";
     assert!(read(&mail(head, html.as_bytes())).head.sensitive);
     assert!(!read(&mail(head, b"<p>hello")).head.sensitive);
+    // 文字里直接写着的网址也看
+    let plain = "你好：\n\nhttps://example.com/reset-password?token=1 一小时内有效";
+    assert!(read(&mail("Subject: hi", plain.as_bytes())).head.sensitive);
     // 只看信头时只知道主题
     assert!(head_of(&mail("Subject: =?utf-8?B?6aqM6K+B56CB?=", b"")).sensitive);
 }
@@ -333,29 +381,52 @@ fn endless_nesting_and_garbage_end() {
     }
     raw += "Content-Type: text/plain\r\n\r\nend";
     assert_eq!(read(raw.as_bytes()).head.subject, "deep");
-    let many: String = (0..5000).map(|_| "--xx\r\nContent-Type: a/b\r\n\r\nx\r\n").collect();
+    let many: String = (0..5000)
+        .map(|_| "--xx\r\nContent-Type: a/b\r\n\r\nx\r\n")
+        .collect();
     let l = read(&mail(&TWO.replace("alternative", "mixed"), many.as_bytes()));
     assert_eq!(l.attachments.len(), MAX_ATTACHMENTS);
     assert!(l.more_attachments);
     let bold = "<b style='display:none'>".repeat(20_000);
     read(&mail("Content-Type: text/html", bold.as_bytes()));
-    read(&mail("Content-Type: text/html", "<a href=\"".repeat(20_000).as_bytes()));
-    read(&mail("Content-Type: text/html", "<".repeat(200_000).as_bytes()));
+    read(&mail(
+        "Content-Type: text/html",
+        "<a href=\"".repeat(20_000).as_bytes(),
+    ));
+    read(&mail(
+        "Content-Type: text/html",
+        "<".repeat(200_000).as_bytes(),
+    ));
     // 随便切断、随便改
-    let whole = mail(&TWO.replace("alternative", "mixed"), &parts(&[
-        ("Content-Type: text/html; charset=gbk\nContent-Transfer-Encoding: quoted-printable", "<p>=C4=E3=BA=C3</p>"),
-        ("Content-Type: application/pdf; name*0*=gbk''%C4%E3; name*1=x", "abc"),
-    ]));
+    let whole = mail(
+        &TWO.replace("alternative", "mixed"),
+        &parts(&[
+            (
+                "Content-Type: text/html; charset=gbk\nContent-Transfer-Encoding: quoted-printable",
+                "<p>=C4=E3=BA=C3</p>",
+            ),
+            (
+                "Content-Type: application/pdf; name*0*=gbk''%C4%E3; name*1=x",
+                "abc",
+            ),
+        ]),
+    );
     let mut seed = 7u32;
     for i in 0..whole.len() {
-        let _ = ask::<Letter>(LetterJob::Letter { data: base64(&whole[..i]), parts: None });
+        let _ = ask::<Letter>(LetterJob::Letter {
+            data: base64(&whole[..i]),
+            parts: None,
+        });
         let mut other = whole.clone();
         for _ in 0..5 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let at = seed as usize % other.len();
             other[at] = (seed >> 16) as u8;
         }
-        let _ = ask::<Letter>(LetterJob::Letter { data: base64(&other), parts: None });
+        let _ = ask::<Letter>(LetterJob::Letter {
+            data: base64(&other),
+            parts: None,
+        });
     }
 }
 

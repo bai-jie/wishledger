@@ -90,7 +90,10 @@ impl FakeMail {
     /// 收件箱来一封信，返回编号。
     pub fn deliver(&self, raw: impl Into<Vec<u8>>, received_ms: i64) -> u32 {
         let mut s = self.state.lock().unwrap();
-        s.folders.get_mut("INBOX").unwrap().add(raw.into(), received_ms)
+        s.folders
+            .get_mut("INBOX")
+            .unwrap()
+            .add(raw.into(), received_ms)
     }
 
     /// 收到过的命令，顺便清空。
@@ -235,7 +238,11 @@ fn fetch(out: &mut Vec<u8>, at: u32, l: &Letter, items: &str) {
         out.extend(format!(" {name} {{{}}}\r\n", b.len()).as_bytes());
         out.extend(b);
     };
-    let end = l.raw.windows(4).position(|w| w == b"\r\n\r\n").map_or(l.raw.len(), |i| i + 4);
+    let end = l
+        .raw
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map_or(l.raw.len(), |i| i + 4);
     if items.contains("HEADER.FIELDS") {
         let head = String::from_utf8_lossy(&l.raw[..end]).into_owned();
         let mut kept = String::new();
@@ -278,7 +285,10 @@ fn fetch(out: &mut Vec<u8>, at: u32, l: &Letter, items: &str) {
             }
         });
         let all: String = parts.collect();
-        out.extend(format!(" BODYSTRUCTURE ({all} \"MIXED\" (\"BOUNDARY\" \"xx\") NIL NIL NIL)").as_bytes());
+        out.extend(
+            format!(" BODYSTRUCTURE ({all} \"MIXED\" (\"BOUNDARY\" \"xx\") NIL NIL NIL)")
+                .as_bytes(),
+        );
     }
     if items.contains("FLAGS") {
         let flags = if l.seen { "\\Seen" } else { "" };

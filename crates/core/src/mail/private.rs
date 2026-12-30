@@ -1,7 +1,7 @@
 //! 认出验证码、重置密码、登录提醒、验证链接这类邮件：谁拿到它们，就可能进得了用户的别的账号。
 //!
 //! 按主题、发件人和正文里常见的说法认，**一定有认不出的**，也会认错几封正常的；所以它不是边界，
-//! 只是默认少给一些，见 `docs/design.md` 的“邮件”。在沙箱的子进程里跑，只看文字，不联网。
+//! 只是默认少给一些，见 `docs/design.md` 的“读邮件”。在沙箱的子进程里跑，只看文字，不联网。
 
 use crate::text::same_name;
 
@@ -414,7 +414,11 @@ pub(super) fn by_text(text: &str, links: &[String]) -> bool {
     if CODES.iter().any(|w| beside(&t, w, NEAR)) {
         return true;
     }
-    if any(&t, WARNINGS) && ["码", "碼", "code", "pin"].iter().any(|w| beside(&t, w, NEAR * 2)) {
+    if any(&t, WARNINGS)
+        && ["码", "碼", "code", "pin"]
+            .iter()
+            .any(|w| beside(&t, w, NEAR * 2))
+    {
         return true;
     }
     t.chars().take(SHORT + 1).count() <= SHORT
@@ -447,7 +451,9 @@ fn numbers(s: &str) -> Vec<(usize, usize)> {
             Some(b',') => (1..4).all(|n| digit(i + n)) && !digit(i + 4),
             Some(b'.' | b'/' | b':' | b'-') => digit(i + 1),
             Some(b'%' | b'*') => true,
-            _ => ["元", "年", "円", "원"].iter().any(|u| s[i..].starts_with(u)),
+            _ => ["元", "年", "円", "원"]
+                .iter()
+                .any(|u| s[i..].starts_with(u)),
         };
         let year = i - from == 4 && ("1900".."2100").contains(&&s[from..i]);
         if (4..=8).contains(&(i - from)) && !joined && !goes_on && !year {
@@ -460,9 +466,7 @@ fn numbers(s: &str) -> Vec<(usize, usize)> {
 /// `word` 前后 `near` 个字以内、同一句里，有没有像验证码的数字。
 fn beside(s: &str, word: &str, near: usize) -> bool {
     const ENDS: &[char] = &['。', '；', ';', '！', '!', '？', '?'];
-    let close = |between: &str| {
-        between.chars().count() <= near && !between.contains(ENDS)
-    };
+    let close = |between: &str| between.chars().count() <= near && !between.contains(ENDS);
     let all = numbers(s);
     s.match_indices(word).take(200).any(|(at, w)| {
         let end = at + w.len();
@@ -501,7 +505,10 @@ mod tests {
         }
         for (s, from) in [
             ("你好", "no-reply@accounts.google.com"),
-            ("你好", "account-security-noreply@accountprotection.microsoft.com"),
+            (
+                "你好",
+                "account-security-noreply@accountprotection.microsoft.com",
+            ),
             ("Hello", "otp@bank.example.com"),
             ("Hello", "no-reply@mail.id.apple.com"),
         ] {
@@ -550,7 +557,8 @@ mod tests {
 
     #[test]
     fn ordinary_texts_are_left_alone() {
-        let long = "这一期介绍怎样挑一个好密码。很多网站可以重置密码，也可以打开两步验证。".repeat(60);
+        let long =
+            "这一期介绍怎样挑一个好密码。很多网站可以重置密码，也可以打开两步验证。".repeat(60);
         for t in [
             "请各位家长提醒孩子完成第 12 页的练习，明天交。",
             "您尾号 1234 的信用卡本期应还 5678.90 元。请勿向任何人透露验证码。客服电话 95588。",
@@ -565,7 +573,11 @@ mod tests {
 
     #[test]
     fn numbers_that_look_like_codes() {
-        let of = |s: &str| (numbers(s).iter()).map(|(a, b)| s[*a..*b].to_string()).collect::<Vec<_>>();
+        let of = |s: &str| {
+            (numbers(s).iter())
+                .map(|(a, b)| s[*a..*b].to_string())
+                .collect::<Vec<_>>()
+        };
         for (s, code) in [
             ("839201", "839201"),
             ("a1234b", "1234"),
@@ -576,8 +588,23 @@ mod tests {
             assert_eq!(of(s), [code], "{s}");
         }
         for s in [
-            "2026年", "1234元", "12.3456", "1,2345", "1234,567", "10:3000", "2026/1230", "123456789", "123",
-            "¥9900", "$9900", "9900.00", "6222****1234", "+8613800", "1900", "95%", "9500%",
+            "2026年",
+            "1234元",
+            "12.3456",
+            "1,2345",
+            "1234,567",
+            "10:3000",
+            "2026/1230",
+            "123456789",
+            "123",
+            "¥9900",
+            "$9900",
+            "9900.00",
+            "6222****1234",
+            "+8613800",
+            "1900",
+            "95%",
+            "9500%",
         ] {
             assert_eq!(of(s), [""; 0], "{s}");
         }

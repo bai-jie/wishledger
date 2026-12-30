@@ -123,7 +123,12 @@ impl Imap {
         conn.budget = 64 * 1024;
         let hello = conn.line(wait)?;
         let hello = String::from_utf8_lossy(&hello).into_owned();
-        match hello.to_ascii_uppercase().split(' ').take(2).collect::<Vec<_>>()[..] {
+        match hello
+            .to_ascii_uppercase()
+            .split(' ')
+            .take(2)
+            .collect::<Vec<_>>()[..]
+        {
             ["*", "OK"] => {}
             ["*", "BYE"] => {
                 let why = said(&hello["* BYE".len()..], code);
@@ -161,9 +166,8 @@ impl Imap {
             let [kind, flags, _, name] = &d[..] else {
                 return Ok(());
             };
-            let shut = |f: &Item| {
-                matches!(f.word().as_deref(), Some("\\NOSELECT" | "\\NONEXISTENT"))
-            };
+            let shut =
+                |f: &Item| matches!(f.word().as_deref(), Some("\\NOSELECT" | "\\NONEXISTENT"));
             if kind.word().as_deref() != Some("LIST")
                 || flags.list().unwrap_or_default().iter().any(shut)
                 || out.len() >= MAX_FOLDERS
@@ -219,7 +223,10 @@ impl Imap {
                 let m = "邮箱觉得这次登录不安全，不让看信。到网页版的设置里看看有没有登录提醒，或重新生成授权码";
                 return Err(MailError::Login(m.into()));
             }
-            let m = format!("打不开文件夹“{}”，可能改了名字或删了", clip(&escape(folder), 100));
+            let m = format!(
+                "打不开文件夹“{}”，可能改了名字或删了",
+                clip(&escape(folder), 100)
+            );
             return Err(MailError::Gone(m));
         }
         let small = |n: Option<u64>| n.and_then(|n| u32::try_from(n).ok());
@@ -298,10 +305,14 @@ impl Imap {
     }
 
     /// 一封信，最多前 `most` 个字节。没有这封就没有。
-    pub fn letter(&mut self, uid: u32, most: usize, wait: Wait) -> Result<Option<Found>, MailError> {
-        let line = format!(
-            "UID FETCH {uid} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[]<0.{most}>)"
-        );
+    pub fn letter(
+        &mut self,
+        uid: u32,
+        most: usize,
+        wait: Wait,
+    ) -> Result<Option<Found>, MailError> {
+        let line =
+            format!("UID FETCH {uid} (UID FLAGS INTERNALDATE RFC822.SIZE BODY.PEEK[]<0.{most}>)");
         let all = self.fetch(&line, most, wait)?;
         Ok(all.into_iter().find(|f| f.uid == uid))
     }
@@ -309,17 +320,21 @@ impl Imap {
     /// 一封信有哪几部分，最里面的，按先后；取它们时要的写法也在里面。
     pub fn parts(&mut self, uid: u32, wait: Wait) -> Result<Option<Vec<PartSpec>>, MailError> {
         let mut out = None;
-        let r = self.command(&format!("UID FETCH {uid} (UID BODYSTRUCTURE)"), wait, &mut |s| {
-            if let Some((_, fields)) = fetched(&s)
-                && field(fields, "UID").and_then(Item::number) == Some(uid.into())
-                && let Some(Item::List(body)) = field(fields, "BODYSTRUCTURE")
-            {
-                let mut all = vec![];
-                walk(body, "", &mut all);
-                out = Some(all);
-            }
-            Ok(())
-        })?;
+        let r = self.command(
+            &format!("UID FETCH {uid} (UID BODYSTRUCTURE)"),
+            wait,
+            &mut |s| {
+                if let Some((_, fields)) = fetched(&s)
+                    && field(fields, "UID").and_then(Item::number) == Some(uid.into())
+                    && let Some(Item::List(body)) = field(fields, "BODYSTRUCTURE")
+                {
+                    let mut all = vec![];
+                    walk(body, "", &mut all);
+                    out = Some(all);
+                }
+                Ok(())
+            },
+        )?;
         self.done(&r)?;
         Ok(out)
     }
@@ -357,7 +372,9 @@ impl Imap {
             let (Some(uid), Some(raw)) = (number("UID"), field(fields, "BODY[")) else {
                 return Ok(());
             };
-            let flags = field(fields, "FLAGS").and_then(Item::list).unwrap_or_default();
+            let flags = field(fields, "FLAGS")
+                .and_then(Item::list)
+                .unwrap_or_default();
             let time = field(fields, "INTERNALDATE").map(Item::string);
             out.push(Found {
                 at,
@@ -587,13 +604,16 @@ fn walk(body: &[Item], path: &str, out: &mut Vec<PartSpec>) {
     let disposition = body.get(8 + extra).and_then(Item::list);
     out.push(PartSpec {
         // 整封就是一部分的，编号是 1
-        path: if path.is_empty() { "1".into() } else { path.into() },
+        path: if path.is_empty() {
+            "1".into()
+        } else {
+            path.into()
+        },
         kind,
         params: pairs(body.get(2)),
         encoding: text(5),
         size: body.get(6).and_then(Item::number).unwrap_or(0),
-        disposition: disposition
-            .and_then(|d| Some((d.first()?.string(), pairs(d.get(1))))),
+        disposition: disposition.and_then(|d| Some((d.first()?.string(), pairs(d.get(1))))),
     });
 }
 
@@ -610,7 +630,10 @@ fn quoted(s: &str) -> Result<String, MailError> {
         let m = "地址、授权码里有不能用的字符";
         return Err(MailError::Failed(m.into()));
     }
-    Ok(format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"")))
+    Ok(format!(
+        "\"{}\"",
+        s.replace('\\', "\\\\").replace('"', "\\\"")
+    ))
 }
 
 /// 服务器写的话，给人看：短一点，去掉开头的 `[…]`，抹掉授权码。
@@ -667,7 +690,9 @@ fn refused(text: &str, code: &SecretValue) -> MailError {
         "专用密码",
     ]);
     match (busy, shut, wants_code) {
-        (true, false, false) => MailError::Busy(told("邮箱说现在不能登录，过一会儿再试", text, code)),
+        (true, false, false) => {
+            MailError::Busy(told("邮箱说现在不能登录，过一会儿再试", text, code))
+        }
         (false, true, false) => MailError::Login(told("这个邮箱还没有打开 IMAP", text, code)),
         (false, false, true) => {
             let m = "这里要填授权码（有的叫应用专用密码），不是平时登录用的密码";

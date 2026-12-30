@@ -28,7 +28,8 @@ fn log_in(m: &FakeMail) -> Result<Imap, MailError> {
 fn say(m: &FakeMail, at: &'static str, what: &'static str) {
     m.change(|s| {
         s.tricks = Some(Arc::new(move |line| {
-            line.starts_with(at).then(|| Trick::Say(what.as_bytes().to_vec()))
+            line.starts_with(at)
+                .then(|| Trick::Say(what.as_bytes().to_vec()))
         }))
     });
 }
@@ -78,7 +79,17 @@ fn finds_a_place_by_number_in_few_steps() {
     let o = i.open("INBOX", soon()).unwrap();
     m.heard();
     // 编号是 3、5、7……
-    for (uid, at) in [(0, 1), (2, 1), (3, 2), (4, 2), (5, 3), (4999, 2500), (10_000, 5000), (10_001, 5001), (u32::MAX, 5001)] {
+    for (uid, at) in [
+        (0, 1),
+        (2, 1),
+        (3, 2),
+        (4, 2),
+        (5, 3),
+        (4999, 2500),
+        (10_000, 5000),
+        (10_001, 5001),
+        (u32::MAX, 5001),
+    ] {
         assert_eq!(i.after(uid, o.count, soon()).unwrap(), at, "{uid}");
         assert!(m.heard().len() <= 5);
     }
@@ -89,7 +100,14 @@ fn finds_a_place_by_number_in_few_steps() {
 fn folders_with_chinese_names() {
     let m = FakeMail::start();
     m.change(|s| {
-        for n in ["&g0l6P3ux-", "&XfJT0ZAB-", "R&-D", "a\u{202e}", "&bad", "Sent Messages"] {
+        for n in [
+            "&g0l6P3ux-",
+            "&XfJT0ZAB-",
+            "R&-D",
+            "a\u{202e}",
+            "&bad",
+            "Sent Messages",
+        ] {
             s.folders.insert(n.into(), Folder::new(1));
         }
     });
@@ -98,7 +116,10 @@ fn folders_with_chinese_names() {
     assert_eq!(all, ["INBOX", "R&D", "Sent Messages", "已发送", "草稿箱"]);
     i.open("草稿箱", soon()).unwrap();
     let e = i.open("没有的", soon()).unwrap_err();
-    assert!(matches!(&e, MailError::Gone(w) if w.contains("没有的")), "{e:?}");
+    assert!(
+        matches!(&e, MailError::Gone(w) if w.contains("没有的")),
+        "{e:?}"
+    );
     assert_eq!(m.heard().last().unwrap(), "EXAMINE \"&bKFnCXaE-\"");
     for s in ["", "a b", "&", "已发送", "a已b&发", "👩\u{200d}💻x", "éa"] {
         let e = names::encode(s);
@@ -114,14 +135,38 @@ fn folders_with_chinese_names() {
 fn says_why_it_cannot_log_in() {
     let m = FakeMail::start();
     for (answer, kind, part) in [
-        ("NO [AUTHENTICATIONFAILED] Invalid credentials", "login", "多半是授权码不对"),
-        ("NO LOGIN Login error or password error", "login", "多半是授权码不对"),
+        (
+            "NO [AUTHENTICATIONFAILED] Invalid credentials",
+            "login",
+            "多半是授权码不对",
+        ),
+        (
+            "NO LOGIN Login error or password error",
+            "login",
+            "多半是授权码不对",
+        ),
         // QQ 的一句话把几种原因都列了
-        ("NO Login fail. Account is abnormal, service is not open, password is incorrect, login frequency limited, or system is busy.", "login", "多半是授权码不对"),
-        ("NO Your account is not enabled for IMAP use.", "login", "还没有打开 IMAP"),
-        ("NO [ALERT] Application-specific password required", "login", "要填授权码"),
+        (
+            "NO Login fail. Account is abnormal, service is not open, password is incorrect, login frequency limited, or system is busy.",
+            "login",
+            "多半是授权码不对",
+        ),
+        (
+            "NO Your account is not enabled for IMAP use.",
+            "login",
+            "还没有打开 IMAP",
+        ),
+        (
+            "NO [ALERT] Application-specific password required",
+            "login",
+            "要填授权码",
+        ),
         ("NO [UNAVAILABLE] Temporary failure", "busy", "过一会儿再试"),
-        ("BAD abcd-efgh-1234 is wrong", "login", "对方说：（密钥） is wrong"),
+        (
+            "BAD abcd-efgh-1234 is wrong",
+            "login",
+            "对方说：（密钥） is wrong",
+        ),
     ] {
         let said: &'static str = Box::leak(format!("TAG {answer}\r\n").into_boxed_str());
         say(&m, "LOGIN", said);
@@ -136,7 +181,12 @@ fn says_why_it_cannot_log_in() {
         assert!(text.contains(part) && !text.contains(CODE), "{text}");
     }
     m.change(|s| s.tricks = None);
-    let e = Imap::login(conn(&m), USER, &SecretValue("wrong-\"\\code".into()), soon());
+    let e = Imap::login(
+        conn(&m),
+        USER,
+        &SecretValue("wrong-\"\\code".into()),
+        soon(),
+    );
     assert!(matches!(e, Err(MailError::Login(_))));
     assert_eq!(
         m.heard().last().unwrap(),
@@ -147,7 +197,10 @@ fn says_why_it_cannot_log_in() {
     say(&m, "ID", "TAG BAD\r\n");
     let mut i = log_in(&m).unwrap();
     let e = i.open("INBOX", soon()).unwrap_err();
-    assert!(matches!(&e, MailError::Login(w) if w.contains("不安全")), "{e:?}");
+    assert!(
+        matches!(&e, MailError::Login(w) if w.contains("不安全")),
+        "{e:?}"
+    );
 }
 
 #[test]
@@ -164,9 +217,15 @@ fn odd_but_correct_answers() {
     );
     let all = i.heads(1, 2, soon()).unwrap();
     assert_eq!(all.len(), 2);
-    assert_eq!((all[0].uid, &all[0].raw[..], all[0].received_ms), (5, &b"a\"b"[..], 0));
+    assert_eq!(
+        (all[0].uid, &all[0].raw[..], all[0].received_ms),
+        (5, &b"a\"b"[..], 0)
+    );
     assert!(all[0].unread && !all[1].unread);
-    assert_eq!((all[1].uid, &all[1].raw[..], all[1].received_ms), (8, &b"abcd"[..], 1_767_725_065_000));
+    assert_eq!(
+        (all[1].uid, &all[1].raw[..], all[1].received_ms),
+        (8, &b"abcd"[..], 1_767_725_065_000)
+    );
     // 一封的信头大得离谱：当没有，别的照常
     let big = format!(
         "* 1 FETCH (UID 5 BODY[HEADER.FIELDS (DATE)] {{100000}}\r\n{})\r\n* 2 FETCH (UID 6 BODY[HEADER.FIELDS (DATE)] {{1}}\r\nx)\r\nTAG OK\r\n",
@@ -192,7 +251,14 @@ fn what_parts_a_letter_has() {
     );
     let all = i.parts(5, soon()).unwrap().unwrap();
     let brief: Vec<_> = (all.iter())
-        .map(|p| (p.path.as_str(), p.kind.as_str(), p.encoding.as_str(), p.size))
+        .map(|p| {
+            (
+                p.path.as_str(),
+                p.kind.as_str(),
+                p.encoding.as_str(),
+                p.size,
+            )
+        })
         .collect();
     assert_eq!(
         brief,
@@ -207,15 +273,21 @@ fn what_parts_a_letter_has() {
     let file = ("FILENAME".to_string(), "b.pdf".to_string());
     assert_eq!(all[2].disposition, Some(("ATTACHMENT".into(), vec![file])));
     assert_eq!(all[3].disposition, Some(("inline".into(), vec![])));
-    say(&m, "UID FETCH", "* 1 FETCH (UID 5 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 9 1))\r\nTAG OK\r\n");
+    say(
+        &m,
+        "UID FETCH",
+        "* 1 FETCH (UID 5 BODYSTRUCTURE (\"text\" \"plain\" NIL NIL NIL \"7bit\" 9 1))\r\nTAG OK\r\n",
+    );
     assert_eq!(i.parts(5, soon()).unwrap().unwrap()[0].path, "1");
 }
 
 #[test]
 fn nonsense_ends_with_an_error() {
     let m = FakeMail::start();
-    let deep: &'static str = Box::leak(format!("* 1 FETCH {}\r\nTAG OK\r\n", "(".repeat(5000)).into_boxed_str());
-    let wide: &'static str = Box::leak(format!("* 1 FETCH ({})\r\nTAG OK\r\n", "a ".repeat(100_000)).into_boxed_str());
+    let deep: &'static str =
+        Box::leak(format!("* 1 FETCH {}\r\nTAG OK\r\n", "(".repeat(5000)).into_boxed_str());
+    let wide: &'static str =
+        Box::leak(format!("* 1 FETCH ({})\r\nTAG OK\r\n", "a ".repeat(100_000)).into_boxed_str());
     let long: &'static str = Box::leak("x".repeat(3 << 20).into_boxed_str());
     for bad in [
         "HTTP/1.1 400 Bad Request\r\n",
@@ -242,7 +314,12 @@ fn nonsense_ends_with_an_error() {
         let shown = &bad[..bad.len().min(40)];
         assert!(e.is_some(), "{shown}");
     }
-    for hello in ["HTTP/1.1 200 OK", "* BYE full", "", "220 smtp.example.com ESMTP"] {
+    for hello in [
+        "HTTP/1.1 200 OK",
+        "* BYE full",
+        "",
+        "220 smtp.example.com ESMTP",
+    ] {
         m.change(|s| (s.hello, s.tricks) = (hello.into(), None));
         assert!(matches!(log_in(&m), Err(MailError::Offline(_))), "{hello}");
     }
@@ -251,12 +328,17 @@ fn nonsense_ends_with_an_error() {
 #[test]
 fn slow_and_broken_connections() {
     let m = FakeMail::start();
-    let trick = |f: fn() -> Trick| m.change(|s| {
-        s.tricks = Some(Arc::new(move |l| l.starts_with("EXAMINE").then(f)));
-    });
+    let trick = |f: fn() -> Trick| {
+        m.change(|s| {
+            s.tricks = Some(Arc::new(move |l| l.starts_with("EXAMINE").then(f)));
+        })
+    };
     trick(|| Trick::SayAndCut(b"* 5 EXI".to_vec()));
     let mut i = log_in(&m).unwrap();
-    assert!(matches!(i.open("INBOX", soon()), Err(MailError::Offline(_))));
+    assert!(matches!(
+        i.open("INBOX", soon()),
+        Err(MailError::Offline(_))
+    ));
     trick(|| Trick::Wait(Duration::from_millis(500)));
     let mut i = log_in(&m).unwrap();
     i.open("INBOX", soon()).unwrap();

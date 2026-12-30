@@ -163,16 +163,20 @@ impl Reader<'_> {
     /// `most`：解开后最多多少字节。
     pub fn attachment(self, raw: &[u8], number: u32, most: u64) -> Result<Taken, MailError> {
         let data = base64(raw);
-        self.taken(LetterJob::Attachment { data, number }, most)
+        let t = self.taken(LetterJob::Attachment { data, number }, most)?;
+        t.ok_or_else(|| no_attachment(number))
     }
 
     pub fn part(self, raw: &[u8], encoding: &str, most: u64) -> Result<Taken, MailError> {
         let (data, encoding) = (base64(raw), encoding.into());
-        self.taken(LetterJob::Part { data, encoding }, most)
+        self.taken(LetterJob::Part { data, encoding }, most)?
+            .ok_or_else(unclear)
     }
 
-    fn taken(self, job: LetterJob, most: u64) -> Result<Taken, MailError> {
-        let out: Taken = self.ask(job, 32 << 20, TIME)?;
+    fn taken(self, job: LetterJob, most: u64) -> Result<Option<Taken>, MailError> {
+        let Some(out) = self.ask::<Option<Taken>>(job, 32 << 20, TIME)? else {
+            return Ok(None);
+        };
         let bytes = out.data.len() as u64 / 4 * 3;
         if bytes > most + 3 {
             return Err(MailError::TooBig(format!(
@@ -181,7 +185,7 @@ impl Reader<'_> {
             )));
         }
         match short(&out.name) && short(&out.kind) {
-            true => Ok(out),
+            true => Ok(Some(out)),
             false => Err(unclear()),
         }
     }
@@ -196,8 +200,8 @@ impl Reader<'_> {
             memory: MEMORY,
             message_bytes: most,
         };
-        let out = sandbox::read_letter(self.helper, job, &limits, time, self.stop).map_err(|e| {
-            match e.by {
+        let out = sandbox::read_letter(self.helper, job, &limits, time, self.stop).map_err(
+            |e| match e.by {
                 StoppedBy::App => MailError::Unreadable(e.reason),
                 StoppedBy::Limit => {
                     MailError::Unreadable("这封邮件读不了：看懂它用的内存或时间超过上限".into())
@@ -206,10 +210,14 @@ impl Reader<'_> {
                     Some(why) => MailError::Stopped(why),
                     None => MailError::Failed(format!("邮件没有读成：{}", e.reason)),
                 },
-            }
-        })?;
+            },
+        )?;
         serde_json::from_value(out).map_err(|_| unclear())
     }
+}
+
+pub(super) fn no_attachment(number: u32) -> MailError {
+    MailError::Gone(format!("这封邮件没有编号是 {number} 的附件"))
 }
 
 fn unclear() -> MailError {

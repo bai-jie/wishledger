@@ -211,8 +211,8 @@ pub(crate) fn public_addrs(
     port: u16,
     time: Duration,
 ) -> Result<Vec<std::net::SocketAddr>, String> {
-    let uri: Uri = (format!("https://{host}:{port}").parse())
-        .map_err(|_| "服务器地址写得不对".to_string())?;
+    let uri: Uri =
+        (format!("https://{host}:{port}").parse()).map_err(|_| "服务器地址写得不对".to_string())?;
     let resolver = CheckedResolver {
         inner: DefaultResolver::default(),
         #[cfg(any(test, debug_assertions))]
@@ -224,7 +224,9 @@ pub(crate) fn public_addrs(
         ..NextTimeout::default()
     };
     let found = resolver.resolve(&uri, &Config::default(), timeout);
-    found.map(|a| a.to_vec()).map_err(|e| net_error::explain(&e))
+    found
+        .map(|a| a.to_vec())
+        .map_err(|e| net_error::explain(&e))
 }
 
 impl NetActor {

@@ -155,11 +155,7 @@ fn added_text(t: &Trigger, m: &Manifest, settings: Option<&BTreeMap<String, Stri
     let mail = t.event == MAIL_RECEIVED;
     let (new, place, how) = match mail {
         true => ("来了新邮件", "邮箱", "（约 5 分钟看一次，一起处理）"),
-        false => (
-            "出现新文件",
-            "文件夹",
-            "（停止变化 10 秒后，一起处理）",
-        ),
+        false => ("出现新文件", "文件夹", "（停止变化 10 秒后，一起处理）"),
     };
     let how = format!("里{new}时{how}");
     let title = |k: &String| m.settings.get(k).map_or(k.clone(), |s| s.title.clone());
@@ -1082,9 +1078,8 @@ impl Core {
         let all_risks = risks(&a, &others, self.home());
         let mut risks = text_of(&all_risks);
         let gives_sensitive = self.gives_sensitive(app).map_err(db)?;
-        let sensitive = |x: &LoadedApp| {
-            (gives_sensitive && reads_mail(x)).then(|| SENSITIVE_MAIL.to_string())
-        };
+        let sensitive =
+            |x: &LoadedApp| (gives_sensitive && reads_mail(x)).then(|| SENSITIVE_MAIL.to_string());
         risks.extend(sensitive(&a));
         let relying = self.relying_on(app, &a.selected, Some(&a)).map_err(db)?;
         if !relying.is_empty() {

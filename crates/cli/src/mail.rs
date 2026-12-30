@@ -92,7 +92,9 @@ impl MailAction {
                         port,
                         user,
                     },
-                    code: Some(SecretValue(terminal::ask_hidden("粘贴授权码（不会显示）：")?)),
+                    code: Some(SecretValue(terminal::ask_hidden(
+                        "粘贴授权码（不会显示）：",
+                    )?)),
                 }
             }
             Self::Try { address } => Command::TryMailAccount { address },

@@ -27,8 +27,8 @@ use crate::{
     ledger::DbResult,
     limits::LimitsNow,
     manifest::{
-        Config, ItemNow, Manifest, ON, SECRET, Scope, ScopeItem, SettingKind, SettingSpec,
-        Trigger, check_label, is_name,
+        Config, ItemNow, Manifest, ON, SECRET, Scope, ScopeItem, SettingKind, SettingSpec, Trigger,
+        check_label, is_name,
     },
     switches::PermissionEntry,
     types::{ErrorCode, RequestError},

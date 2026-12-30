@@ -29,9 +29,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{
-    contents, data, explain, fix, looks, mail, models, permissions, providers, uninstall,
-};
+use crate::{contents, data, explain, fix, looks, mail, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {

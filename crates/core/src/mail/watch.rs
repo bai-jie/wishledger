@@ -114,7 +114,10 @@ impl Mailboxes {
         let w = self.watching.lock().unwrap();
         let mut mine = w.places.iter().filter(|((a, _), _)| a == app);
         mine.find_map(|((_, m), own)| {
-            let shared = w.accounts.get(address_in(m)).and_then(|t| t.problem.as_ref());
+            let shared = w
+                .accounts
+                .get(address_in(m))
+                .and_then(|t| t.problem.as_ref());
             own.as_ref().or(shared).cloned()
         })
     }
@@ -275,7 +278,12 @@ impl Core {
     }
 
     fn look_account(&self, address: &str, all: &[Watch]) -> DbResult<()> {
-        self.mailboxes.watching.lock().unwrap().again.remove(address);
+        self.mailboxes
+            .watching
+            .lock()
+            .unwrap()
+            .again
+            .remove(address);
         let mut more = false;
         let mut failed = None;
         for w in all {
@@ -491,7 +499,9 @@ impl Core {
                 wanted: &wanted,
                 most: SAMPLE,
             };
-            let mut mails = self.find_mails(&place, &search, &|| self.closing_reason())?.mails;
+            let mut mails = self
+                .find_mails(&place, &search, &|| self.closing_reason())?
+                .mails;
             // 和真的来了新邮件时一样，先到的在前
             mails.reverse();
             Ok(received(&mailbox, mails, 0, hidden.get()))

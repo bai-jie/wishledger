@@ -143,7 +143,8 @@ pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
 pub struct Watchers([Watcher; 2]);
 
 struct Watcher {
-    running: Sender<()>,
+    /// 丢掉它，那边就不再等下一次
+    _running: Sender<()>,
     done: Receiver<()>,
 }
 
@@ -176,7 +177,10 @@ impl Watcher {
                 }
             }
         });
-        Self { running, done }
+        Self {
+            _running: running,
+            done,
+        }
     }
 }
 

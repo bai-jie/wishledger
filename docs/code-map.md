@@ -9,6 +9,7 @@
 - 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`，批准时逐项列出内容在 `send_items.rs`，清单写的“只能提交什么”在 `limits.rs`（格式、核对、给用户看的话，见 [grants.md](grants.md)）。
 - 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`。
+- 读邮件、有新邮件时运行：`mail/`（`accounts.rs` 加邮箱、什么时候再试登录，`servers.rs` 各家的服务器，`conn.rs` 连接，`imap.rs` 协议，`letter.rs` 可信的一侧、`child.rs` 子进程里拆信，`private.rs` 认验证码那类，`watch.rs` 看新邮件），能力在 `builtin/mail.rs`，网页在 `mail.js`。假的邮箱：`mail/fake.rs`，界面测试用 `tests/ui/fake_mail.py`。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 升级旧格式的数据：`migrate/`（怎么加一步写在 `mod.rs` 开头，升级前的备份在 `backup.rs`，核对在 `check.rs`），测试数据在 `tests/migrate/`。
