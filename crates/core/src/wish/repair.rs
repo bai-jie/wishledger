@@ -36,6 +36,14 @@ fn fix(text: &str) -> Option<String> {
             }
             out.push(c);
             if open.is_empty() {
+                // 写完 `message` 就收了尾，再接着写其余几项：并成一个
+                if let Some(skip) = goes_on(&all[i..]) {
+                    out.pop();
+                    out.push(',');
+                    open.push('}');
+                    i += skip;
+                    continue;
+                }
                 // 后面多出来的只能是括号和代码块的结尾
                 let rest = &all[i..];
                 let extra = |c: &char| c.is_whitespace() || "}]`".contains(*c);
@@ -72,6 +80,18 @@ fn fix(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// 对象关了以后又写下一项：`} , "manifest": …` 或 `} {"manifest": …`。返回要跳过几个字。
+fn goes_on(rest: &[char]) -> Option<usize> {
+    let after = |i: usize| i + rest[i..].iter().take_while(|c| c.is_whitespace()).count();
+    let mut i = after(0);
+    if rest.get(i) == Some(&',') {
+        i = after(i + 1);
+    }
+    let brace = rest.get(i) == Some(&'{');
+    let key = after(i + usize::from(brace));
+    (rest.get(key) == Some(&'"')).then_some(key)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -94,6 +114,9 @@ mod tests {
             ("好的：```json\n{\"source\":\"a\",\"n\":[1]}}\n```", "a"),
             (r#"{"n":[1],"source":"a""#, ""),
             (r#"{"source":"a","n":[1]"#, "a"),
+            // 中途收了尾又接着写
+            ("{\"source\":\"a\"}\n{\"n\":[1]}", "a"),
+            ("{\"source\":\"a\"}\n,\n\"n\":[1]}\n]}", "a"),
         ] {
             let want = want(source).filter(|_| !source.is_empty());
             assert_eq!(read(text), want, "{text}");

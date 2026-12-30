@@ -87,7 +87,7 @@ pub struct Output {
 
 pub(crate) const RULES: &str = r#"## 怎样回答
 
-只输出一个 JSON 对象：
+只输出一个 JSON 对象，几项全部写完才收尾，不要写完 `message` 就用 `}` 结束：
 - `outcome`、`message` 必填。`message` 是给用户看的中文，简短，不用 Markdown。
 - 能做就 `"outcome": "app"`，并给出 `manifest`、`source`、`examples`。`message` 说明它做什么、什么时候运行、会动哪些文件、还要用户填什么设置、做了什么假设；愿望有几种理解的，先说按哪种做的、哪种没做。只写代码真的会做的。
 - 缺了会让结果完全不同的信息才 `"outcome": "question"`，一次只问一个问题。能做成设置的（网址、文件夹、关键字）不要问，做成设置；次要的选择自己定，写进 `message`。

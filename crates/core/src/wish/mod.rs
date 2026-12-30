@@ -1238,6 +1238,12 @@ fn package(
 ) -> Result<(Package, Vec<ExampleChange>), Vec<String>> {
     let mut problems = vec![];
     let mut manifest = o.manifest;
+    if manifest.is_null() {
+        return Err(vec![
+            "只有 message，没有 manifest、source、examples：要和 message 写在同一个 JSON 对象里"
+                .into(),
+        ]);
+    }
     if let Some(m) = manifest.as_object_mut() {
         m.insert("version".into(), json!(version));
     }
