@@ -1,9 +1,12 @@
-//! 进度：许愿、解释、试问正做到哪一步。只在内存里，不进账本，也不存盘，
+//! 进度：许愿、解释、试问、应用里的对话正做到哪一步。只在内存里，不进账本，也不存盘，
 //! 应用和 agent 拿不到。模型写到一半的话是不可信的，界面照样转义。
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Instant,
 };
 
@@ -112,11 +115,54 @@ pub struct TrialProgress {
     pub answer: AnswerProgress,
 }
 
+/// 一次对话的回答正写到哪里。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ChatProgress {
+    /// 哪个请求；停止时用它
+    pub request: i64,
+    /// 在问的那套模型配置的名字
+    pub model: String,
+    /// 还没有得到允许：在等用户或模型审批
+    pub asking: bool,
+    /// 已经点了停止，正在断开
+    pub stopping: bool,
+    pub answer: AnswerProgress,
+    /// `text` 从第几个字节开始；和要的不同时，前面的要换掉
+    pub from: usize,
+    /// 新写出来的，还没有写完
+    pub text: String,
+    /// 下次从这里接着要
+    pub next: usize,
+}
+
 /// 正在进行的。
 #[derive(Default)]
 pub struct Board {
     wishes: Mutex<HashMap<i64, Tracker>>,
     explains: Mutex<HashMap<String, Explaining>>,
+    /// 每个应用一次只做一件事，所以最多一个
+    chats: Mutex<HashMap<String, Arc<Chat>>>,
+}
+
+/// 一次带着对话的提问，从送审到答完。
+pub(crate) struct Chat {
+    pub request: i64,
+    model: String,
+    allowed: AtomicBool,
+    pub live: Arc<Live>,
+    /// 这次运行的，见 `Run::halted`
+    halted: Arc<AtomicBool>,
+}
+
+impl Chat {
+    /// 得到允许，要问了。
+    pub fn allow(&self) {
+        self.allowed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn halted(&self) -> bool {
+        self.halted.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Clone)]
@@ -220,6 +266,29 @@ impl Board {
         }
     }
 
+    /// 开始一次带着对话的提问；丢掉返回值就不再记着。
+    pub(crate) fn chatting(
+        &self,
+        app: &str,
+        request: i64,
+        model: String,
+        halted: Arc<AtomicBool>,
+    ) -> ChatGuard<'_> {
+        let chat = Arc::new(Chat {
+            request,
+            model,
+            allowed: AtomicBool::new(false),
+            live: Arc::default(),
+            halted,
+        });
+        lock(&self.chats).insert(app.into(), chat.clone());
+        ChatGuard {
+            board: self,
+            app: app.into(),
+            chat,
+        }
+    }
+
     /// 开始解释；丢掉返回值就不再记着。
     pub(crate) fn explaining(&self, app: &str, id: i64, package: Package) -> ExplainGuard<'_> {
         let live = Arc::new(Live::default());
@@ -234,6 +303,18 @@ impl Board {
             app: app.into(),
             live,
         }
+    }
+}
+
+pub(crate) struct ChatGuard<'a> {
+    board: &'a Board,
+    app: String,
+    pub chat: Arc<Chat>,
+}
+
+impl Drop for ChatGuard<'_> {
+    fn drop(&mut self) {
+        lock(&self.board.chats).remove(&self.app);
     }
 }
 
@@ -300,6 +381,39 @@ impl Core {
                 .map(Live::thinking)
                 .filter(|t| !t.is_empty()),
         })
+    }
+
+    /// 这个应用正在进行的对话；没有则为空。`request`、`from`：上次看到哪个请求的哪里。
+    pub fn chat_progress(
+        &self,
+        app: &str,
+        request: Option<i64>,
+        from: usize,
+    ) -> Option<ChatProgress> {
+        let c = lock(&self.progress.chats).get(app)?.clone();
+        let all = c.live.text();
+        let from = match request == Some(c.request) && all.is_char_boundary(from) {
+            true => from,
+            false => 0,
+        };
+        Some(ChatProgress {
+            request: c.request,
+            model: c.model.clone(),
+            asking: !c.allowed.load(Ordering::Relaxed),
+            stopping: c.halted(),
+            answer: c.live.progress(),
+            from,
+            text: all[from..].into(),
+            next: all.len(),
+        })
+    }
+
+    /// 停止正在进行的对话。已经答完了就什么也不做，返回 false。
+    pub fn stop_chat(&self, app: &str, request: i64) -> bool {
+        let chats = lock(&self.progress.chats);
+        let c = chats.get(app).filter(|c| c.request == request);
+        c.inspect(|c| c.halted.store(true, Ordering::Relaxed))
+            .is_some()
     }
 
     pub fn explain_progress(&self, app: &str) -> Option<ExplainProgress> {

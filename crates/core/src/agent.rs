@@ -338,6 +338,8 @@ impl Core {
             logs: Mutex::default(),
             session: Some(session),
             action: false,
+            halted: Arc::default(),
+            unanswered: AtomicBool::new(false),
         };
         self.sessions.0.lock().unwrap().insert(id, Arc::new(run));
         Ok(AgentStarted {

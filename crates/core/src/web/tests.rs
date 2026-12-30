@@ -464,6 +464,7 @@ fn samples_are_valid() {
         ids,
         [
             "tidy-downloads",
+            "chat",
             "page-watch",
             "page-digest",
             "expense",

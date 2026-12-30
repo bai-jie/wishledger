@@ -357,6 +357,17 @@ fn like(a: &serde_json::Value, b: &serde_json::Value, skip: impl Fn(char) -> boo
     rest(a) == rest(b)
 }
 
+/// 两段对话说的一样，空白不计。
+fn like_chat(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    let (Some(x), Some(y)) = (a.as_array(), b.as_array()) else {
+        return a == b;
+    };
+    x.len() == y.len()
+        && x.iter().zip(y).all(|(a, b)| {
+            a["role"] == b["role"] && like(&a["text"], &b["text"], char::is_whitespace)
+        })
+}
+
 /// 两个当地时刻（`2026-01-15 08:30`，可以带秒）差不到 10 秒。
 fn close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
     let read = |v: &serde_json::Value| {
@@ -401,6 +412,7 @@ impl ExampleRequest {
                 take("instructions", &|_, _| true);
                 take("schema", &|_, _| true);
                 take("content", &|a, b| like(a, b, char::is_whitespace));
+                take("messages", &like_chat);
             }
             "notify" | "remind.set" | "remind.cancel" => {
                 let mark =

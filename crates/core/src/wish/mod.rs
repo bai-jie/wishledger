@@ -935,6 +935,7 @@ impl Core {
             instructions: prompt::SYSTEM,
             content: Some(text),
             images: &[],
+            messages: &[],
             untrusted: false,
             schema: Some(&prompt::output_schema(w.fix.is_some())),
             // 格式不对也当成没有通过检查，连同其他问题一起交还

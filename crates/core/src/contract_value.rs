@@ -289,6 +289,7 @@ pub(crate) fn shown_pictures(args: &Value, files: &RawFiles) -> Option<Shown> {
             "use" => "用途",
             "instructions" => "要模型做什么",
             "content" => "给模型的内容",
+            "messages" => "对话",
             "schema" => "要求的回答格式",
             _ => k,
         };

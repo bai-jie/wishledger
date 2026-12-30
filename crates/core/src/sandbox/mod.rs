@@ -71,6 +71,8 @@ pub enum StoppedBy {
     Limit,
     /// 应用被停用
     Disabled,
+    /// 用户在对话里点了停止，模型还一个字都没有写；不是应用出错
+    User,
     /// 系统自己出了问题
     System,
     /// 系统退出了

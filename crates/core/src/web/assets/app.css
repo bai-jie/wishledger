@@ -670,7 +670,7 @@ dialog .buttons { justify-content: flex-end; }
 /* 安卓版：长按界面上的字不出选中框，要抄下来的（内容、代码、路径、错误、编号）照样能选 */
 [data-phone] body { -webkit-user-select: none; user-select: none; }
 [data-phone] :is(a, img) { -webkit-user-drag: none; }
-[data-phone] :is(input, textarea, pre, code, .exact, .verbatim, .prose, .error-text, .id, .dialog-body, .talk, .says, .says-it, .passage, .detail, .ui-text, .ui-table td, .ui-stat strong, .ui-told, .lead, .help p) { -webkit-user-select: text; user-select: text; }
+[data-phone] :is(input, textarea, pre, code, .exact, .verbatim, .prose, .error-text, .id, .dialog-body, .talk, .says, .says-it, .passage, .detail, .ui-text, .ui-table td, .ui-stat strong, .ui-told, .lead, .help p, .ui-says, .ui-says-live) { -webkit-user-select: text; user-select: text; }
 [data-phone] .verbatim li::before { -webkit-user-select: none; user-select: none; }
 /* 按下时（phone.js 的 press）：在原来的底上加一层它自己字的颜色，深的变浅、浅的变深。自己有圆角的，照自己的形状 */
 [data-phone] { --pressed: linear-gradient(color-mix(in srgb, currentColor 10%, transparent) 0 100%); }

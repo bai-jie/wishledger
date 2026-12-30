@@ -159,6 +159,14 @@ fn steps() -> Vec<(&'static str, Value, String, OperationStatus)> {
         ),
         (
             "llm.ask",
+            json!({"use": "u", "instructions": "说明", "messages": [
+                {"role": "user", "text": mark("req-chat-user")}, {"role": "model", "text": big("req-chat-model")},
+                {"role": "user", "text": "接着说"}]}),
+            String::new(),
+            Succeeded,
+        ),
+        (
+            "llm.ask",
             json!({"use": "u", "instructions": "说明", "images": [big("req-image"), mark("req-image-short")]}),
             String::new(),
             Failed,
@@ -310,6 +318,7 @@ impl World {
         self.e.file("a.txt", "x");
         f.says(&mark("req-answer"));
         f.says(&big("req-answer-big"));
+        f.says(&mark("req-chat-answer"));
         let all = steps();
         let todo: Vec<_> = all.iter().map(|(c, a, r, _)| json!([c, a, r])).collect();
         self.todo(
@@ -692,7 +701,7 @@ impl World {
             text: mark("wish-reply"),
         });
         e.sys().wait_idle();
-        assert_eq!(f.asked().len(), 7);
+        assert_eq!(f.asked().len(), 8);
         // 已经结束的不能再答复：命令里的话也算
         let r = Command::ReplyWish {
             wish: w.id,
@@ -2011,8 +2020,19 @@ fn nothing_is_left_after_uninstalling_with_the_contents() {
     e.enable(package("oo", 1, m, view));
     let agreed = e.records(RecordType::RunStart).pop().unwrap().body["agreed"].to_string();
     assert!(agreed.contains(&site), "{agreed}");
+    // 装好还没有启用，先选了启用后自动提交到哪里
+    let site = format!("{}.example.com", mark("staged-site"));
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}], "permissions": {"net.send": [site]}});
+    e.install(package("pp", 1, m, &actor("")));
+    super::switches::choose(e, "pp", &format!("net.send:{site}"), Choice::Allow);
+    let staged = e.sys().core().app("pp").unwrap().unwrap().pending.unwrap();
+    assert_eq!(staged.sends[0].sites, [site]);
     let left = w.left();
-    assert!(left.contains_key("req-kept") && left.contains_key("run-agreed"));
+    assert!(
+        left.contains_key("req-kept")
+            && left.contains_key("run-agreed")
+            && left.contains_key("staged-site")
+    );
     let Response::AppDataCleared(d) = e.run(Command::ClearAppData { app: "aa".into() }) else {
         panic!()
     };

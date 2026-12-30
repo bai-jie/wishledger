@@ -9,7 +9,10 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};
 
 use super::look::{Color, Icon};
-use crate::text::{clip, is_deceptive};
+use crate::{
+    capability::{ChatMessage, ChatRole},
+    text::{clip, is_deceptive},
+};
 
 /// 整个界面写成 JSON 最多多少字节、嵌套几层、有几个部件。
 pub const MAX_BYTES: usize = 1 << 20;
@@ -40,6 +43,11 @@ pub(super) const MAX_ENTRIES: usize = 100;
 /// 画布有几块，每块的 data 多大。
 const MAX_CANVASES: usize = 4;
 pub(super) const MAX_CANVAS_DATA: usize = 256 * 1024;
+/// 对话最多几条，每条多长。
+pub(super) const MAX_SAYS: usize = 300;
+pub(super) const MAX_SAY: usize = 50_000;
+/// 全部加起来最多多少行。
+pub(super) const MAX_SAY_LINES: usize = 15_000;
 /// 整个界面的图片，同一张出现几次算几张。
 pub(super) const MAX_PICTURES: usize = 200;
 pub(super) const MAX_PATH: usize = 4096;
@@ -593,6 +601,21 @@ pub enum View {
         #[serde(default)]
         data: Value,
     },
+    /// 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管；
+    /// `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里
+    Chat {
+        /// 存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来
+        messages: Vec<ChatMessage>,
+        /// 用户说一句做的操作，说的话在 `values.text`。最后一条是用户说的、还没有回答时，
+        /// 界面上有“再试一次”，做的是同一个操作，但没有 `values.text`：照存着的再问
+        action: Action,
+        /// 还没有说过话时显示的，如能聊什么
+        empty: String,
+        /// 系统填的：还有几条更早的没有显示
+        #[schemars(skip)]
+        #[serde(default, skip_serializing_if = "is_zero")]
+        earlier: usize,
+    },
     /// 自己走动的时间：只写 `to` 是倒计时，只写 `from` 是从那时起过了多久，都写还有进度。
     /// 都是 `time.now` 那样的毫秒数。到点不会运行应用，也不会通知
     Timer {
@@ -622,6 +645,10 @@ pub enum View {
     },
 }
 
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 /// 只用来一起生成声明。
 #[derive(JsonSchema)]
 #[allow(dead_code)]
@@ -632,6 +659,8 @@ pub struct UiTypes {
 
 /// 核对应用返回的界面，太长、太多的先换成放得下的样子。出错时说明是哪一处，给写应用的人看。
 pub fn check(v: &Value) -> Result<View, String> {
+    let mut v = v.clone();
+    super::fit::shorten_chat(&mut v)?;
     if v.to_string().len() > MAX_BYTES {
         return Err(format!("界面超过 {} MB", MAX_BYTES >> 20));
     }
@@ -645,8 +674,9 @@ pub fn check(v: &Value) -> Result<View, String> {
         popped: false,
         searching: false,
         searched: false,
+        chat: false,
     };
-    let v = super::fit::fit(v)?;
+    let v = super::fit::fit(&v)?;
     w.node(&v, "界面", 1)?;
     serde_json::from_value(v).map_err(|e| format!("界面不合格：{e}"))
 }
@@ -667,6 +697,8 @@ struct Walk {
     searching: bool,
     /// 已经有能搜全部的 column
     searched: bool,
+    /// 已经有对话
+    chat: bool,
 }
 
 fn label(at: &str, what: &str, s: &str, max: usize) -> Result<(), String> {
@@ -1291,6 +1323,27 @@ impl Walk {
                 count(at, "块画布", self.canvases.len(), MAX_CANVASES)?;
             }
             View::Notice { .. } => {}
+            View::Chat {
+                messages,
+                action,
+                empty,
+                ..
+            } => {
+                check_action(at, &action)?;
+                label(at, "empty", &empty, MAX_LINE)?;
+                if self.popped {
+                    return Err(format!("{at}：对话不能放在弹出的内容里"));
+                }
+                if std::mem::replace(&mut self.chat, true) {
+                    return Err(format!("{at}：整个界面最多一个对话"));
+                }
+                count(at, "条", messages.len(), MAX_SAYS)?;
+                for (i, m) in messages.iter().enumerate() {
+                    label(&format!("{at}.messages[{i}]"), "text", &m.text, MAX_SAY)?;
+                }
+                let lines = messages.iter().map(|m| m.text.split('\n').count());
+                self.parts(lines.sum())?;
+            }
             View::Timer {
                 label: l,
                 from,
@@ -1459,6 +1512,10 @@ pub enum FoundKind<'a> {
         checked: bool,
     },
     Form(&'a [Field]),
+    /// 对话里说一句；还没有回答时能再试一次
+    Chat {
+        again: bool,
+    },
     /// 换先后：现在的先后
     Order(Vec<&'a str>),
 }
@@ -1623,6 +1680,14 @@ impl View {
                     ));
                 }
             }
+            View::Chat {
+                messages, empty, ..
+            } => {
+                if messages.is_empty() {
+                    out.push(empty.clone());
+                }
+                out.extend(messages.iter().map(|m| m.text.clone()));
+            }
             View::Timer { label, done, .. } => out.extend(label.iter().chain(done).cloned()),
             View::Button { label, .. }
             | View::Canvas { label, .. }
@@ -1685,6 +1750,12 @@ impl View {
                     submit,
                     action,
                 } => found(action, submit, FoundKind::Form(fields)),
+                View::Chat {
+                    messages, action, ..
+                } => {
+                    let again = messages.last().is_some_and(|m| m.role == ChatRole::User);
+                    found(action, "发送", FoundKind::Chat { again });
+                }
                 View::List { items, reorder, .. } => {
                     if let (Some(a), true) = (reorder, items.len() > 1) {
                         let keys = items.iter().map(|i| i.key.as_str()).collect();
@@ -1751,6 +1822,8 @@ mod tests {
             ]))]},
             {"type": "table", "columns": ["列", "二"], "rows": [["1", "2"]]},
             {"type": "chart", "kind": "bar", "title": "图", "points": [{"label": "一月", "value": -2}]},
+            {"type": "chat", "empty": "聊吧", "action": {"name": "say"}, "messages": [
+                {"role": "user", "text": "在吗"}, {"role": "model", "text": "在的"}]},
         ]});
         let v = check(&v).unwrap();
         let text = v.text();
@@ -1758,6 +1831,7 @@ mod tests {
             "标题",
             "字",
             "买奶",
+            "在的",
             "空的",
             "甲",
             "列 二",
@@ -1768,9 +1842,10 @@ mod tests {
         }
         assert!(!text.contains("没有"));
         let a = v.actions();
-        assert_eq!(a.len(), 3);
+        assert_eq!(a.len(), 4);
         assert_eq!(a[0].action.data, json!(1));
         assert!(matches!(a[2].kind, FoundKind::Form(f) if f.len() == 3));
+        assert!(matches!(a[3].kind, FoundKind::Chat { again: false }));
     }
 
     #[test]

@@ -710,6 +710,13 @@ impl System {
             Command::ExplainProgress { app } => {
                 Response::ExplainProgress(c.explain_progress(&app).map(Box::new))
             }
+            Command::ChatProgress { app, request, from } => {
+                Response::ChatProgress(c.chat_progress(&app, request, from).map(Box::new))
+            }
+            Command::StopChat { app, request } => {
+                c.stop_chat(&app, request);
+                Response::Done
+            }
             Command::TrialProgress { request } => {
                 Response::TrialProgress(c.trial_progress(request))
             }
@@ -1636,6 +1643,7 @@ impl Core {
             instructions: "用一句话介绍你自己。",
             content: None,
             images: &[],
+            messages: &[],
             untrusted: true,
             schema: None,
             fix: true,
@@ -2086,6 +2094,7 @@ impl Core {
                 .map_err(RequestError::failed)?;
         let approve = |_, _| Ok(());
         let cx = Cx {
+            chat: None,
             core: self,
             app_id: &o.app_id,
             app: None,

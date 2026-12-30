@@ -32,6 +32,8 @@ use crate::{
 mod app_file;
 /// 不问就会做的，都列得到；收回以后马上会问。
 mod auto_allowed;
+/// 应用里的对话。
+mod chat;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
@@ -747,6 +749,7 @@ fn samples_pass_their_examples() {
     let e = Env::new();
     for s in [
         "tidy-downloads",
+        "chat",
         "page-watch",
         "page-digest",
         "expense",
@@ -765,7 +768,7 @@ fn samples_pass_their_examples() {
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" => 1,
+            "page-watch" | "page-digest" | "chat" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);

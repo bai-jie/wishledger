@@ -29,6 +29,7 @@ use serde_json::Value;
 use crate::{
     agent::Session,
     core::{Core, LoadedApp},
+    progress::Chat,
     sandbox::Stop,
     sends::Sending,
     text::clip,
@@ -68,6 +69,8 @@ pub struct Cx<'a> {
     /// 执行中遇到新的资源（如重定向到别的域名）时再次送审。先写明这一步具体要做什么，
     /// 用户和模型看到的就是它，里面不能有密钥
     pub approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
+    /// 界面上看着的一次对话：边答边显示，用户能停止
+    pub(crate) chat: Option<&'a Chat>,
     /// 不必再等的原因，如应用停用
     pub cancelled: Stop<'a>,
     /// 这次运行还能等模型多久

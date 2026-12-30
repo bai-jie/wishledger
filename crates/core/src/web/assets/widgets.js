@@ -4,6 +4,7 @@
 // 所以焦点、滚动位置、填了一半的都不丢。处理函数因此不能引用自己建的元素，要用 event.currentTarget。
 
 import { canvases } from "/canvas.js";
+import { chats } from "/chat.js";
 import { dismissable, escape, feel, fill, h, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
@@ -43,14 +44,14 @@ export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches
 /** 元素 → { on 处理函数, key 是哪个部件, same 内容相同就不用重画, spot 焦点的名字, place 防双击用, start 放进页面后做 } */
 const notes = new WeakMap();
 const noteOf = (e) => notes.get(e) ?? {};
-const note = (e, more) => {
+export const note = (e, more) => {
   notes.set(e, { ...notes.get(e), ...more });
   return e;
 };
 const forward = (event) => noteOf(event.currentTarget).on?.[event.type]?.(event);
 
 /** 和 `h` 一样，但处理函数可以在重画时换掉。 */
-function el(tag, props = {}, ...children) {
+export function el(tag, props = {}, ...children) {
   const plain = {};
   const on = {};
   for (const [k, v] of Object.entries(props ?? {})) {
@@ -103,7 +104,7 @@ function morph(old, now) {
   }
 }
 
-function morphChildren(old, now) {
+export function morphChildren(old, now) {
   const rest = [...old.childNodes];
   const pairs = [...now.childNodes].map((n) => {
     const i = rest.findIndex((o) => alike(o, n));
@@ -166,7 +167,7 @@ export function mini({ kind, values }) {
 const text = (s, style) => h("div", { class: `ui-text ${style ?? ""}`, role: style === "title" ? "heading" : undefined, "aria-level": style === "title" ? "3" : undefined },
   s.split("\n").map((l) => h("p", {}, l)));
 
-const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
+export const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
   h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
   h("tbody", {}, rows.map((r) => h("tr", {}, r.map((c) => h("td", { class: /^[-+−¥$€]?[\d,. ]+%?$/.test(c) ? "number" : undefined }, c)))))));
 
@@ -185,7 +186,7 @@ function ticks(low, high) {
 }
 
 /** 没有内容时：图标、第一句、其余的话。占大块还是小小一行，由 `roomy` 定。 */
-function blank(words, picture) {
+export function blank(words, picture) {
   const [, first, rest] = words.match(/^(.*?(?:[。！？!?\n]|[，：](?=点)|$))([^]*)$/);
   return h("div", { class: "ui-empty" }, h("span", { class: "tile" }, picture),
     h("p", {}, h("strong", {}, first.trim().replace(/[。，：]$/, "")), rest.trim() && h("span", {}, rest.trim())));
@@ -406,7 +407,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas", "chat"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -425,9 +426,9 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key)` 做一次操作，没有就是只看；`enabled()` 现在能不能操作；
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
- * `onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm });
   const drafts = new Map();
@@ -503,6 +504,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   const place = (e, at, action, label, danger = false) =>
     note(e, { place: { items: JSON.stringify(within), name: action.name, label, at, danger } });
   const off = (key) => !act || !enabled() || busy.has(key);
+  const talk = chats({ api: chat, act, off, busy, again: () => again(), root, keyOf, place });
   const each = (views, at) => views.map((v, i) => one(v, `${at}.${i}`));
   const inside = (key, f) => {
     const outer = within;
@@ -553,6 +555,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "schedule": return schedule(v, at);
       case "canvas": return note(h("div", { class: "ui-canvas", role: "group", tabindex: "0", "aria-label": v.label }), { key: `canvas ${v.name}`, canvas: v });
       case "timer": return timer(v);
+      case "chat": return talk.draw(v, at);
       case "image": return image(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
@@ -1192,7 +1195,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       soon();
     }
     // 大块的够多，宽屏上才分成两栏
-    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3);
+    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
     root.querySelectorAll(".ui-plot").forEach((e) => {
       const { start, started } = noteOf(e);
       if (!start || started) return;
@@ -1200,6 +1203,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       start(first && !calm() && !document.querySelector("#main[data-again]"));
     });
     pics.settle(root);
+    talk.settle();
     drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
     const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
@@ -1228,6 +1232,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       settled();
       for (const key of orders.keys()) send(key);
       pics.stop();
+      talk.stop();
       drawn.stop();
     },
     /** 焦点在哪，重画后放回去。 */
@@ -1245,6 +1250,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       const e = find(root, key);
       if (e) e.disabled = true;
     },
+    /** 对话里没有回答成，为什么。 */
+    unanswered: talk.failed,
     /** 做成了：交上去的内容不再保留，其间又改过的留着；弹出来填的关上。 */
     submitted(key, values) {
       const typed = drafts.get(key);

@@ -369,6 +369,7 @@ pub fn ask_model(
             instructions: SYSTEM,
             content: Some(&prompt),
             images: &[],
+            messages: &[],
             untrusted: false,
             schema: Some(&answer_schema()),
             fix: true,

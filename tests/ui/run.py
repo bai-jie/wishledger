@@ -317,6 +317,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     slow = threading.Event()
     go_on = threading.Semaphore(0)
     broken = False
+    no_key = False
     hung_up = threading.Event()
 
     def reply(self, status, v):
@@ -348,7 +349,7 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.hung_up.set()
 
     def allowed(self):
-        ok = self.headers["Authorization"] == f"Bearer {KEY}"
+        ok = Model.no_key or self.headers["Authorization"] == f"Bearer {KEY}"
         if not ok:
             self.reply(401, {"error": {"message": "bad key"}})
         return ok
@@ -378,6 +379,11 @@ class Model(http.server.BaseHTTPRequestHandler):
                     n = len(text) // 6 + 1
                     return self.stream([("reasoning", "先看看", 0.3), *(("content", text[i:i + n], 0.3) for i in range(0, len(text), n))],
                                        {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
+            if "陪用户聊天" in system:
+                if Model.broken:
+                    return self.reply(500, {"error": {"message": "坏了<b>"}})
+                parts = [("reasoning", "想", None), ("content", f"第 {len(q['messages']) // 2} 答<b>粗</b>\n\n```js\nlet a", None), ("content", " = 1;\n```\n**完了** [点我](https://evil.invalid/x)", 0)]
+                return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
                 lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
@@ -606,6 +612,11 @@ class Host:
     def slow_model_answers(self):
         Model.slow.set()
 
+    def chat_service(self):
+        """不用密钥的假模型服务，给“聊天”用。"""
+        Model.no_key = True
+        return self.model_service()
+
     def model_goes_on(self):
         """停在半路的回答接着写。"""
         Model.go_on.release()
@@ -615,7 +626,7 @@ class Host:
         return Model.hung_up.wait(5)
 
     def model_broken(self, yes):
-        """解释应用时报错。"""
+        """解释应用、聊天时报错。"""
         Model.broken = yes
 
     def wish_command(self):

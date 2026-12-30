@@ -5,7 +5,7 @@ use std::{
     collections::BTreeSet,
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -23,12 +23,13 @@ use crate::{
     asking::{AskedInRun, Asking},
     bounds,
     builtin::{BuiltinActor, Cx, FileRead, Overlay},
-    capability::{self, CapabilitySpec, Effect, NetSendArgs},
+    capability::{self, CapabilitySpec, Effect, LLM, NetSendArgs, ScopeKind},
     contract_file::{Agreed, is_versioned},
     contract_value::{RawFiles, for_ledger},
     core::{Core, LoadedApp},
-    failure::{self, ASKER, NOT_IN_MANIFEST, WITHDRAWN},
+    failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     ledger::{DbResult, NewRecord, RecordType, append},
+    progress::Chat,
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
@@ -97,6 +98,10 @@ pub struct Run {
     pub session: Option<Arc<Session>>,
     /// 是一次界面操作
     pub action: bool,
+    /// 用户在对话里点了停止：之后只能读写自己的数据、看时间
+    pub halted: Arc<AtomicBool>,
+    /// 停止时模型一个字都没有写：应用没有什么可接着做的
+    pub unanswered: AtomicBool,
 }
 
 /// 请求出这次运行的一个应用。它停用或卸载了，这次运行也就不用做了。
@@ -166,6 +171,9 @@ impl Host for Run {
         if self.core.stops(self.app.id()) != self.stops {
             return Some(Stopped::new(StoppedBy::Disabled, "应用已停用，运行中止"));
         }
+        if self.unanswered.load(Ordering::Relaxed) {
+            return Some(Stopped::new(StoppedBy::User, "你停止了"));
+        }
         (self.core.asker_stopped(&self.askers))
             .map(|why| Stopped::new(StoppedBy::Disabled, format!("{why}，运行中止")))
     }
@@ -184,6 +192,8 @@ struct Step<'a> {
     reason: Option<&'a str>,
     session: Option<&'a Session>,
     action: bool,
+    halted: Option<&'a AtomicBool>,
+    chat: Option<&'a Chat>,
     /// 不要求应用已启用
     any_state: bool,
     /// 开始时的 `Core::stops`
@@ -303,7 +313,7 @@ impl Core {
             body["preview"] = json!(true);
         }
         let apart: &[&str] = match body["input_recorded"] == true {
-            true => &["/args/instructions", "/args/content"],
+            true => &["/args/instructions", "/args/content", "/args/messages"],
             false => &[],
         };
         let request_id = self
@@ -314,6 +324,16 @@ impl Core {
                     .apart(apart),
             )
             .map_err(|e| self.stop(run, e))?;
+        let chat = match (&handler, args["messages"].is_array()) {
+            (Ok(_), true) if capability == LLM && run.action => {
+                let what = args["use"].as_str().unwrap_or_default();
+                let m = self.model_for_app(run.app.id(), what).ok().flatten();
+                let title = m.map_or(String::new(), |m| m.config.title);
+                let halted = run.halted.clone();
+                Some((self.progress).chatting(run.app.id(), request_id, title, halted))
+            }
+            _ => None,
+        };
         let step = Step {
             run_id: run.id,
             request_id,
@@ -328,6 +348,8 @@ impl Core {
             reason: reason.as_deref(),
             session: run.session.as_deref(),
             action: run.action,
+            halted: Some(&run.halted),
+            chat: chat.as_ref().map(|c| &*c.chat),
             any_state: run.preview.is_some(),
             stops: run.stops,
             askers: &run.askers,
@@ -345,6 +367,9 @@ impl Core {
             Ok(h) => self.process(run, &step, h),
             Err(e) => self.finish(&step, Err(e.clone()), None),
         };
+        if chat.is_some_and(|c| c.chat.halted()) && result.is_err() {
+            run.unanswered.store(true, Ordering::Relaxed);
+        }
         if let (Some(c), Err(e)) = (&run.preview, &result) {
             let line = format!("{capability}：{}", e.message);
             c.problems.lock().unwrap().push(line);
@@ -387,6 +412,9 @@ impl Core {
             }
         }) {
             return self.finish(step, Err(e), None);
+        }
+        if let Some(c) = step.chat {
+            c.allow();
         }
         if let Reply::Error(e) = preview.outcome {
             return self.finish(step, Err(e), None);
@@ -545,6 +573,7 @@ impl Core {
             depth: step.depth,
             overlay: c.map(|c| &c.overlay),
             approve,
+            chat: step.chat,
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
@@ -740,6 +769,13 @@ impl Core {
 
     /// 请求方已经停用或结束：不再允许新的操作，也不必再等答复。
     fn stopped(&self, step: &Step) -> Option<String> {
+        // 停止前说的话、已经写出的回答要存得下来
+        let harmless = capability::find(step.capability).is_some_and(|c| {
+            c.scope == ScopeKind::OwnData || matches!(c.name, "time.now" | "random.bytes")
+        });
+        if !harmless && step.halted.is_some_and(|h| h.load(Ordering::Relaxed)) {
+            return Some(HALTED.into());
+        }
         if let Some(why) = self.asker_stopped(step.askers) {
             return Some(why);
         }
@@ -950,6 +986,8 @@ impl Core {
             reason: item.reason.as_deref(),
             session: None,
             action: false,
+            halted: None,
+            chat: None,
             any_state: true,
             stops,
             askers,

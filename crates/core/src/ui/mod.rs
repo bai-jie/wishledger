@@ -150,6 +150,7 @@ impl Reader<'_> {
             .ok_or(RequestError::failed("没有这个 actor"))?;
         let approve = |_, _| Ok(());
         let cx = Cx {
+            chat: None,
             core,
             app_id: self.app.id(),
             app: Some(self.app),
