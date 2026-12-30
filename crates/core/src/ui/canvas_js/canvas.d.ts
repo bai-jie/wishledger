@@ -22,10 +22,27 @@ interface CanvasEnv {
   send(name: string, data?: JsonValue): void;
   /** true：以后每一帧叫一次 event（type 是 "frame"），只给游戏用，不玩时关掉 */
   frames(on: boolean): void;
+  /** 发一个或几个短音，部件要写 sound: true。只在用户碰过之后响，用户可能静音，所以画面上也要看得出来 */
+  sound(s: CanvasSound | CanvasSound[]): void;
   /** 0 到 1 的随机数 */
   random(): number;
   /** 一段字大约多宽 */
   textWidth(text: string, size?: number, weight?: number): number;
+}
+
+interface CanvasSound {
+  /** 音高，每秒振动几次，50 到 6000；中音 do 是 262，高八度就乘 2 */
+  pitch: number;
+  /** 响完时滑到多高，不写就不变 */
+  to?: number;
+  /** 多长，10 到 1000 毫秒，默认 120 */
+  ms?: number;
+  /** 过多少毫秒再响，最多 2000；几个接起来就是一小段曲子 */
+  after?: number;
+  /** soft 柔和（默认），bright 清亮，buzz 电子音，bell 铃声，noise 沙沙声：撞击、爆炸 */
+  tone?: "soft" | "bright" | "buzz" | "bell" | "noise";
+  /** 0 到 1，默认 0.6 */
+  volume?: number;
 }
 
 /** 都是能直接用的颜色，跟着用户的外观和深浅变；不要写死别的底色和字的颜色 */

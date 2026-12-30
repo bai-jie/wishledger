@@ -6,7 +6,9 @@
 // 而且要用户碰过才发得出去。
 
 import { button, escape, feel, fill, h, u } from "/dom.js";
+import { icon } from "/icons.js";
 import { WORDS as WHY } from "/pictures.js";
+import { mute, muted, voice } from "/sound.js";
 
 const MAX = { nodes: 1000, commands: 20000, height: 4000, batch: 1048576, images: 300, zoom: 8, text: 500, path: 20000, sends: 10 };
 /** 一块画布最多多少个点；高的、清楚的屏幕上画得粗一点。 */
@@ -232,7 +234,7 @@ const worker = () => new Worker(policy ? policy.createScriptURL("") : "/canvas-w
  * 在 `box` 里打开。`code()` 取应用的代码；`send(name, data)`：用户做完了一件事，返回收没收下；
  * `ended(原因)`：拆掉了，已经不能用。
  */
-function start(box, { name, data, images, zoom, code, theme, pictures, send, ended }) {
+function start(box, { name, data, images, zoom, sound, code, theme, pictures, send, ended }) {
   const canvas = h("canvas", { "aria-hidden": "true" });
   // 跟着放大的，和留在原处的（fixed）
   const over = h("div", { class: "ui-canvas-over" });
@@ -281,6 +283,9 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
   const end = new AbortController();
   const listen = (e, type, f, more) => e.addEventListener(type, f, { signal: end.signal, ...more });
 
+  /** 写了 sound 才有。响不响由系统定，应用不知道。 */
+  let voices = null;
+
   const stop = (why) => {
     if (dead) return;
     dead = true;
@@ -291,6 +296,7 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
     view.disconnect();
     end.abort();
     pictures.release(box);
+    voices?.stop();
     if (why !== undefined) ended(why);
   };
 
@@ -553,6 +559,7 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
       tween(n, { x: n.x, y: n.y }, theme.reduced ? 1 : 240, "out", now);
     }
     opened = true;
+    voices?.play(b.sound);
     for (const [what, given] of b.send.slice(0, MAX.sends)) {
       // 用户没有碰过，就不是用户做的
       if (credit <= 0) continue;
@@ -570,6 +577,7 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
   };
   /** 又看得见了。 */
   const wake = () => {
+    voices?.check();
     if (paused()) {
       hidden = true;
       return;
@@ -694,6 +702,7 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
   const touched = () => {
     credit = CREDIT;
     touchedAt = performance.now();
+    voices?.touched();
   };
   const where = (e) => {
     const r = canvas.getBoundingClientRect();
@@ -1005,12 +1014,31 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
     if (shown.value !== text) shown.value = text;
     for (const [b, off] of [[less, !zoomed()], [more, eye.k >= most], [back, !zoomed()]]) b.setAttribute("aria-disabled", String(off));
   }
-  /** 画布下边的一条：能放大才有。 */
+  /** 上面弹出了别的（多半是问要不要批准）、在后台、滚出去了、只能看时，都不响。 */
+  const audible = () => !dead && !paused() && !box.inert && !document.querySelector("dialog[open]");
+  const silent = h("button", { type: "button", onclick: () => {
+    mute(!muted());
+    // 自己点开的，接着就响
+    if (!muted()) voices?.touched();
+  } });
+  const hearing = () => {
+    fill(silent, icon(muted() ? "muted" : "sound"));
+    silent.setAttribute("aria-label", "静音");
+    silent.setAttribute("aria-pressed", String(muted()));
+    silent.title = muted() ? "打开声音" : "静音";
+  };
+  /** 画布下边的一条：能放大、有声音才有。 */
   function tools() {
     most = within(num(zoom, 1), 1, MAX.zoom);
     if (eye.k > most) see(most, eye.x, eye.y);
-    fill(bar, most > 1 && [less, shown, more, back]);
-    bar.hidden = most <= 1;
+    if (sound && !voices) voices = voice(audible, hearing);
+    if (!sound) {
+      voices?.stop();
+      voices = null;
+    }
+    if (sound) hearing();
+    fill(bar, sound && silent, most > 1 && [less, shown, more, back]);
+    bar.hidden = most <= 1 && !sound;
     say();
   }
   listen(canvas, "wheel", wheel, { passive: false });
@@ -1059,6 +1087,7 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
     // 页面自己停住的那段不算它的
     if (now - beat > 600) since += now - beat - 250;
     beat = now;
+    voices?.check();
     // 离开了这一页
     if (!box.isConnected) return stop(null);
     if (waiting && !paused() && now - since > (ready ? PATIENCE : OPENING)) stop("它没有回应，已经停下");
@@ -1099,9 +1128,9 @@ function start(box, { name, data, images, zoom, code, theme, pictures, send, end
   tools();
 
   return {
-    update(next, again, pictured, grow) {
-      if (grow !== zoom) {
-        zoom = grow;
+    update(next, again, pictured, grow, loud) {
+      if (grow !== zoom || loud !== sound) {
+        [zoom, sound] = [grow, loud];
         tools();
       }
       if (JSON.stringify(pictured) !== JSON.stringify(images)) show(images = pictured);
@@ -1144,6 +1173,7 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
       data: one.v.data ?? null,
       images: one.v.images ?? {},
       zoom: one.v.zoom,
+      sound: one.v.sound,
       pictures,
       code,
       theme: themeAt(e, calm()),
@@ -1189,7 +1219,7 @@ export function canvases({ code, act, enabled = () => false, busy = new Map(), c
         one.v = v;
         // 它发出的还没做完，数据还是旧的：等做完再给，不然刚拖过去的又跳回来
         if ([...busy.keys()].some((k) => k.startsWith(`${key}#`))) continue;
-        one.live?.update(v.data ?? null, one.asked, v.images ?? {}, v.zoom);
+        one.live?.update(v.data ?? null, one.asked, v.images ?? {}, v.zoom, v.sound);
         one.asked = false;
       }
       restyle();

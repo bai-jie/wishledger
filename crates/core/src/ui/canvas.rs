@@ -29,6 +29,8 @@ const MAX_HEIGHT: usize = 4000;
 const MAX_BATCH: usize = 1 << 20;
 /// 一共画几处图片。
 const MAX_IMAGES: usize = 300;
+/// 一次交出几个声音，和 sound.js 里的一样。
+const MAX_SOUNDS: usize = 16;
 
 /// 例子里试哪几种宽度，第一个是手机。
 const WIDTHS: [u32; 2] = [340, 900];
@@ -98,11 +100,12 @@ pub(crate) fn look(
         "data": c.on.data,
         "images": c.on.images,
         "zoom": c.on.zoom,
+        "sound": c.on.sound,
         "past": c.past,
         "now": c.now,
         "widths": WIDTHS,
         "touches": touches,
-        "limits": {"nodes": MAX_NODES, "commands": MAX_COMMANDS, "height": MAX_HEIGHT, "batch": MAX_BATCH, "images": MAX_IMAGES},
+        "limits": {"nodes": MAX_NODES, "commands": MAX_COMMANDS, "height": MAX_HEIGHT, "batch": MAX_BATCH, "images": MAX_IMAGES, "sounds": MAX_SOUNDS},
     });
     let budget = Budget::new(time);
     let v = sandbox::try_canvas(helper, code, c.on.name, job, &budget, limits, stop)?;
@@ -142,5 +145,7 @@ mod tests {
             "const MAX = {{ nodes: {MAX_NODES}, commands: {MAX_COMMANDS}, height: {MAX_HEIGHT}, batch: {MAX_BATCH}, images: {MAX_IMAGES}, zoom: {MAX_ZOOM},"
         );
         assert!(js.contains(&want), "{want}");
+        let js = include_str!("../web/assets/sound.js");
+        assert!(js.contains(&format!("const SOUNDS = {MAX_SOUNDS};")));
     }
 }

@@ -574,6 +574,8 @@ type View = {
   images?: Record<string, string>;
   /** 用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做， 画布收到的位置已经换算好 */
   zoom?: number | null;
+  /** 会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮 */
+  sound?: boolean;
 } | /** 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管； `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里 */ {
   type: "chat";
   /** 存着的对话，旧的在前，只给最近 100 条左右。模型的话里的粗体、列表、代码块会画出来 */
@@ -816,10 +818,27 @@ interface CanvasEnv {
   send(name: string, data?: JsonValue): void;
   /** true：以后每一帧叫一次 event（type 是 "frame"），只给游戏用，不玩时关掉 */
   frames(on: boolean): void;
+  /** 发一个或几个短音，部件要写 sound: true。只在用户碰过之后响，用户可能静音，所以画面上也要看得出来 */
+  sound(s: CanvasSound | CanvasSound[]): void;
   /** 0 到 1 的随机数 */
   random(): number;
   /** 一段字大约多宽 */
   textWidth(text: string, size?: number, weight?: number): number;
+}
+
+interface CanvasSound {
+  /** 音高，每秒振动几次，50 到 6000；中音 do 是 262，高八度就乘 2 */
+  pitch: number;
+  /** 响完时滑到多高，不写就不变 */
+  to?: number;
+  /** 多长，10 到 1000 毫秒，默认 120 */
+  ms?: number;
+  /** 过多少毫秒再响，最多 2000；几个接起来就是一小段曲子 */
+  after?: number;
+  /** soft 柔和（默认），bright 清亮，buzz 电子音，bell 铃声，noise 沙沙声：撞击、爆炸 */
+  tone?: "soft" | "bright" | "buzz" | "bell" | "noise";
+  /** 0 到 1，默认 0.6 */
+  volume?: number;
 }
 
 /** 都是能直接用的颜色，跟着用户的外观和深浅变；不要写死别的底色和字的颜色 */

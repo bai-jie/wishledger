@@ -11,7 +11,7 @@ export async function view(): Promise<View> {
     type: "column",
     glance: { label: "最高分", value: String(best?.score ?? 0) },
     children: [
-      { type: "canvas", name: "game", label: "打砖块", data: { best: best?.score ?? 0 } },
+      { type: "canvas", name: "game", label: "打砖块", sound: true, data: { best: best?.score ?? 0 } },
       ...(count > 0
         ? [
             {
@@ -165,6 +165,8 @@ function hit(i: number, env: CanvasEnv) {
   const [x, y] = [box.x + box.w / 2, box.y + box.h / 2];
   b.hp--;
   combo++;
+  // 连着打中，一个比一个高
+  env.sound({ pitch: 392 * 2 ** (Math.min(combo, 12) / 12), ms: 90, tone: b.hp > 0 ? "buzz" : "bright", volume: 0.5 });
   const got = 10 * Math.min(combo, 10);
   score += got;
   if (combo > 2 && floats.length < 6) floats.push({ id: ++ids, x, y, text: `+${got}`, moved: false });
@@ -225,6 +227,7 @@ function step(b: Ball, dt: number, env: CanvasEnv) {
     b.vy = -Math.cos(off * 1.05) * v;
     b.y = f.floor - R;
     combo = 0;
+    env.sound({ pitch: 196, ms: 70, volume: 0.5 });
   }
 }
 
@@ -243,6 +246,7 @@ function frame(dt: number, env: CanvasEnv) {
     g.y += 150 * dt;
     if (g.y > f.floor - 12 && g.y < f.floor + 20 && g.x > paddle - 14 && g.x < paddle + w + 14) {
       take(g.what);
+      env.sound([523, 659, 784].map((pitch, i) => ({ pitch, ms: 110, after: i * 70, tone: "bell" as const })));
       floats.push({ id: ++ids, x: g.x, y: f.floor - 20, text: { 宽: "挡板变宽", 多: "多几个球", 慢: "慢一点", 命: "多一条命" }[g.what], moved: false });
       g.y = 1e4;
     }
@@ -252,12 +256,14 @@ function frame(dt: number, env: CanvasEnv) {
   if (balls.length === 0) {
     lives--;
     gifts = [];
+    env.sound({ pitch: 330, to: lives > 0 ? 165 : 82, ms: lives > 0 ? 260 : 700, tone: "buzz", volume: 0.5 });
     if (lives > 0) return hold(env);
     state_ = "over";
     record = score > env.data.best;
     env.send("over", { score, level });
   } else if (bricks.every((b) => b.hp <= 0)) {
     level++;
+    env.sound([523, 659, 784, 1047].map((pitch, i) => ({ pitch, ms: 160, after: i * 100, tone: "bell" as const })));
     setLevel();
     hold(env);
   }

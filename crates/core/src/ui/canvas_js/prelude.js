@@ -50,6 +50,7 @@
       random,
       textWidth: widthOf,
       send: (name, data = null) => { batch.send.push([String(name), data]); },
+      sound: (s) => { (batch.sound ??= []).push(...[s].flat()); },
       frames: (on) => { batch.frames = !!on; },
     };
     const redraw = () => {

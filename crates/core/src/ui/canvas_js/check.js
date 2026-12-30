@@ -9,10 +9,11 @@
     hues: Object.fromEntries(hues.map((k) => [k, { solid: "#2f6ad9", ink: "#2353b0", soft: "#e6edfb" }])),
     dark: false, reduced: false, radius: 20,
   };
+  const TONES = ["soft", "bright", "buzz", "bell", "noise"];
   const name = (id) => `“${id}”`;
   const some = (ids) => [...ids].slice(0, 20).join("、") || "（一个都没有）";
 
-  function look(widget, { past = [], data: last, now, width, limits, images = [] }) {
+  function look(widget, { past = [], data: last, now, width, limits, images = [], sound }) {
     let data = past[0]?.data ?? last;
     const handle = open(widget);
     const nodes = new Map();
@@ -51,9 +52,22 @@
       }
       if (pictures > limits.images) throw new Error(`一共画了 ${pictures} 处图片，最多 ${limits.images} 处`);
       if (total > limits.commands) throw new Error(`画图的指令超过 ${limits.commands} 条`);
+      if (b.sound) hear(b.sound);
       sends.push(...b.send);
       if (b.send.length > 0 && !touched) problems.add("没有人碰它就发了操作；只在用户做完一件事时发");
     };
+    function hear(all) {
+      if (!sound) problems.add("用了 env.sound，部件里要写 sound: true");
+      if (!touched) problems.add("没有人碰它就发声了；只在用户做了什么、游戏里发生了什么时发");
+      if (all.length > limits.sounds) problems.add(`一次发了 ${all.length} 个声音，最多 ${limits.sounds} 个`);
+      for (const s of all) {
+        for (const [k, low, high] of [["pitch", 50, 6000], ["to", 50, 6000], ["ms", 10, 1000], ["after", 0, 2000], ["volume", 0, 1]]) {
+          if (s?.[k] === undefined && k !== "pitch") continue;
+          if (!(s?.[k] >= low && s[k] <= high)) problems.add(`声音的 ${k} 要在 ${low} 到 ${high} 之间，得到的是 ${s?.[k]}`);
+        }
+        if (s?.tone !== undefined && !TONES.includes(s.tone)) problems.add(`没有音色 ${s.tone}；有 ${TONES.join("、")}`);
+      }
+    }
     function check(id, p) {
       for (const k of ["x", "y", "w", "h"]) if (typeof p[k] !== "number" || !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数：${p[k]}`);
       for (const k of ["z", "scale", "rotate", "opacity", "ease"]) if (p[k] != null && !Number.isFinite(p[k])) problems.add(`${name(id)} 的 ${k} 不是数`);

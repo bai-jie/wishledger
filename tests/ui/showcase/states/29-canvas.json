@@ -129,7 +129,7 @@
     },
     {
       "id": "canvas-zoom",
-      "title": "能放大：放大了一倍多",
+      "title": "能放大、会发声：放大了一倍多",
       "page": "#/open/w",
       "answers": {
         "app_view": {
@@ -163,7 +163,8 @@
                     }
                   ]
                 },
-                "zoom": 4
+                "zoom": 4,
+                "sound": true
               }
             ]
           }

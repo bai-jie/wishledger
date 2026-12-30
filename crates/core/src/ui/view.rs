@@ -612,6 +612,9 @@ pub enum View {
         /// 画布收到的位置已经换算好
         #[serde(default, skip_serializing_if = "Option::is_none")]
         zoom: Option<f64>,
+        /// 会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        sound: bool,
     },
     /// 和模型的对话：两边的话，和下面的输入框。模型的回答由系统边生成边显示、可以停止，不用应用管；
     /// `act` 里用 `llm.ask` 的 `messages` 问。整个界面最多一个，写在最后；不能放在 `popup` 和 `detail` 里
@@ -679,6 +682,8 @@ pub struct Placed<'a> {
     pub images: Vec<&'a str>,
     /// 能放大
     pub zoom: bool,
+    /// 会发声
+    pub sound: bool,
 }
 
 /// 核对应用返回的界面，太长、太多的先换成放得下的样子。出错时说明是哪一处，给写应用的人看。
@@ -1321,6 +1326,7 @@ impl Walk {
                 data,
                 images,
                 zoom,
+                sound: _,
             } => {
                 if zoom.is_some_and(|z| !(z > 1.0 && z <= MAX_ZOOM)) {
                     return Err(format!(
@@ -1630,6 +1636,7 @@ impl View {
                 data,
                 images,
                 zoom,
+                sound,
                 ..
             } = v
             {
@@ -1638,6 +1645,7 @@ impl View {
                     data,
                     images: images.keys().map(String::as_str).collect(),
                     zoom: zoom.is_some(),
+                    sound: *sound,
                 });
             }
         });

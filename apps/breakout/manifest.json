@@ -1,6 +1,6 @@
 {
   "id": "breakout",
-  "version": 1,
+  "version": 2,
   "name": "打砖块",
   "description": "用挡板接住球，把砖块全打掉。记下最高分",
   "icon": "game",

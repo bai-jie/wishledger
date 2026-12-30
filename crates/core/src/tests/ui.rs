@@ -1323,6 +1323,53 @@ fn broken_canvases_are_told_before_enabling() {
     }
 }
 
+/// 声音、放大写错了，启用前就说得出来。
+#[test]
+fn wrong_sounds_and_zooming_are_told_before_enabling() {
+    let source = r#"
+        let on = false;
+        export const pad: Canvas = {
+            draw(stage, env) {
+                stage.put("one", { x: 0, y: 0, w: 60, h: 60, pointer: true, label: "画" });
+                /*画*/
+            },
+            event(e, env) {
+                if (e.type === "down") { on = true; env.sound([{ pitch: 440 }, { pitch: 880, to: 440, ms: 200, after: 100, tone: "bell", volume: 1 }]); }
+                if (e.type === "back") on = false;
+                if (e.type === "up" && on) env.send("line");
+            },
+        };
+        export async function view(): Promise<View> {
+            return { type: "canvas", name: "pad", label: "画布", zoom: 4, sound: true };
+        }
+        export async function act(): Promise<void> {}
+    "#;
+    let e = Env::new();
+    let step = || vec![walk("画", json!([{"canvas": [{"tap": "one"}]}]))];
+    assert_eq!(problems_of(&e, source, step()), Vec::<String>::new());
+    for (from, to, want) in [
+        (", sound: true", "", "要写 sound: true"),
+        ("/*画*/", "env.sound({ pitch: 440 });", "没有人碰它就发声"),
+        ("pitch: 440 }", "pitch: 20 }", "pitch 要在 50 到 6000"),
+        ("ms: 200", "ms: 5000", "ms 要在 10 到 1000"),
+        (r#""bell""#, r#""drum" as "bell""#, "没有音色 drum"),
+        (
+            "env.sound([",
+            "for (let i = 0; i < 9; i++) env.sound([",
+            "最多 16 个",
+        ),
+        (
+            r#""back") on = false;"#,
+            r#""back") env.send("line");"#,
+            "这一笔不算",
+        ),
+    ] {
+        let source = source.replace(from, to);
+        let p = problems_of(&e, &source, step());
+        assert!(p.iter().any(|p| p.contains(want)), "{want}：{p:?}");
+    }
+}
+
 /// 网页取到的代码，和看着的界面是同一个版本。
 #[test]
 fn the_page_gets_the_code_of_the_version_it_shows() {

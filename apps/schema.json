@@ -17905,6 +17905,10 @@
                           "null"
                         ],
                         "format": "double"
+                      },
+                      "sound": {
+                        "description": "会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮",
+                        "type": "boolean"
                       }
                     },
                     "additionalProperties": false,
@@ -43941,6 +43945,10 @@
                 ],
                 "format": "double",
                 "description": "用户能放大看，最多几倍（大于 1，最多 8）：地图、大图、平面图才写。两指、滚轮、键盘、还原都由系统做，\n画布收到的位置已经换算好"
+              },
+              "sound": {
+                "type": "boolean",
+                "description": "会发声（`env.sound`），小游戏等才写；系统会放一个静音的按钮"
               }
             },
             "required": [

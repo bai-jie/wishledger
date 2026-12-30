@@ -2883,11 +2883,39 @@ async function canvases() {
 
   await sample("breakout", "打砖块");
   await painted();
+  // 数一数响了几个、开着几个
+  await page.evaluate(() => {
+    window.heard = { notes: 0, open: new Set() };
+    const [start, Was] = [AudioScheduledSourceNode.prototype.start, AudioContext];
+    AudioScheduledSourceNode.prototype.start = function (...a) { window.heard.notes++; return start.apply(this, a); };
+    window.AudioContext = class extends Was {
+      constructor() { super(); window.heard.open.add(this); }
+      close() { window.heard.open.delete(this); return super.close(); }
+    };
+  });
+  const heard = () => page.evaluate(() => ({ notes: window.heard.notes, open: window.heard.open.size }));
+  const lose = async () => {
+    await tap("发球");
+    await until("球在飞", () => spot("正在玩"));
+    await until("没接住，回到发球", () => spot("发球"), 30000);
+  };
+  assert.deepEqual(await heard(), { notes: 0, open: 0 }, "没碰过就不出声");
   await tap("开始");
-  await tap("发球");
-  await until("球在飞", () => spot("正在玩"));
-  await until("没接住，回到发球", () => spot("发球"), 30000);
+  await lose();
+  const some = await heard();
+  assert.ok(some.open === 1 && some.notes > 0, JSON.stringify(some));
   await shot("画布-打砖块", { only: ["", "-手机"] });
+  await click("静音", ".ui-canvas-bar");
+  assert.equal((await heard()).open, 0, "静音就停");
+  await lose();
+  assert.equal((await heard()).notes, some.notes, "静音了就不响");
+  assert.equal(await page.$eval(".ui-canvas-bar button", (e) => e.ariaPressed), "true");
+  await click("静音", ".ui-canvas-bar");
+  await until("又开了", async () => (await heard()).open === 1);
+  // 上面弹出了别的，如问要不要批准，马上停
+  await page.evaluate(() => document.body.append(Object.assign(document.createElement("dialog"), { id: "over", open: true })));
+  await until("停了", async () => (await heard()).open === 0, 1000);
+  await page.evaluate(() => document.querySelector("#over").remove());
 
   await host.stuck();
   await enable(page, "stuck");
