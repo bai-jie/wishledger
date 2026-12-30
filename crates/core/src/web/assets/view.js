@@ -326,9 +326,17 @@ export async function show(root, { id, reload, shared }) {
     return false;
   }
 
-  function done(d, chat) {
+  /**
+   * 画布里自己记的，如游戏的进度：应用没有话说，做的又全是存自己的数据，就不出提示；动态里照样有，能撤销。
+   * 应用只能不说话，要不要提示由这里按真的做了什么定：动了别的、出了错、有要留意的，都照常说。
+   */
+  const onlySaved = (d) => !d.failure && !d.entry.error && !d.entry.input_error && !d.entry.app_says
+    && d.entry.flags.every((f) => f === "first_seen") && d.operations.every((o) => o.status === "succeeded" && o.capability.startsWith("state."));
+
+  /** `from`：从对话里说的、画布发来的，和平常点的不一样。 */
+  function done(d, from) {
     const e = d.entry;
-    if (chat && !chatted(d)) return waited();
+    if (from === "chat" && !chatted(d) || from === "canvas" && onlySaved(d)) return waited();
     const lost = e.lasting?.length > 0 && `${e.lasting.join("、")}收不回`;
     const undo = action("撤销", async () => {
       const r = await run("undo_run", { run: e.run_id });
@@ -401,18 +409,18 @@ export async function show(root, { id, reload, shared }) {
   };
 
   /** 一次一个，按点的顺序；等着的时候别的还能点。 */
-  function act(a, values, label, key, chat = false) {
+  function act(a, values, label, key, from) {
     if (queue.doing.has(key)) return;
     const back = paint.remember();
     // 对话自己会说在做什么
-    queue.doing.set(key, chat ? "" : label);
+    queue.doing.set(key, from === "chat" ? "" : label);
     paint.disable(key);
     const { version, name } = drawn;
     unsent++;
     const late = (...content) => tellLater("应用“", line(name, LABEL), "”（", u(id), "）里，它写着“", line(label, LABEL), "”的操作：", content);
     queue.tail = queue.tail.then(async () => {
       unsent--;
-      const slow = chat ? undefined : setTimeout(() => queue.page?.working(), 700);
+      const slow = from === "chat" ? undefined : setTimeout(() => queue.page?.working(), 700);
       const tap = crypto.randomUUID();
       queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true) });
       try {
@@ -420,7 +428,7 @@ export async function show(root, { id, reload, shared }) {
         clearTimeout(slow);
         queue.tap.end();
         if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values);
-        if (queue.page) queue.page.done(d, chat);
+        if (queue.page) queue.page.done(d, from);
         else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {
         clearTimeout(slow);

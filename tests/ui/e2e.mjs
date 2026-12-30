@@ -2885,7 +2885,10 @@ async function canvases() {
   await tap("发球");
   await until("球在飞", () => spot("正在玩"));
   await until("没接住，回到发球", () => spot("发球"), 30000);
-  await see("已记下：第 1 关");
+  // 自己记下的不弹提示，动态里有
+  await until("记下了", () => page.evaluate(async () => (await (await import("/api.js")).run("app_data", { app: "breakout" })).items > 0));
+  await sleep(500);
+  assert.equal(await page.$(".ui-result .ui-told"), null);
   await shot("画布-打砖块", { only: ["", "-手机"] });
   // 中途离开，回来能接着玩
   await go("#/apps");

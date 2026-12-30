@@ -46,15 +46,14 @@ export async function view(): Promise<View> {
 
 const whole = (v: unknown, low: number, high: number) => typeof v === "number" && Number.isSafeInteger(v) && v >= low && v <= high;
 
-export async function act(a: UiAction): Promise<string> {
+// 都是游戏自己记的，不返回话，免得玩的时候弹提示
+export async function act(a: UiAction): Promise<void> {
   const { id, score, level, lives, bricks } = (a.data ?? {}) as Run;
   if (!whole(id, 1, 1e15) || !whole(score, 0, 1e12) || !whole(level, 1, 1e6)) throw new InputError("这一局看不懂");
-  const said = `第 ${level} 关，${score} 分`;
   if (a.name === "save") {
     if (!whole(lives, 1, 5) || typeof bricks !== "string" || !/^[012]{1,80}$/.test(bricks)) throw new InputError("这一局看不懂");
     await state.set({ key: "run", value: { id, score, level, lives, bricks } });
-    await keepBest(id, score, level);
-    return `已记下：${said}`;
+    return keepBest(id, score, level);
   }
   if (a.name !== "over") throw new InputError("不认识这个操作");
   const key = `game/${id}`;
@@ -68,7 +67,6 @@ export async function act(a: UiAction): Promise<string> {
   }
   await state.set({ key: "run", value: null });
   await keepBest(id, score, level);
-  return `已记下：${said}`;
 }
 
 /** 最高分和最远到第几关分开记。 */
@@ -160,7 +158,6 @@ function field(env: CanvasEnv) {
 const paddleWidth = (env: CanvasEnv) => Math.round(field(env).w * (wide > 0 ? 0.33 : 0.22));
 const speed = () => Math.min(FASTEST, 300 + level * 22) * (slow > 0 ? 0.65 : 1);
 const plan = () => LEVELS[(level - 1) % LEVELS.length].join("");
-const middle = (env: CanvasEnv) => field(env).left + (field(env).w - paddleWidth(env)) / 2;
 
 /** 摆砖；接着玩时，打掉的还是空的。 */
 function build(left?: string) {
@@ -199,7 +196,7 @@ function begin(env: CanvasEnv, run: Run | null) {
   record = score > 0 && score >= best;
   cleared = false;
   build(run?.bricks);
-  paddle = middle(env);
+  paddle = field(env).left + (field(env).w - paddleWidth(env)) / 2;
   hold(env);
 }
 
