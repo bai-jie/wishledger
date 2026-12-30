@@ -1120,8 +1120,9 @@ function start(box, { name, data, images, zoom, sound, code, theme, pictures, se
     inform();
     want();
   });
-  const view = new IntersectionObserver(([e]) => {
-    seen = e.isIntersecting;
+  // 忙的时候几次变化会一起来，只有最后一次是现在的
+  const view = new IntersectionObserver((all) => {
+    seen = all.at(-1).isIntersecting;
     wake();
   });
   listen(document, "visibilitychange", wake);
