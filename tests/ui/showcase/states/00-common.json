@@ -171,7 +171,8 @@
     "data_place": { "dir": "/home/小明/.local/share/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "partial": false, "elsewhere": [], "mac": false },
     "llm_config": { "use": "wish", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.5", "--output-format", "json"] }, "is_default": true },
     "llm_config approval": { "use": "approval", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.2", "--output-format", "json"] }, "is_default": true },
-    "set_record_input": null
+    "set_record_input": null,
+    "delete_upgrade_backup": null
   },
   "states": []
 }

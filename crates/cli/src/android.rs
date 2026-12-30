@@ -51,6 +51,8 @@ struct Now {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Say<'a> {
+    /// 数据是旧格式的，正在升级，好了才会说 `ready`
+    Upgrading {},
     /// 可以用了
     Ready {},
     Reply {
@@ -148,6 +150,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     drop(lines);
     o.can_answer = true;
     o.notifier = Arc::new(|_| false);
+    o.upgrading = Arc::new(|| {
+        let _ = say(&Say::Upgrading {});
+    });
     o.file_access = Arc::new(file_access);
     // 共享存储不支持交换两个文件
     o.swaps_files = false;

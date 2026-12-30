@@ -78,6 +78,10 @@ object Core {
     @Volatile var failure: String? = null
         private set
 
+    /** 刚更新过，正在把数据换成新的格式：可能要一会儿，这时什么都不回答。 */
+    @Volatile var upgrading = false
+        private set
+
     fun setUp(c: Context) {
         context = c
     }
@@ -161,6 +165,7 @@ object Core {
         if (running !== r) return
         running = null
         state = null
+        upgrading = false
         Notes.closeWaiting(context)
         // 让它退出的时候又有人来了
         if (r.told) {
@@ -191,6 +196,14 @@ object Core {
         val what = said.keys().next()
         val v = said.getJSONObject(what)
         when (what) {
+            "upgrading" -> main.post {
+                if (running !== r) return@post
+                upgrading = true
+                // 用户这时离开的话，系统可能停掉我们：趁还许，开着服务做完
+                KeepService.start(context)
+                changed()
+            }
+            "ready" -> upgrading = false
             "reply" -> r.asked.remove(v.getLong("id"))?.invoke(reply(v))
             "show" -> main.post { Notes.show(context, v) }
             "close" -> main.post { Notes.close(context, v.getString("key")) }
