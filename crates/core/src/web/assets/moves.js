@@ -22,8 +22,9 @@ let via;
 let replacing = false;
 /** 外壳直接叫来的，不是从现在这页走过去的。 */
 let direct = false;
-/** 第几页 → { y 滚到哪里, nodes 离开时的样子, color 它给光的颜色 } */
+/** 第几页 → { y 滚到哪里, nodes 离开时的样子, room 那时的屏幕, unseen 那时在屏幕外面的, color 它给光的颜色 } */
 const left = new Map();
+const forget = (x) => { x.nodes = x.unseen = undefined; };
 /**
  * 手机上走过的路，从“应用”到现在这页，返回只看它，不看浏览器的历史：底栏四页是平级的，
  * 除了“应用”都只在它上面一层；一页不会出现两次。别处是 undefined，照浏览器的习惯。
@@ -53,7 +54,7 @@ document.addEventListener("click", (e) => {
 
 /** 换掉这一页，不能再退回来：这一步做完了，或它已经不在了。以前留的样子多半也不对了，不要。 */
 export function replace(to) {
-  for (const x of left.values()) x.nodes = undefined;
+  left.forEach(forget);
   // 正是从那里来的
   if (!trail && at > 0 && history.state?.from === to) return history.back();
   replacing = true;
@@ -185,14 +186,27 @@ function shown(how, kept) {
   return { how: hand?.out ? "none" : how, y: kept?.y, nodes: kept?.nodes, out: hand?.out };
 }
 
+const room = () => `${innerWidth} ${innerHeight}`;
+/** 离屏幕这么远，连影子也看不到。 */
+const FAR = 100;
+/** `box` 里在屏幕外面的几块，各自多宽、多高；比屏幕还高的，往它里面找。 */
+function unseen(box, found = []) {
+  for (const e of box.children) {
+    const r = e.getBoundingClientRect();
+    if (r.bottom < -FAR || r.top > innerHeight + FAR) found.push([e, r.width, r.height]);
+    else if (r.height > innerHeight && !e.matches("table, svg")) unseen(e, found);
+  }
+  return found;
+}
 /** 记下离开的那一页滚到哪里、什么样子。 */
 function keep(was, done) {
   const whole = done && small() && KEEP.includes(was.name);
   if (whole) for (const e of main.querySelectorAll("input[type=password]")) e.value = "";
   left.delete(at);
-  left.set(at, { y: window.scrollY, nodes: whole ? [...main.children] : undefined, color: color() });
+  // 正用手势离开的，不会再露出来
+  left.set(at, { y: window.scrollY, nodes: whole ? [...main.children] : undefined, room: room(), unseen: whole && trail && !hand ? unseen(main) : undefined, color: color() });
   const full = [...left.values()].filter((x) => x.nodes);
-  if (full.length > MOST) full[0].nodes = undefined;
+  if (full.length > MOST) forget(full[0]);
 }
 
 // ---------- 安卓的返回 ----------
@@ -298,8 +312,14 @@ function hold() {
     if (hand === mine && !mine.out) drop();
   });
 }
-/** 在这一页后面放上离开时留下的样子。 */
+/** 在这一页后面放上离开时留下的样子。它只是一张不动的画：屏幕外面的只留着位置（effects.css），不为它们算样式、排版。 */
 function lay(kept) {
+  for (const [e, wide, tall] of kept?.unseen ?? []) {
+    // 转过屏幕，那时量的就不对了
+    e.toggleAttribute("data-unseen", kept.room === room());
+    e.style.setProperty("--wide", `${wide}px`);
+    e.style.setProperty("--tall", `${tall}px`);
+  }
   const inner = h("div", {}, kept?.nodes ?? []);
   inner.style.transform = `translateY(${-(kept?.y ?? 0)}px)`;
   const behind = h("div", { id: "behind", "aria-hidden": "true" }, inner);

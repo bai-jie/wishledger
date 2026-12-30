@@ -230,6 +230,7 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
 
 /* 返回手势：被拖走的是当前页的一张画，页面上放的是上一页。这一页藏着时不算样式也不排版，不然刚开始拖就要多算一整页 */
 #behind { position: fixed; inset: 0; z-index: -1; overflow: hidden; }
+#behind [data-unseen] { content-visibility: hidden; inline-size: var(--wide); block-size: var(--tall); }
 #main.held { opacity: 0; pointer-events: none; content-visibility: hidden; }
 /* 四个第一页之间：原地换内容，各自绕屏幕中间缩放（moves.js 的 aside）。拖着时当成两张画来缩放，不每一帧重画一遍字；放下就没有了 */
 #main.beside, #behind.beside { will-change: transform, opacity; }

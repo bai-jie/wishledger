@@ -2580,10 +2580,17 @@ async function phoneWork() {
     seen.push(r);
     return r.layouts === 0 && r.most <= 15;
   }).catch((e) => { throw new Error(`${e.message} ${JSON.stringify(seen)}`); });
+  // 屏幕矮一些，“我的”才有在外面的
+  await p.setViewport({ width: 390, height: 300, isMobile: true, hasTouch: true });
   const all = await count();
-  await p.evaluate(() => { location.hash = "#/help"; });
+  await p.evaluate(() => {
+    window.scrollTo(0, 60);
+    window.was = [...document.querySelectorAll("#main *")].map((e) => [e, e.getBoundingClientRect().top]).filter(([, y]) => y > 0 && y < innerHeight);
+    location.hash = "#/help";
+  });
   await until("到了帮助", () => p.evaluate(() => !!document.querySelector("#main > .page-help")));
   await still();
+  let shown;
   const pull = await work(async () => {
     await says({ back: "start", left: true });
     for (let i = 1; i <= 10; i++) {
@@ -2591,9 +2598,14 @@ async function phoneWork() {
       await sleep(20);
     }
     await sleep(200);
+    shown = await p.evaluate(() => ({
+      moved: window.was.filter(([e, y]) => !e.closest("#behind") || Math.abs(e.getBoundingClientRect().top - y) > 1).map(([e]) => `${e.tagName}.${e.className}`),
+      far: document.querySelectorAll("#behind [data-unseen]").length > 0,
+    }));
     await says({ back: "cancel" });
     await still();
   });
+  assert.deepEqual(shown, { moved: [], far: true }, "露出来的和离开时在同一个地方，屏幕外面的只留着位置");
   // 露出来的那一页要算一遍，放回去时这一页再算一遍，不会更多
   assert.ok(pull.all <= all * 3, `往回拖又放下，两页一共 ${all} 个元素：${JSON.stringify(pull)}`);
   await p.close();
