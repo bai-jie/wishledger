@@ -458,7 +458,7 @@ async function basics() {
   await see("你同意过它移动文件");
   await shot("时间线展开");
   await click("撤销全部 2 项");
-  await see("发出的通知收不回，撤销后还在");
+  await until("说清收不回的", () => page.$eval("dialog[open]", (e) => e.innerText.includes("发出的通知收不回，撤销后还在")));
   await shot("撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
   await see("撤销了 2 项");
@@ -1224,10 +1224,10 @@ async function sending() {
   card = await ask();
   await answer(card, ".reject");
   await count(6, "取消了就还要问");
+  await setting("ask");
   // 提交了又存了数据的：写明只能撤哪一样
   await see("只能撤销保存的数据，提交的内容收不回");
   await shot("提交-最近做了什么", { only: ["", "-手机"] });
-  await setting("ask");
   await page.select(sel, "allow");
   await click("改成“允许”", "dialog");
   await see("最多自动提交 20 次");
@@ -1268,8 +1268,13 @@ async function sending() {
   await until("说清收不回的", () => page.$eval("dialog[open]", (e) => e.innerText.includes("提交的内容收不回，撤销后还在") && e.innerText.includes("notes.example.com")));
   await shot("提交-撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
-  await see("撤销了 1 项，提交的内容收不回");
-  await count(9, "撤销不会再发");
+  await until("撤销了，还说收不回的", () => page.$eval("dialog[open]", (e) => /撤销了 1 项.*提交的内容收不回/s.test(e.innerText)));
+  await click("知道了", "dialog");
+  // 应用记着的数退回去了，又请求同一条：以前成功过，不再发，也不用问
+  await start();
+  await over();
+  await see("以前提交过一样的，不再提交");
+  await count(9, "撤销以后也不会重发");
 
   // 在“自动同意”里看得到，改回来马上又要问
   await go("#/auto");
