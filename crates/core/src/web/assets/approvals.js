@@ -156,11 +156,12 @@ const remaining = (p) => {
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
 /**
- * `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。
+ * `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它，那时有 `popped`：
+ * `close()` 收起来；填设置的卡过期了，`again()` 把刚才那一下再做一次（不能替用户再做的没有它）。
  * 返回的 `is(p)`：列表里的这一份是不是这张卡上的；填设置的卡，填一次就换一份，还是同一张。
  */
-export function card(p, apps, home, rearm, answered) {
-  if (p.optional?.fill?.length > 0) return fillingCard(p, apps, rearm, answered);
+export function card(p, apps, home, rearm, answered, popped) {
+  if (p.optional?.fill?.length > 0) return fillingCard(p, apps, rearm, answered, popped);
   const from = causedBy(p, apps);
   let over = false;
   let locked = true;
@@ -256,11 +257,16 @@ export function card(p, apps, home, rearm, answered) {
 }
 const ENDED = "这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”";
 
+/** 没填完的：应用和哪一组 → 填过的几项。只在这个网页的内存里，再问同一组时接着填；密钥不留。 */
+const unfinished = new Map();
+
 /**
  * 要的权限还缺设置：先在这里填，再照填好的看要给什么，“存好并给它”一次存下。应用刚才那个请求是照没填时写的，
- * 不会做，所以不显示它的内容。填到一半的只在核心的内存里，不答复就什么都不留。
+ * 不会做，所以不显示它的内容。没答复就什么都不存，关掉、过期时填过的先记着。
  */
-function fillingCard(p, apps, rearm, answered) {
+function fillingCard(p, apps, rearm, answered, popped) {
+  const which = JSON.stringify([p.app, p.optional.name]);
+  let before = unfinished.get(which) ?? new Map();
   let over = false;
   let locked = true;
   let sending = false;
@@ -281,7 +287,7 @@ function fillingCard(p, apps, rearm, answered) {
     try {
       await what();
     } catch (e) {
-      if (["stale", "not_found"].includes(e.code)) finish(message(e));
+      if (["stale", "not_found"].includes(e.code)) ended(message(e));
       else fill(outcome, h("span", { class: "error-text" }, message(e)));
     }
     sending = false;
@@ -292,18 +298,20 @@ function fillingCard(p, apps, rearm, answered) {
     const args = { id: p.id, digest: p.digest, allow, note: "", whole_run: false, ...(optional ? { optional } : {}) };
     // 新填的密钥这时才存：钥匙串锁着时由用户选
     await (allow ? storing("answer", args) : run("answer", args));
+    unfinished.delete(which);
     finish(text);
     answered?.(allow);
   }, allow ? "正在存…" : "正在答复…");
   const ready = act(async () => {
     const values = {};
     const fresh = {};
-    for (const [s, input] of inputs) {
+    for (const [s, input, had] of inputs) {
       const given = input.given?.() ?? { id: await input.value() };
       if (given.fresh) fresh[s.key] = given.fresh;
-      else if (given.id !== (s.value ?? "") || input.touched?.()) values[s.key] = given.id;
+      else if (given.id !== had || input.touched?.()) values[s.key] = given.id;
     }
     [p] = await run("fill_optional", { id: p.id, digest: p.digest, values, secrets: fresh });
+    before = new Map();
     const empty = o().fill.filter((f) => !f.value);
     editing = empty.length > 0;
     draw();
@@ -313,7 +321,7 @@ function fillingCard(p, apps, rearm, answered) {
 
   const no = [button("不给", say(false, "你没有给它，以后不会再问；可以在它的权限里改", "refuse"), { class: "reject" })];
   const later = button("这次先不做，下次再问我", say(false, "这次没有做，填的没有留下"), { class: "link" });
-  const update = () => buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || over || sending; });
+  const update = () => over || buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || sending; });
 
   function draw() {
     const sends = o().items.some((e) => e.of.permission === "net.send");
@@ -323,10 +331,10 @@ function fillingCard(p, apps, rearm, answered) {
         if (f.spec.type === "secret") {
           s.choices = usable(s, secrets);
           if (f.new_secret) s.choices = [{ id: f.value, title: "刚才粘贴的，还没有存" }, ...s.choices];
-        }
-        return [s, settingInput(s, () => {})];
+        } else if (before.has(f.key)) s.value = before.get(f.key);
+        return [s, settingInput(s, () => {}), f.value ?? ""];
       });
-      fill(inside, h("p", {}, "填好以后，先给你看它要什么权限，再决定给不给。"),
+      fill(inside, h("p", {}, before.size > 0 && "上次填的还在，接着填。", "填好以后，先给你看它要什么权限，再决定给不给。"),
         inputs.map(([s, input]) => field(u(s.spec.title), input.node, label(s))));
       fill(buttons, no, button("填好了，看它要什么", ready, { class: "approve" }), later);
     } else {
@@ -353,14 +361,35 @@ function fillingCard(p, apps, rearm, answered) {
     h("form", { class: "card-body", onsubmit: (e) => e.preventDefault() }, inside),
     h("div", { class: "card-foot" }, buttons), outcome);
 
-  function finish(text) {
+  function finish(text, more) {
     over = true;
-    element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+    if (!more) element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+    if (inside.contains(document.activeElement)) element.focus({ preventScroll: true });
     element.classList.add("over");
     left.textContent = "";
     inside.parentElement.hidden = true;
-    buttons.parentElement.hidden = true;
+    buttons.parentElement.hidden = !more;
+    fill(buttons, more);
     fill(outcome, text);
+  }
+  /** 记下填到现在的，密钥除外；返回有没有。 */
+  function keep() {
+    const all = new Map(o().fill.map((f) => [f.key, f.value ?? ""]));
+    if (editing) for (const [s, input] of inputs) if (s.spec.type !== "secret") all.set(s.key, input.value());
+    for (const f of o().fill) if (f.spec.type === "secret" || !all.get(f.key).trim()) all.delete(f.key);
+    if (all.size > 0) unfinished.set(which, all);
+    else unfinished.delete(which);
+    return all.size > 0;
+  }
+  const expired = () => Date.now() > p.expires - 1000;
+  /** 没答复就结束了。填到一半过期的，能接着填；别的只说 `why`。 */
+  function ended(why) {
+    if (!keep() || !expired()) return finish(why);
+    finish(`等了 ${Math.round((p.expires - p.since) / 60000)} 分钟，这次没有做成。`, [
+      h("p", {}, "你填的还在", o().fill.some((f) => f.spec.type === "secret") && "，密钥要重新粘贴", "。", !popped?.again && "在它的界面里再来一次，就能接着填。"),
+      popped?.again ? button("接着填", popped.again, { class: "primary" })
+        : popped ? button("知道了", popped.close)
+        : h("a", { class: "button", href: `#/open/${encodeURIComponent(p.app)}` }, "回到它的界面")]);
   }
   const tick = () => {
     if (!over) left.textContent = remaining(p);
@@ -382,9 +411,13 @@ function fillingCard(p, apps, rearm, answered) {
     lock: (yes) => { locked = yes; update(); },
     end: () => {
       if (over || sending) return false;
-      finish(ENDED);
+      ended(ENDED);
       return true;
     },
+    /** 收起来以前记下填到哪里。 */
+    leave: () => over || keep(),
+    /** 填到一半过期了，等用户接着填。 */
+    unfinished: () => expired() && (over ? unfinished.has(which) : keep()),
   };
 }
 

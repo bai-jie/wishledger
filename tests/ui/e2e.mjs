@@ -1101,14 +1101,35 @@ async function offline() {
 async function expiry() {
   if (FAST) return skip("待批准：五分钟没答复就过期");
   step("待批准：五分钟没答复就过期");
+  // 同时在另一页的卡上填设置，填到一半就停
+  await host.filler();
+  await host.enable("filler");
+  const p = await context.newPage();
+  await p.goto(`${new URL(page.url()).origin}/#/open/filler`);
+  await p.waitForSelector("#main .app-ui button");
+  const press = (root, t) => p.$$eval(`${root} button`, (all, t) => all.find((e) => e.innerText === t).click(), t);
+  const says = () => p.$eval("dialog.asking[open]", (e) => e.innerText);
+  const book = 'dialog.asking[open] input[name="book"]';
+  await press("#main", "记一条");
+  await p.waitForSelector(book);
+  await p.type(book, "小本子");
+
   await host.agent("true");
   const since = Date.now();
   await go("#/approvals");
   await until("卡片", () => page.$(".card"));
-  await until("过期", async () => (await text()).includes("已经过期"), 310000 - (Date.now() - since));
-  assert.equal((await page.$$(".card.over")).length, 1);
+  await until("都过期了", async () => (await page.$$(".card.over")).length === 2, 310000 - (Date.now() - since));
+  assert.ok((await text()).includes("已经过期"));
   await until("算拒绝", async () => /没有答复/.test(await host.agent_output(0)));
   await shot("过期", { only: [""] });
+
+  // 填到一半的：说清楚没有做，填过的还在；接着填就是把那一下再做一次
+  await until("说清楚了", async () => (await says()).includes("等了 5 分钟，这次没有做成"));
+  await p.screenshot({ path: "/box/shots/填到一半过期.png" });
+  await press("dialog.asking[open]", "接着填");
+  await until("又弹出来", async () => (await says()).includes("上次填的还在"));
+  assert.equal(await p.$eval(book, (e) => e.value), "小本子");
+  await p.close();
 }
 
 /** 常驻进程退出再打开，和这之后的内容、写文件。接着 offline。 */
