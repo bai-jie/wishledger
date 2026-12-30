@@ -5108,6 +5108,14 @@
             "type": "string",
             "description": "按钮上的字，写进时间线",
             "default": ""
+          },
+          "tap": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。\n只在内存里，不给应用看",
+            "default": null
           }
         },
         "required": [
@@ -18043,6 +18051,13 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "tap": {
+                  "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -18683,6 +18698,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "tap": {
+                      "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
