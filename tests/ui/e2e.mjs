@@ -316,14 +316,16 @@ async function typingWhileFetching() {
   await page.evaluate(() => window.putBack());
 }
 
-/** 让一种命令的回答等到 `letGo` 才回来。 */
-const hold = (command) => page.evaluate((c) => {
+/** 让一种命令的回答等到 `letGo` 才回来；`once`：只有第一次的。 */
+const hold = (command, once = false) => page.evaluate((c, once) => {
   const real = window.fetch;
   const open = new Promise((ok) => { window.letGo = ok; });
   window.asking = window.fetched = false;
+  let n = 0;
   window.fetch = async (path, o) => {
+    const mine = o?.body?.includes(`"${c}"`) && (n++ === 0 || !once);
     const r = await real(path, o);
-    if (o?.body?.includes(`"${c}"`)) {
+    if (mine) {
       window.asking = true;
       await open;
       window.fetched = true;
@@ -331,7 +333,7 @@ const hold = (command) => page.evaluate((c) => {
     return r;
   };
   window.putBack = () => { window.fetch = real; };
-}, command);
+}, command, once);
 const asked = () => until("正在等回答", () => page.evaluate(() => window.asking));
 async function letGo() {
   await page.evaluate(() => window.letGo());
@@ -4520,12 +4522,17 @@ async function looks() {
   const usual = { mode: "system", font: "0.9375rem", radius: "20px" };
   const mono = { mode: "system", radius: "4px" };
 
-  // 只是预览：换页还在，批准页不套用，核心里没有变
+  // 只是预览：换页还在，批准页不套用，核心里没有变。先点的那份回答晚到，以后点的为准
   await go("#/look");
   await like("默认的", usual);
+  await hold("preview_look", true);
+  await click("霓虹", ".look-presets", false);
+  await asked();
   await click("黑白", ".look-presets", false);
   await bar("正在预览");
   await like("预览黑白的", mono);
+  await letGo();
+  await like("还是黑白的", mono);
   await shot("外观-预览");
   await go("#/apps");
   await like("首页也是", mono);
@@ -4544,8 +4551,29 @@ async function looks() {
   await bar("换上了，看得清吗？");
   assert.ok((await core()).now.trying);
   await shot("外观-试用", { only: ["", "-手机"] });
+  // “保留”的回答还没到就看起了另一份：晚到的不能把它冲掉
+  await hold("keep_look");
   await click("保留", "#look-bar");
+  await asked();
+  await click("霓虹", ".look-presets", false);
+  await bar("正在预览");
+  await letGo();
+  await bar("正在预览");
+  await like("还在看霓虹", { mode: "dark" });
+  // 这时固定一个应用，也不打断；等回答时不看了，就不再冒出来
+  const [{ app }] = JSON.parse(await cli("--json", "apps")).data;
+  const pin = (on) => page.evaluate(async (app, on) => { const { pin } = await import("/look.js"); pin(app, on); }, app, on);
+  await pin(true);
+  await until("固定了", async () => (await core()).now.look.pinned.includes(app));
+  await bar("正在预览");
+  await hold("pin_apps");
+  await pin(false);
+  await asked();
+  await click("不看了", "#look-bar");
   await noBar();
+  await letGo();
+  assert.ok(!(await page.$("#look-bar")), "说了不看，就不再冒出来");
+  await like("保留的那份", mono);
   let info = await core();
   assert.ok(!info.now.trying && !info.is_default && info.saved[0].current);
   await page.reload();

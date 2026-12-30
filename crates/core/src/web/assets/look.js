@@ -73,17 +73,17 @@ function take(next) {
   return true;
 }
 
-/** 执行一个会换外观的命令；回答里带着换过以后的。 */
-export async function change(command, args) {
+/** 执行一个会换外观的命令；回答里带着换过以后的。`done`：做完就不用再预览的那一份；等回答的时候又在看别的了，那一份要留着。 */
+export async function change(command, args, done = draft) {
   told = true;
   turn += 1;
   try {
     const r = await run(command, args);
     turn += 1;
-    const before = draft;
-    draft = undefined;
+    const ends = done && draft === done;
+    if (ends) draft = undefined;
     // 每 2 秒的状态可能先带来了新的，那时还在预览：这里仍要重画
-    if (!take(r.now ?? r) && before) apply();
+    if (!take(r.now ?? r) && ends) apply();
     return r;
   } catch (e) {
     // 断线时不知道换了没有，以下一次问到的为准
@@ -198,9 +198,8 @@ export const isPinned = (app) => now.look.pinned.includes(app);
 /** 固定哪些、什么顺序，马上生效：这是整理首页，不算换外观。 */
 export const arrange = async (pinned) => {
   // 只换固定的，不打断正在预览的
-  const before = draft;
-  await change("pin_apps", { pinned });
-  if (before) preview({ ...before, look: { ...before.look, pinned: now.look.pinned } });
+  await change("pin_apps", { pinned }, null);
+  if (draft) preview({ ...draft, look: { ...draft.look, pinned: now.look.pinned } });
 };
 export const pin = (app, on) => arrange([...now.look.pinned.filter((a) => a !== app), ...(on ? [app] : [])]);
 

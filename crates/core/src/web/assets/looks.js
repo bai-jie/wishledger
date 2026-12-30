@@ -205,16 +205,18 @@ async function main(root) {
     notes.length > 0 && h("div", { class: "look-notes" }, h("strong", {}, "为了看得清，颜色调过："), ul(notes)));
   }
 
+  /** 看过几份了：回答晚到时，以后点的为准。 */
+  let last = 0;
   function drawPresets() {
     fill(presets, h("h2", {}, "现成的"), choices(info.presets, async (p) => {
+      const n = ++last;
       const { look, paint, changes } = await run("preview_look", { look: p.look });
-      preview({ look, paint, changes });
+      if (n === last) preview({ look, paint, changes });
     }));
   }
 
   const drawForm = () => fill(form, h("h2", {}, "自己调"), controls(base(), apps, tweak));
 
-  let last = 0;
   /** 手动改一项：由核心检查、算颜色，画在这个窗口里。 */
   async function tweak(look) {
     const n = ++last;
@@ -251,7 +253,9 @@ async function main(root) {
               if (await deleteContents({ look: s.id }, "删除这句话？", "外观还在，仍然可以换上。")) await reload();
             }, { class: "link bad" }))),
         !s.current && action("看看", async () => {
+          const n = ++last;
           const d = await run("preview_look", { look: s.look });
+          if (n !== last) return;
           preview({ look: d.look, paint: d.paint, changes: d.changes, saved: s.id });
           window.scrollTo(0, 0);
         }, { "aria-label": `看看 ${escape(s.text ?? from(s))}` })))),
