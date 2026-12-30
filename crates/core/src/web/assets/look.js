@@ -20,6 +20,8 @@ let used = [];
 /** 只在这个窗口里预览的：{look, paint, changes, saved}。 */
 let draft;
 let place = {};
+/** 返回手势正露出的那一页。 */
+let over;
 /** 用户自己点了保留或换回去，不用再说换回去了。 */
 let told = false;
 /** 每次换外观加一：在那之前问到的状态是旧的，不能盖掉新的。 */
@@ -98,21 +100,32 @@ export function preview(d) {
 /** 换了页面。 */
 export function enter(name, id) {
   place = { name, id };
+  over = undefined;
   apply();
+}
+/** 返回手势露出来的上一页，先照它的样子套上；不写就换回这一页的。页面还没有换，不告诉别处。 */
+export function under(shown) {
+  over = shown;
+  paint();
 }
 
 function apply() {
+  paint();
+  for (const f of listeners) f();
+}
+
+function paint() {
   const root = document.documentElement;
-  const { name, id } = place;
+  const { name, id } = over ?? place;
   let shown = draft ?? now;
   if (!draft && name === "open") shown = now.apps[id] ?? now;
   const all = rescue(name, id) ? plain : shown.look;
   root.dataset.theme = all.mode;
   root.style.setProperty("--font", `${all.font_size / 16}rem`);
   const on = dressed(name, id);
-  root.dataset.effects = on || all.effects === "off" ? all.effects : "soft";
+  // 不套用的页面本来就没有光，浓淡不用跟着换：换回来时光要接着原来的地方
+  root.dataset.effects = all.effects;
   dress(document.body, on ? shown : undefined);
-  for (const f of listeners) f();
 }
 
 const vars = {

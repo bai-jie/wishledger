@@ -3,10 +3,12 @@
 
 import { hears, onPhone, shell } from "/api.js";
 import { h } from "/dom.js";
-import { glow, unglow } from "/effects.js";
+import { turn } from "/bar.js";
+import { color } from "/effects.js";
 import { glide, moving, sheet, small } from "/touch.js";
 
 const main = document.getElementById("main");
+const root = document.documentElement;
 /** 返回时先放出离开时的样子，再换成新的。别的页面里可能有密钥、要批准的内容，不留。 */
 const KEEP = ["apps", "open", "app", "wish", "timeline", "me", "look"];
 /** 最多留几页的样子。 */
@@ -20,7 +22,7 @@ let via;
 let replacing = false;
 /** 外壳直接叫来的，不是从现在这页走过去的。 */
 let direct = false;
-/** 第几页 → { y 滚到哪里, nodes 离开时的样子 } */
+/** 第几页 → { y 滚到哪里, nodes 离开时的样子, color 它给光的颜色 } */
 const left = new Map();
 /**
  * 手机上走过的路，从“应用”到现在这页，返回只看它，不看浏览器的历史：底栏四页是平级的，
@@ -187,7 +189,7 @@ function keep(was, done) {
   const whole = done && small() && KEEP.includes(was.name);
   if (whole) for (const e of main.querySelectorAll("input[type=password]")) e.value = "";
   left.delete(at);
-  left.set(at, { y: window.scrollY, nodes: whole ? [...main.children].filter((e) => !e.matches(".held-light")) : undefined });
+  left.set(at, { y: window.scrollY, nodes: whole ? [...main.children] : undefined, color: color() });
   const full = [...left.values()].filter((x) => x.nodes);
   if (full.length > MOST) full[0].nodes = undefined;
 }
@@ -217,45 +219,74 @@ function tell() {
 
 /** 正在退回上一页。 */
 let returning = false;
-/** 手指正拖着返回。`p`：到哪里了；`out`：松手了，正在移走。 */
+/** 手指正拖着返回。`p`：到哪里了；`sheet`：拖的是对话框；`turning`：换页动画，`pull`：其中被拖着的画，`moving`：动它的；`out`：松手了，正在移走。 */
 let hand;
 
 /** 放手：恢复原样。换上新的一页时也要调用。 */
 export function drop() {
-  if (!hand) return;
-  const { on, behind, light } = hand;
+  const mine = hand;
   hand = undefined;
-  if (on) {
-    for (const a of on.getAnimations()) a.cancel();
-    on.style.transform = "";
+  if (!mine) return;
+  if (mine.sheet) {
+    for (const a of mine.sheet.getAnimations()) a.cancel();
+    mine.sheet.style.transform = "";
+    return;
   }
-  if (!behind) return;
-  behind.remove();
-  light.remove();
-  unglow();
-  main.classList.remove("held");
-  document.body.toggleAttribute("data-under", false);
-  main.style.transformOrigin = main.style.clipPath = "";
+  if (mine.behind) {
+    mine.behind.remove();
+    main.classList.remove("held");
+    wear();
+    root.toggleAttribute("data-scrolled", mine.y > 2);
+    if (window.scrollY !== mine.y) window.scrollTo(0, mine.y);
+  }
+  if (root.dataset.go === "hold") delete root.dataset.go;
+  mine.turning.skipTransition();
+  // 停在那里的，不取消就会接着动下一次换页的画
+  for (const a of mine.moving) a.cancel();
 }
 
-/** 露出下面的上一页：离开时的样子，没有留就只有底色。 */
+/**
+ * 露出下面的上一页。被拖走的是这一页的一张画（浏览器的换页动画），页面本身马上换成上一页离开时的样子：
+ * 颜色、光、圆角、字号、深浅都是它自己的，没有留样子的就只有它的底色和光。
+ */
 function hold() {
-  const y = window.scrollY;
+  if (!document.startViewTransition) return;
+  const to = trail[at - 1];
   const kept = left.get(at - 1);
-  const inner = h("div", {}, kept?.nodes ?? []);
-  inner.style.transform = `translateY(${-(kept?.y ?? 0)}px)`;
-  const behind = h("div", { id: "behind", "aria-hidden": "true" }, inner);
-  behind.inert = true;
-  main.before(behind);
-  const light = glow();
-  light.style.top = `${y}px`;
-  main.append(light);
-  main.classList.add("held");
-  // 上一页有底栏的，跟着它一起露出来
-  document.body.toggleAttribute("data-under", FLOOR.test(trail[at - 1]));
-  main.style.transformOrigin = `50% ${y + innerHeight / 2}px`;
-  main.style.clipPath = `inset(${y}px 0 ${Math.max(0, main.offsetHeight - y - innerHeight)}px round 28px)`;
-  hand = { on: main, behind, light, p: 0 };
+  const mine = { p: 0, y: window.scrollY, moving: [] };
+  hand = mine;
+  root.dataset.go = "hold";
+  turn(true);
+  mine.turning = document.startViewTransition(() => {
+    if (hand !== mine) return;
+    const inner = h("div", {}, kept?.nodes ?? []);
+    inner.style.transform = `translateY(${-(kept?.y ?? 0)}px)`;
+    mine.behind = h("div", { id: "behind", "aria-hidden": "true" }, inner);
+    mine.behind.inert = true;
+    main.before(mine.behind);
+    main.classList.add("held");
+    wear(to, kept?.color);
+    root.toggleAttribute("data-scrolled", kept?.y > 2);
+  });
+  mine.turning.ready.then(() => hand === mine && !mine.out && follow(mine), () => {});
+  mine.turning.finished.catch(() => {}).finally(() => {
+    turn(false);
+    // 转了屏幕之类，浏览器自己停下的
+    if (hand === mine && !mine.out) drop();
+  });
+}
+/** 被拖走的那张画，拖到 `p` 时在哪里。 */
+const pulled = (p) => `translateX(${p * innerWidth * 0.08}px) scale(${1 - p * 0.1})`;
+function picture(mine, frames, options) {
+  const a = root.animate(frames, { pseudoElement: "::view-transition-old(root)", fill: "both", ...options });
+  mine.moving.push(a);
+  return a;
+}
+/** 停在手指拖到的地方。 */
+function follow(mine) {
+  mine.pull ??= picture(mine, [{ transform: "none" }, { transform: pulled(1) }], { duration: 1000 });
+  mine.pull.pause();
+  mine.pull.currentTime = mine.p * 1000;
 }
 
 const did = {
@@ -263,7 +294,7 @@ const did = {
     drop();
     if (!moving()) return;
     const up = layer();
-    if (up) hand = up.on && { on: up.on, sheet: true, p: 0 };
+    if (up) hand = up.on && { sheet: up.on, p: 0 };
     else if (at > 0 && small()) hold();
   },
   move({ progress }) {
@@ -271,14 +302,14 @@ const did = {
     // 先快后慢
     const p = 1 - (1 - Math.min(1, Math.max(0, Number(progress) || 0))) ** 2.5;
     hand.p = p;
-    hand.on.style.transform = hand.sheet ? `translateY(${p * 56}px)`
-      : `translateX(${p * innerWidth * 0.08}px) scale(${1 - p * 0.1})`;
-    if (hand.behind) hand.behind.style.opacity = String(0.55 + p * 0.45);
+    if (hand.sheet) hand.sheet.style.transform = `translateY(${p * 56}px)`;
+    else if (hand.pull) follow(hand);
   },
   async cancel() {
     const mine = hand;
     if (!mine || mine.out) return;
-    await glide(mine.on, "none", 160);
+    if (mine.sheet) await glide(mine.sheet, "none", 160);
+    else if (mine.pull) await picture(mine, [{ transform: pulled(mine.p) }, { transform: "none" }], { ...sheet, duration: 160 }).finished.catch(() => {});
     if (hand === mine && !mine.out) drop();
   },
   go() {
@@ -297,11 +328,9 @@ const did = {
     const mine = hand;
     if (!mine || mine.p === 0) drop();
     else {
-      // 接着做完，和点左上角的返回（effects.css 的 go-out、go-show）一样
-      const same = { ...sheet, fill: "forwards" };
-      const away = main.animate([{ transform: main.style.transform }, { transform: "translateX(100%) scale(.9)" }], same);
-      mine.behind.animate([{ opacity: mine.behind.style.opacity }, { opacity: 1 }], same);
-      mine.out = away.finished.catch(() => {});
+      // 接着做完，和点左上角的返回（effects.css 的 go-out）一样。甩得快时，画可能还没准备好
+      const away = () => picture(mine, [{ transform: pulled(mine.p) }, { transform: "translateX(100%) scale(.9)" }], sheet).finished;
+      mine.out = mine.turning.ready.then(() => Promise.race([away(), mine.turning.finished])).catch(() => {});
       // 没有换成页就放回来
       setTimeout(() => hand === mine && drop(), 3000);
     }
@@ -310,8 +339,11 @@ const did = {
   },
 };
 
+/** 让页面看着是 `to` 那一页（`color`：它给光的颜色）；不写就换回现在这页。 */
+let wear;
 /** 安卓版里才用。 */
-export function listen() {
+export function listen(as) {
+  wear = as;
   if (!onPhone()) return;
   hears((e) => {
     if (e.open) come(e.open);

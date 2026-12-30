@@ -1650,6 +1650,80 @@ async function phoneShell(at = "") {
   return { p, shell };
 }
 
+/** 换过外观时，返回露出来的那一页从头到尾都是离开时的颜色和光，不闪、不淡入。 */
+async function backLooks(p, { says, to, tap, on }) {
+  step("返回时上一页的颜色");
+  const [APPS, ME] = ["#/apps", "#/me"];
+  const seen = () => p.evaluate(() => {
+    window.looks ??= () => {
+      const body = getComputedStyle(document.body);
+      const light = document.querySelector("body > #light");
+      const of = (e) => { const s = getComputedStyle(e); return `${s.opacity} ${s.transform}`; };
+      return JSON.stringify({
+        page: document.body.dataset.page, vars: ["--bg", "--ink", "--surface", "--accent", "--glow-1", "--radius", "--s4"].map((v) => body.getPropertyValue(v)),
+        theme: [body.colorScheme, body.backgroundColor, document.documentElement.style.getPropertyValue("--font")], light: [light, ...light.children].map(of), hue: [...light.classList].filter((c) => c.startsWith("hue-")),
+      });
+    };
+    return window.looks();
+  });
+  /** 每画一次记一次，直到停下；只留不一样的。 */
+  const film = () => p.evaluate((name) => {
+    window.filmed = new Set();
+    window.shown = new Set();
+    (function frame() {
+      const l = window.looks();
+      if (JSON.parse(l).page === name) {
+        window.filmed.add(l);
+        if (document.documentElement.dataset.go) window.shown.add(getComputedStyle(document.documentElement, "::view-transition-new(root)").opacity);
+      }
+      window.filming = requestAnimationFrame(frame);
+    })();
+  }, below.slice(2));
+  const filmed = () => p.evaluate(() => { cancelAnimationFrame(window.filming); return [[...window.filmed], [...window.shown]]; });
+  let below;
+  for (const name of ["霓虹", "暖色大字"]) {
+    await cli("look", "use", name);
+    await cli("look", "keep");
+    // 不套用外观的、应用自己有颜色的，两种都从首页进；再从“我的”进
+    for (const [from, way] of [[APPS, [APPS, "#/app/expense"]], [APPS, [APPS, "#/open/expense"]], [ME, [APPS, ME, "#/approvals"]]]) {
+      below = from;
+      await tap(from.slice(2));
+      await on(...way.slice(0, -1));
+      await until("换上了", () => p.evaluate(() => document.body.style.getPropertyValue("--glow-1") !== ""));
+      // 光移过来、变浓淡要一会儿
+      let was;
+      await until("光停下了", async () => was === (was = await seen()) || void await sleep(500));
+      await to(way.at(-1));
+      await on(...way);
+      const top = await seen();
+      // 拖着、放回去、再拖着松手
+      await says({ back: "start", left: true });
+      await says({ back: "move", progress: 0.4, left: true });
+      await until("露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+      assert.equal(await seen(), was, `${name}：拖着时露出的 ${from}`);
+      await says({ back: "cancel" });
+      await on(...way);
+      assert.equal(await seen(), top, `${name}：放回去的 ${way.at(-1)}`);
+      for (const how of ["手势", "左上角"]) {
+        await film();
+        if (how === "手势") {
+          await says({ back: "start", left: true });
+          for (const progress of [0.1, 0.3, 0.5]) await says({ back: "move", progress, left: true });
+          await says({ back: "go" });
+        } else await p.$eval("#main a.back, #main .app-bar > a", (e) => e.click());
+        await on(...way.slice(0, -1));
+        await sleep(700);
+        assert.deepEqual(await filmed(), [[was], ["1"]], `${name}：用${how}从 ${way.at(-1)} 返回`);
+        await to(way.at(-1));
+        await on(...way);
+      }
+    }
+  }
+  await cli("look", "reset");
+  await tap("me");
+  await on(APPS, ME);
+}
+
 /** 安卓版的返回：规则见 docs/android.md 的“返回”。 */
 async function phoneBack() {
   step("安卓版的返回");
@@ -1663,7 +1737,9 @@ async function phoneBack() {
     // 内容也画出来了：没画完就离开的那一页，不留样子
     const name = want.at(-1).slice(2).split(/[/?]/)[0];
     await until(`画出 ${name}`, () => p.evaluate((n) => !!document.querySelector(`#main > .page-${n}:not([inert])`), name));
-    await still();
+    await still().catch(async (e) => {
+      throw new Error(`${await p.evaluate(() => JSON.stringify([document.documentElement.dataset.go, document.hidden, ...[...document.querySelectorAll(".waiting, #behind, #main > *")].map((x) => x.outerHTML.slice(0, 80))]))} ${e.message}`);
+    });
     assert.deepEqual(await way(), want);
     assert.equal(new Set(want).size, want.length);
     await until("外壳知道", () => shell.on === want.length > 1);
@@ -1749,11 +1825,11 @@ async function phoneBack() {
   await until("露出首页", () => p.evaluate(() => !!document.querySelector("#behind .page-apps")));
   assert.deepEqual(await tops("#behind"), before, "露出的首页");
   // 应用的颜色跟着应用走，露出来的首页这时已经是自己的光；没有返回就放回来
-  const lights = () => p.evaluate(() => ["body > #light", ".held-light #light"].map((s) => /hue-/.test(document.querySelector(s)?.className ?? "")));
-  assert.deepEqual(await lights(), [false, true], "拖着时的光");
+  const lights = () => p.evaluate(() => /hue-/.test(document.querySelector("body > #light").className));
+  assert.equal(await lights(), false, "拖着时的光");
   await says({ back: "cancel" });
   await on(APPS, "#/open/expense");
-  await until("颜色回来了", async () => (await lights())[0]);
+  await until("颜色回来了", lights);
   await back(APPS);
   // 点了通知：回它的上一层
   await tap("timeline");
@@ -1761,6 +1837,7 @@ async function phoneBack() {
   await says({ open: "approvals" });
   await on(APPS, ME, "#/approvals");
   await back(APPS, ME);
+  await backLooks(p, { says, to, tap, on });
   // 每一页的返回手势都一样：拖到一半时缩到同样大
   const sizes = [];
   for (const h of ["#/help", "#/approvals", "#/settings", "#/rules"]) {
@@ -1769,7 +1846,7 @@ async function phoneBack() {
     await says({ back: "start", left: true });
     await says({ back: "move", progress: 0.5, left: true });
     await sleep(100);
-    sizes.push(await p.$eval("#main", (e) => new DOMMatrix(getComputedStyle(e).transform).toString()));
+    sizes.push(await p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).toString()));
     await says({ back: "cancel" });
     await until("弹回去", () => p.evaluate(() => !document.querySelector("#main.held")));
     await back(APPS, ME);
