@@ -1026,7 +1026,7 @@ impl Core {
         chosen: Chosen,
         active: bool,
     ) -> CommandResult<()> {
-        let now = self.steady_now()?;
+        let now = self.latest_now()?;
         let row = self.known(app)?;
         let has = |c: &Config| -> CommandResult<Option<(PermissionEntry, Opened)>> {
             let l = self.look_at(app, c, None).map_err(invalid)?;
@@ -1060,7 +1060,7 @@ impl Core {
             return Err(invalid("先填好决定它往哪里提交的设置"));
         }
         let old = e.auto.as_ref().map(|a| a.terms).unwrap_or_default();
-        let old = old.live(self.latest_now()?);
+        let old = old.live(now);
         let terms = old.with(chosen, now);
         opened.terms = Some(terms);
         if e.choice == Choice::Allow && old == terms {
@@ -1255,7 +1255,7 @@ impl Core {
         site: &str,
         always: Always,
     ) -> CommandResult<()> {
-        let (now, latest) = (self.steady_now()?, self.latest_now()?);
+        let now = self.latest_now()?;
         let row = self.known(app)?;
         let looked = match &row.active {
             Some(config) => self.look_at(app, config, None).map_err(invalid)?,
@@ -1282,10 +1282,10 @@ impl Core {
                     return Ok(false);
                 }
                 let old = old.filter(|r| r.limits == *limits);
-                let was = old.and_then(|r| r.terms).unwrap_or_default().live(latest);
+                let was = old.and_then(|r| r.terms).unwrap_or_default().live(now);
                 let terms = was.with(always.into(), now);
                 // 以前的网站是照以前的限定、期限同意的：到期了、放宽了，就只算现在这个
-                let same = old.filter(|r| !r.expired(latest) && terms.within(was));
+                let same = old.filter(|r| !r.expired(now) && terms.within(was));
                 let mut sites = same.map(|r| r.spec.domains.clone()).unwrap_or_default();
                 if !sites.iter().any(|s| s == site) {
                     sites.push(site.into());

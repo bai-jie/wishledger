@@ -11,7 +11,7 @@ use rusqlite::Transaction;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::{core::Core, ledger::DbResult, models::DAY};
+use crate::{core::Core, ledger::DbResult, models::DAY, sends::end_doubted};
 
 /// 相差这么多以内不算改过时间：对时常有的小调整。
 pub(crate) const GRACE_MS: i64 = 60_000;
@@ -105,6 +105,11 @@ impl Core {
             },
         };
         let next = seen.next(now);
+        // 还拿不准时又改了回去：那段时间是错的
+        if let Some(from) = seen.doubt.filter(|_| now < seen.last - GRACE_MS) {
+            let latest = now.max(next.last + next.ahead);
+            (self.store).tx(|tx| end_doubted(tx, from - GRACE_MS, latest))?;
+        }
         let save = next.ahead != seen.ahead
             || next.doubt != seen.doubt
             || now.saturating_sub(saved) >= SAVE_EVERY;
@@ -121,8 +126,8 @@ impl Core {
         Ok(seen.last + seen.ahead)
     }
 
-    /// 用户给的期限到了没有，和它比：计时和系统时间里晚的那一个。往回改时间不会让期限变长；
-    /// 关机很久再打开，计时还没有跟上，也按系统时间算到期。不能在事务里调用。
+    /// 用户给的期限从它算起，到没到也和它比：计时和系统时间里晚的那一个。往回改时间不会让期限变长；
+    /// 关机很久再打开，计时还没有跟上，也按系统时间算。不能在事务里调用。
     pub(crate) fn latest_now(&self) -> DbResult<i64> {
         Ok(self.steady_now()?.max(self.now()))
     }

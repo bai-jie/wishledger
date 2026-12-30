@@ -527,7 +527,8 @@ pub(crate) fn rules_in(tx: &Transaction) -> DbResult<Vec<Rule>> {
         let mut spec: Value = serde_json::from_str(body)?;
         let mut take = |k: &str| spec.as_object_mut().and_then(|o| o.remove(k));
         let (switch, limits) = (take("switch"), take("limits"));
-        let terms = ["per_day", "until", "when"].map(|k| Some((k.to_string(), take(k)?)));
+        let terms = ["per_day", "since", "until", "when"];
+        let terms = terms.map(|k| Some((k.to_string(), take(k)?)));
         let mut rule = Rule {
             id,
             spec: serde_json::from_value(spec)?,

@@ -175,7 +175,7 @@ fn it_ends_when_the_user_said() {
     assert!(listed(&e).is_empty() && !look(&e).auto.unwrap().expired);
 }
 
-/// 改系统时间不能让它变长；关机很久再打开也按写的日子到期。
+/// 往回改系统时间不能让它变长；关机很久再打开也按写的日子到期。
 #[test]
 fn changing_the_clock_does_not_make_it_longer() {
     let (_s, mut e) = ready();
@@ -198,10 +198,80 @@ fn changing_the_clock_does_not_make_it_longer() {
     e.restart();
     assert!(e.sys().core().steady_now().unwrap() < T0 + 2 * D);
     assert_eq!(now(&e), (Choice::Ask, end, true, 1));
-    // 把时间调到很久以后再选：还是从计时算起，所以马上就到期
-    e.clock.store(T0 + 900 * D, Ordering::SeqCst);
-    set(&e, Choice::Allow, Some(Lasts::Month), None);
-    assert_eq!(look(&e).choice, Choice::Ask);
+}
+
+/// 几天没有开过：计时过一天才跟上，这时选的照样从现在算起，不会少几天，更不会选完就到期。
+#[test]
+fn choosing_after_some_days_off_counts_from_now() {
+    let (_s, mut e) = ready();
+    e.enable(both(1, None));
+    e.clock.fetch_add(3 * D, Ordering::SeqCst);
+    e.restart();
+    // 在批准的卡片上选
+    alone(&e, &[choosing(Some(Lasts::Day), None)]);
+    assert!(e.sys().core().steady_now().unwrap() < T0 + D);
+    let end = Some(T0 + 4 * D);
+    assert_eq!(now(&e), (Choice::Allow, end, false, 0));
+    e.clock.fetch_add(D - 1, Ordering::SeqCst);
+    assert_eq!(now(&e), (Choice::Allow, end, false, 0));
+    e.clock.fetch_add(1, Ordering::SeqCst);
+    assert_eq!(now(&e), (Choice::Ask, end, true, 1));
+    assert_eq!(e.sys().core().steady_now().unwrap(), T0 + 4 * D);
+    // 又几天没有开，在权限里选；计时跟上了，也还是选的那么久
+    e.clock.fetch_add(5 * D, Ordering::SeqCst);
+    e.restart();
+    set(&e, Choice::Allow, Some(Lasts::Week), None);
+    let end = Some(T0 + 16 * D);
+    e.days_pass(6);
+    assert_eq!(now(&e), (Choice::Allow, end, false, 0));
+    e.days_pass(1);
+    assert_eq!(now(&e), (Choice::Ask, end, true, 1));
+}
+
+/// 系统时间错成很久以后，那时选的不知道该到什么时候：时间改回来就到期，真到了那一天也不会又算数。
+/// 以前选的照旧。
+#[test]
+fn what_was_chosen_at_a_wrong_time_ends_once_it_is_right_again() {
+    for stopped in [false, true] {
+        let (_s, mut e) = ready();
+        e.enable(both(1, None));
+        let wrong = |e: &mut Env, choose: bool, back: i64| {
+            e.clock.fetch_add(40 * D, Ordering::SeqCst);
+            assert_eq!(look(e).choice, Choice::Ask);
+            if choose {
+                set(e, Choice::Allow, Some(Lasts::Week), None);
+                e.clock.fetch_add(D / 2, Ordering::SeqCst);
+                assert_eq!(now(e), (Choice::Allow, Some(T0 + 47 * D), false, 0));
+            }
+            e.sys().wait_idle();
+            if stopped {
+                e.system = None;
+            }
+            e.clock.store(back, Ordering::SeqCst);
+            if stopped {
+                e.system = Some(System::open(e.options.clone()).unwrap());
+            }
+        };
+        set(&e, Choice::Allow, Some(Lasts::Week), None);
+        wrong(&mut e, false, T0);
+        assert_eq!(now(&e), (Choice::Allow, Some(T0 + 7 * D), false, 0));
+        let right = T0 + D / 2 + 1000;
+        wrong(&mut e, true, right);
+        assert_eq!(now(&e), (Choice::Ask, Some(right), true, 1));
+        e.days_pass(41);
+        assert_eq!(now(&e), (Choice::Ask, Some(right), true, 1));
+    }
+    // 为待启用的版本选的：当作没有选过
+    let (_s, e) = ready();
+    e.install(both(1, None));
+    e.clock.fetch_add(40 * D, Ordering::SeqCst);
+    set(&e, Choice::Allow, Some(Lasts::Week), None);
+    assert_eq!(look(&e).choice, Choice::Allow);
+    e.clock.store(T0 + 1000, Ordering::SeqCst);
+    let a = look(&e);
+    assert_eq!((a.choice, a.auto.unwrap().expired), (Choice::Ask, false));
+    e.finish_pending("post");
+    assert_eq!((look(&e).choice, listed(&e).len()), (Choice::Ask, 0));
 }
 
 /// 查过、记下“开始”以后，发出去之前正好到期：不发。
@@ -471,6 +541,8 @@ fn what_is_not_understood_was_never_agreed_to() {
         ("when", "'alone'"),
         ("until", "'soon'"),
         ("until", "1.5"),
+        ("since", "null"),
+        ("since", "'then'"),
         ("per_day", "3"),
         ("per_day", "json('{\"most\":-1}')"),
         ("limits", "json('{\"paths\":3}')"),
@@ -491,7 +563,7 @@ fn what_is_not_understood_was_never_agreed_to() {
         );
         assert!(auto_listed(&e).is_empty());
         assert_eq!(listed(&e).len(), 1);
-        set(&e, Choice::Allow, None, None);
+        set(&e, Choice::Allow, None, Some(false));
         assert_eq!(alone(&e, &[]).1.len(), 0);
     }
     // 为待启用的版本选的：那一项不算，应用照样能启用

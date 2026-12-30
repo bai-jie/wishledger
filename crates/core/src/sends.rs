@@ -129,6 +129,9 @@ impl From<Always> for Chosen {
 pub struct Terms {
     /// 24 小时内最多几次
     pub per_day: PerDay,
+    /// 期限从什么时候算起（毫秒时间戳）；有期限才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
     /// 到什么时候为止（毫秒时间戳）；没有就是一直
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub until: Option<i64>,
@@ -138,24 +141,31 @@ pub struct Terms {
 }
 
 impl Terms {
-    /// 期限到了没有。`now`：见 `Core::latest_now`。
+    /// 期限到了没有。`now`：见 `Core::latest_now`。不知道从什么时候算起的，也当作到了。
     pub(crate) fn expired(self, now: i64) -> bool {
-        self.until.is_some_and(|t| t <= now)
+        (self.until).is_some_and(|t| t <= now || self.since.is_none())
     }
 
     /// 接着改的时候从哪里起：到期了的，期限重新算，别的照旧。
     pub(crate) fn live(self, now: i64) -> Self {
+        let (since, until) = match self.expired(now) {
+            true => (None, None),
+            false => (self.since, self.until),
+        };
         Self {
-            until: self.until.filter(|_| !self.expired(now)),
+            since,
+            until,
             ..self
         }
     }
 
-    /// 改成用户选的，没选的不动。`now`：计时。
+    /// 改成用户选的，没选的不动。`now`：见 `Core::latest_now`。
     pub(crate) fn with(self, c: Chosen, now: i64) -> Self {
+        let until = c.lasts.map(|l| l.until(now));
         Self {
             per_day: c.per_day.unwrap_or(self.per_day),
-            until: c.lasts.map_or(self.until, |l| l.until(now)),
+            since: until.map_or(self.since, |u| u.map(|_| now)),
+            until: until.unwrap_or(self.until),
             when: match c.only_action {
                 Some(only) => only.then_some(When::Action),
                 None => self.when,
@@ -168,6 +178,23 @@ impl Terms {
         let until = |t: Self| t.until.unwrap_or(i64::MAX);
         until(self) <= until(old) && (old.when.is_none() || self.when == old.when)
     }
+}
+
+/// 时间改了回来，说明从 `from` 起看到的系统时间是错的：那时选的期限不知道该到什么时候，当作刚刚到期。
+/// 为待启用的版本选的，当作没有选过。`now`：见 `Core::latest_now`。
+pub(crate) fn end_doubted(tx: &Transaction, from: i64, now: i64) -> DbResult<()> {
+    tx.execute(
+        "UPDATE rules SET body = json_set(body, '$.since', ?2, '$.until', ?2)
+         WHERE json_extract(body, '$.since') >= ?1",
+        [from, now],
+    )?;
+    tx.execute(
+        "UPDATE apps SET pending = json_set(pending, '$.sends', json('[]'))
+         WHERE EXISTS(SELECT 1 FROM json_each(pending, '$.sends') s
+                      WHERE json_extract(pending, s.fullkey || '.since') >= ?1)",
+        [from],
+    )?;
+    Ok(())
 }
 
 /// 读出待启用的版本选好的。有认不出的那一项，当作没选过：启用后每次都问。
