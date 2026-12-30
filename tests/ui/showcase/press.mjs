@@ -110,6 +110,8 @@ export async function pressed(page, blank) {
       const { changed, out, where } = await blank.evaluate(compare, before, after, clip, within);
       // 圆角画歪一点、按钮自己的影子变小，不算
       if (changed && out <= 12) break;
+      // 页面重画过，按的已经是旧的：留给下一个有它的状态
+      if (!await page.evaluate((i) => pressable[i].isConnected, i)) { done.delete(kind); break; }
       if (again) continue;
       bad.push(changed ? `按下的底色超出形状 ${out} 个点，如 ${where}：${word}` : `按下没有变化：${word}`);
       for (const [n, d] of [["1", before], ["2", after]]) fs.writeFileSync(`/out/press-${done.size}-${n}.png`, d, "base64");
