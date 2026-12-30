@@ -89,7 +89,7 @@ pub struct Operation {
     /// 这是对哪个请求的撤销
     pub undo_of: Option<i64>,
     /// 失败时的错误代号
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<ErrorCode>,
     #[serde(skip)]
     pub basis_kind: Option<BasisKind>,
@@ -99,6 +99,12 @@ pub struct Operation {
 }
 
 impl Operation {
+    /// 看一个文件夹在不在，不在：应用常先这样看，再新建，不算没做成。
+    fn looked_for_folder(&self) -> bool {
+        self.status == OperationStatus::Failed
+            && self.code.is_some_and(|c| no_folder(&self.capability, c))
+    }
+
     /// 做成了会留下影响的事，或不知道做没做成。对外的请求只要开始发了就算，后来出错也收不回来。
     /// 请求别的应用不算：那个应用做的事另有记录。
     pub(crate) fn did(&self) -> bool {
@@ -349,7 +355,7 @@ impl Core {
             (OperationStatus::Failed, Flag::RequestFailed),
             (OperationStatus::Unknown, Flag::Unknown),
         ] {
-            if ops.iter().any(|o| o.status == s) {
+            if ops.iter().any(|o| o.status == s && !o.looked_for_folder()) {
                 flags.push(f);
             }
         }
@@ -762,6 +768,11 @@ fn reminded(r: &Record) -> String {
     }
 }
 
+/// 列一个不存在的文件夹。
+pub fn no_folder(capability: &str, code: ErrorCode) -> bool {
+    capability == "fs.list" && code == ErrorCode::NotFound
+}
+
 fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
     let count = |f: &dyn Fn(&&Operation) -> bool| ops.iter().filter(f).count();
     let mut parts = vec![];
@@ -786,7 +797,7 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
         (OperationStatus::Failed, "个请求失败"),
         (OperationStatus::Unknown, "个操作结果未知"),
     ] {
-        let n = count(&|o| o.status == s);
+        let n = count(&|o| o.status == s && !o.looked_for_folder());
         if n > 0 {
             parts.push(format!("{n} {t}"));
         }

@@ -676,6 +676,70 @@ fn choosing_before_enabling_works() {
     assert_eq!(hits(&s), 2);
 }
 
+/// 在应用界面里点一下引起的：带着那一下的名字，卡上写明往哪、用哪个密钥，没有密钥的值；启用时已经选了自动提交的不问。
+#[test]
+fn a_tap_asks_without_showing_the_address() {
+    let s = site();
+    page(&s, PATH, &answer("200 OK", ""));
+    let e = online(&s, |_| {});
+    let id = save(&e, None, &https(TO));
+    let install = |app: &str| {
+        let m = json!({"ui": {"actor": "main"},
+            "settings": {"to": {"title": "频道的网址", "type": "secret", "required": true,
+                "send_to": "a.example.com", "send_as": {"url": {"wait": "true"}}}},
+            "permissions": {"net.send": [{"setting": "to"}], "state": true, "notify": true}});
+        let source = format!(
+            "export async function view(): Promise<View> {{ return {{ type: 'text', text: 'x' }}; }}
+            export async function act(_a: UiAction, context: Context) {{ {} }}
+            export default async function main(_m: Message) {{}}",
+            one()
+        );
+        e.install(package(app, 1, m, &source));
+        e.run(Command::SetSettings {
+            app: app.into(),
+            values: [("to".to_string(), id.clone())].into(),
+        });
+    };
+    let tap = |app: &str| Command::AppAct {
+        app: app.into(),
+        version: 1,
+        action: "go".into(),
+        data: Value::Null,
+        values: Default::default(),
+        label: "开播了".into(),
+        tap: Some("t-1".into()),
+    };
+    install("hook");
+    allow(&e, Some(5), false).unwrap();
+    e.finish_pending("hook");
+    let before = hits(&s);
+    e.run(tap("hook"));
+    assert_eq!(hits(&s), before + 1, "启用时同意过自动提交，点一下直接发");
+    assert!(pending(&e).is_empty());
+
+    install("asks");
+    e.finish_pending("asks");
+    let before = hits(&s);
+    std::thread::scope(|t| {
+        let act = t.spawn(|| e.run(tap("asks")));
+        let p = wait_pending(&e);
+        assert_eq!((p.app.as_str(), p.tap.as_deref()), ("asks", Some("t-1")));
+        assert_eq!(p.args["secret"], json!(id), "写明用哪个密钥");
+        assert!(
+            p.resources.iter().any(
+                |r| matches!(r, crate::types::Resource::Address(a) if a.contains("@a.example.com"))
+            ),
+            "写明发到哪：{:?}",
+            p.resources
+        );
+        hidden_in("弹出来的", &serde_json::to_string(&p).unwrap());
+        assert_eq!(hits(&s), before, "没批准不发");
+        e.run(agree(&p, (false, None)));
+        act.join().unwrap();
+    });
+    assert_eq!(hits(&s), before + 1);
+}
+
 /// 只写网站的也一样，而且说清楚是这个网站上的任何地址。
 #[test]
 fn a_whole_site_is_said_to_be_any_address() {

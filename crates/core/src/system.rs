@@ -273,7 +273,7 @@ impl System {
             Command::RemoveAppData { keys, .. } => body["keys"] = json!(keys.len()),
             // 在事件的记录里
             Command::AppAct { .. } => {
-                for k in ["action", "data", "values", "label"] {
+                for k in ["action", "data", "values", "label", "tap"] {
                     body.as_object_mut().map(|o| o.shift_remove(k));
                 }
             }
@@ -468,13 +468,14 @@ impl System {
                 data,
                 values,
                 label,
+                tap,
             } => {
                 let a = UiAction {
                     name: action,
                     data,
                     values,
                 };
-                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, parent)?))
+                Response::Triggered(Box::new(c.app_act(&app, version, a, &label, tap, parent)?))
             }
             Command::UndoRun { run } => Response::Executed(c.undo(run, None, parent)?),
             Command::UndoRequest { request } => {
@@ -1702,7 +1703,7 @@ impl Core {
                 .settings
                 .get(&k)
                 .ok_or_else(|| invalid(format!("没有设置 {k}")))?;
-            check_setting(&k, spec, &v).map_err(invalid)?;
+            check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
             if spec.kind == SettingKind::Secret && !v.is_empty() {
                 self.check_setting_secret(&v, spec)?.map_err(invalid)?;
             }

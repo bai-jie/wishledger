@@ -1,9 +1,8 @@
 // 关于：版本、检查更新、许可证。
 
 import { ApiError, onDesktop, onPhone, run, shell, thirdParty } from "/api.js";
-import { action, block, button, exact, fill, h, message, u } from "/dom.js";
+import { action, block, button, copy, exact, fill, h, message, u } from "/dom.js";
 import { icon } from "/icons.js";
-import { copy } from "/place.js";
 import { time } from "/words.js";
 
 /** 有这台设备能装的新版本：最新的那一个。 */

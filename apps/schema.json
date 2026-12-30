@@ -5213,6 +5213,14 @@
             "type": "string",
             "description": "按钮上的字，写进时间线",
             "default": ""
+          },
+          "tap": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "界面给这一下起的名字；它引起的待批准请求带着它（`PendingApproval::tap`），界面好在原处问。\n只在内存里，不给应用看",
+            "default": null
           }
         },
         "required": [
@@ -14203,6 +14211,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -17638,6 +17702,62 @@
                         "null"
                       ],
                       "format": "int64"
+                    },
+                    "code": {
+                      "description": "失败时的错误代号",
+                      "anyOf": [
+                        {
+                          "description": "失败回复的错误类型。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "not_found",
+                                "already_exists",
+                                "unsupported",
+                                "deadlock",
+                                "limit_exceeded",
+                                "network",
+                                "timeout",
+                                "failed"
+                              ]
+                            },
+                            {
+                              "description": "没有得到允许",
+                              "type": "string",
+                              "const": "denied"
+                            },
+                            {
+                              "description": "参数不符合能力的格式",
+                              "type": "string",
+                              "const": "invalid_args"
+                            },
+                            {
+                              "description": "执行前发现现状和预演时不同",
+                              "type": "string",
+                              "const": "changed"
+                            },
+                            {
+                              "description": "跨文件系统移动",
+                              "type": "string",
+                              "const": "cross_device"
+                            },
+                            {
+                              "description": "没有应用实现这种能力，或实现它的应用已停用",
+                              "type": "string",
+                              "const": "unavailable"
+                            },
+                            {
+                              "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                              "type": "string",
+                              "const": "uncertain"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -18448,6 +18568,13 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "tap": {
+                  "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 }
               },
               "required": [
@@ -19105,6 +19232,13 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "tap": {
+                      "description": "用户刚在应用界面里点的那一下引起的：`AppAct` 给的名字。定时、后台来的没有。\n只用来决定在哪里问，不影响怎么批准，所以不算进 `digest`",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [

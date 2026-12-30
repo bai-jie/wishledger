@@ -149,8 +149,8 @@ const key = (p) => `${p.id} ${p.digest}`;
 
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
-/** `apps`：各应用的名称、图标和颜色。 */
-function card(p, apps, home, rearm) {
+/** `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。 */
+export function card(p, apps, home, rearm, answered) {
   const from = causedBy(p, apps);
   let over = false;
   let locked = true;
@@ -183,6 +183,7 @@ function card(p, apps, home, rearm) {
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
       if (way.always) more = "，以后都允许；可以在它的权限里改回";
       finish(allow ? `你批准了${more}` : "你拒绝了");
+      answered?.(allow);
     } catch (e) {
       sending = false;
       if (["stale", "not_found"].includes(e.code)) finish(message(e));

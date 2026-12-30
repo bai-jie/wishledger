@@ -216,6 +216,7 @@ pub(super) fn act_on(
         data,
         values: serde_json::from_value(values).unwrap(),
         label: format!("按钮{action}"),
+        tap: None,
     };
     match e.sys().execute(c)? {
         Response::Triggered(d) => Ok(*d),

@@ -17,6 +17,8 @@ let shown;
 let answers = {};
 let asking = 0;
 let forever = false;
+/** 最近在应用界面里点的那一下的名字，见 `$tap` */
+let tap;
 const ready = (async () => {
   const id = new URLSearchParams(location.search).get("state");
   shown = find(await load(), id);
@@ -29,6 +31,7 @@ await ready.catch(() => {});
 
 async function answer(command, args = {}) {
   await ready;
+  if (command === "app_act") ({ tap } = args);
   // 先找写明了参数的，如 "run 101"
   const values = Object.values(args).filter((v) => ["string", "number"].includes(typeof v));
   const key = values.map((v) => `${command} ${v}`).find((k) => k in answers) ?? command;
@@ -41,6 +44,8 @@ async function answer(command, args = {}) {
     forever = true;
     await new Promise(() => {});
   }
+  // 刚点的那一下引起的请求
+  if (command === "approvals") return v.map((p) => (p.tap === "$tap" ? { ...p, tap } : p));
   // 图片现画，不放进仓库
   if (command === "app_picture" && v.state === "ready") return { ...v, ...(await photo(args.path, args.large)) };
   if (v?.$error) throw new ApiError(v.$error, v.message);

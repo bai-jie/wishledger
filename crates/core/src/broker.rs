@@ -34,6 +34,7 @@ use crate::{
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
     text::clip,
+    timeline,
     types::{ErrorCode, Message, Preview, Reply, RequestError, RequestResult, Resource},
     uninstall::is_cleared,
 };
@@ -370,7 +371,9 @@ impl Core {
         if chat.is_some_and(|c| c.chat.halted()) && result.is_err() {
             run.unanswered.store(true, Ordering::Relaxed);
         }
-        if let (Some(c), Err(e)) = (&run.preview, &result) {
+        if let (Some(c), Err(e)) = (&run.preview, &result)
+            && !timeline::no_folder(capability, e.code)
+        {
             let line = format!("{capability}：{}", e.message);
             c.problems.lock().unwrap().push(line);
         }

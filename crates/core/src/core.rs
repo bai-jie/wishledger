@@ -187,11 +187,24 @@ pub type FileAccess = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
 pub fn system_clock() -> Clock {
-    Arc::new(|| {
+    let ahead = test_ahead();
+    Arc::new(move || {
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as i64)
+            .map_or(0, |d| d.as_millis() as i64 + ahead)
     })
+}
+
+/// 手动试“到了下个月会怎样”用的：比真的时间快多少毫秒（环境变量里写几天）。发布的程序里没有。
+#[cfg(any(test, debug_assertions))]
+fn test_ahead() -> i64 {
+    let set = std::env::var("WISHLEDGER_TEST_DAYS_AHEAD").ok();
+    let days = set.and_then(|d| d.parse::<u16>().ok());
+    i64::from(days.unwrap_or(0)) * 86_400_000
+}
+#[cfg(not(any(test, debug_assertions)))]
+const fn test_ahead() -> i64 {
+    0
 }
 
 #[derive(Clone)]

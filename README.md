@@ -267,6 +267,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/desktop`：桌面版，单独一个工作区；`android/`：安卓版的外壳；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 - 测试联网的应用：调试版（不含发布的程序）认 `WISHLEDGER_TEST_SITE=127.0.0.1:端口`，应用要去的网站全都换成本机这个假的，`tests/ui/run.py` 用它。
+- 试“过了几天会怎样”：调试版认 `WISHLEDGER_TEST_DAYS_AHEAD=天数`，程序的时间快这么多天，系统时间不动。
 - 崩溃时默认不留核心转储，里面可能有密钥和用户的内容。要查崩溃就用 `WISHLEDGER_CORE_DUMPS=1` 启动，用完删掉转储；沙箱里仍然不留。
 - 推送到 `main` 或开 PR 时，GitHub Actions（`.github/workflows/ci.yml`）在 Linux 和 macOS 上跑同样的检查，通过后构建 release 版（Linux x64、macOS arm64，未签名），在那次运行页面的 Artifacts 里下载，保留 14 天。界面的端到端测试不在里面。`nix.yml` 只在相关文件变动时构建 flake，并在 NixOS 虚拟机里试一遍（`tests/nix/smoke.sh`）。
 - 界面：服务在 `crates/core/src/web/`，前端在它的 `assets/`（原生 ES 模块，没有构建步骤，编译时内嵌）。改了要重新 `cargo build`。`home.js` 首页，`nav.js` 导航，`me.js`“我的”，`place.js`“数据在哪”，`appbar.js` 打开应用时顶上的一条，`widgets.js` 应用界面的部件，`canvas.js` 其中的画布；样子在 `app.css`（颜色、字号等变量）、`shell.css`、`view.css` 和 `effects.css`（特效，可以整个关掉）。

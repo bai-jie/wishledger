@@ -645,6 +645,7 @@ impl World {
                 ]
                 .into(),
                 label: m("label"),
+                tap: None,
             };
             if how == "refused" {
                 assert!(!e.fail(c).message.contains(MARK));

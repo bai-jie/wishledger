@@ -978,6 +978,8 @@ async function approving() {
   await sending();
   step("整个网址都是密钥");
   await webhooks();
+  step("应用界面里点了一下，就在原处问");
+  await askingHere();
 
   step("需要留意、设置、导出");
   await go("#/settings/command");
@@ -1170,10 +1172,141 @@ async function removing() {
   await shot("升级", { only: ["", "-手机"] });
 }
 
+/** 在应用界面里点一下，它要往网站提交：在原处弹出同一张批准卡。 */
+async function askingHere() {
+  // 第一条是启用时照计划发的
+  const sent = async () => (await host.site_got()).filter((x) => x.path === "/jot").slice(1).map((x) => JSON.parse(x.body).text);
+  const waiting = async () => JSON.parse(await cli("--json", "approvals")).data.filter((p) => p.app === "jotter");
+  const panel = () => page.$("dialog.asking[open]");
+  const opened = () => until("弹出来问", panel);
+  const closed = () => until("收起来了", async () => !(await panel()));
+  const locked = () => page.$eval("dialog.asking .approve", (e) => e.disabled);
+  const ready = () => until("可以点了", async () => !(await locked()));
+  const middle = (sel) => page.$eval(sel, (e) => { e.scrollIntoView({ block: "center" }); const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+
+  await host.jotter();
+  await host.enable("jotter");
+  /** 标题里写的个数和真的一样；前面的步骤可能还留着别的。 */
+  const counted = async () => Number(/^（(\d+) 个待批准）/.exec(await page.title())?.[1] ?? 0) === JSON.parse(await cli("--json", "approvals")).data.length;
+
+  // 用户点的：弹出来，和“待批准”里看到的一样多
+  await go("#/open/jotter");
+  await click("发第一条", "#main");
+  await opened();
+  assert.equal(await locked(), true, "刚弹出来时点不了");
+  const says = await page.$eval("dialog.asking", (e) => e.innerText);
+  for (const t of ["wishledger 在问你", "因为你刚点了“发第一条”", "随手发", "发到", "notes.example.com", "不带密钥", "发出去收不回", "POST http://notes.example.com/jot", '"text": "发第一条"', "关掉不算答复"]) {
+    assert.ok(says.includes(t), `弹出来的没有写：${t}\n${says}`);
+  }
+  // 盖住整页，应用的东西点不到；样子不跟着应用
+  const covers = () => page.evaluate(() => {
+    const d = document.querySelector("dialog.asking");
+    const at = [[.5, .02], [.02, .5], [.98, .5], [.5, .5], [.5, .98], [.2, .2], [.8, .8]];
+    return at.every(([x, y]) => d.contains(document.elementFromPoint(innerWidth * x, innerHeight * y))) && d.matches(":modal");
+  });
+  assert.ok(await covers(), "弹出来的要在最上面");
+  const paint = (sel) => page.$eval(sel, (e) => { const s = getComputedStyle(e); return ["--surface", "--ink", "--primary", "--accent"].map((k) => s.getPropertyValue(k)); });
+  assert.deepEqual(await paint("dialog.asking"), await paint(":root"), "颜色是系统的");
+  await shot("原处批准", { only: ["", "-深色", "-手机"] });
+
+  // 还在连着点，正好点在“批准”上：一下都不算，停下来才放开
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const [x, y] = await middle("dialog.asking .approve");
+  for (let i = 0; i < 12; i++) {
+    await page.mouse.click(x, y);
+    await sleep(250);
+  }
+  assert.ok(await panel() && await locked(), "一直点就一直不放开");
+  // 停在外面、按着回车也一样，不会批准，也不会关掉
+  await page.mouse.click(5, 400);
+  for (let i = 0; i < 5; i++) {
+    await page.keyboard.press("Enter");
+    await sleep(100);
+  }
+  assert.ok(await panel(), "连点时点到外面不算关掉");
+  assert.deepEqual([await sent(), (await waiting()).length], [[], 1], "没有误批准，也没有误拒绝");
+  await ready();
+
+  // 关掉：还等着，没有发，也没有拒绝；自己不再弹，能再打开
+  await page.click('dialog.asking button[aria-label="先不决定"]');
+  await closed();
+  await sleep(2500);
+  assert.equal(await panel(), null, "关掉的不自己再弹");
+  assert.deepEqual([await sent(), (await waiting()).length], [[], 1], "关掉不是答复");
+  await see("“发第一条”在等你批准，还没有做");
+  await until("数字还在", counted);
+  // 离开这一页，“待批准”里也有；回来不自己弹
+  await go("#/approvals");
+  await see("想往 notes.example.com 提交内容");
+  assert.equal(await panel(), null);
+  await go("#/open/jotter");
+  await sleep(1500);
+  assert.equal(await panel(), null, "看过的不再弹");
+  await click("看它要做什么");
+  await opened();
+  await ready();
+  await click("批准", "dialog.asking");
+  await closed();
+  await until("发出去了", async () => (await sent()).length === 1);
+  await see("提交了，收不回");
+  assert.equal(await page.evaluate(() => location.hash), "#/open/jotter", "还在应用里");
+  await shot("原处批准-做完了", { only: ["", "-手机"] });
+
+  // 拒绝的不发
+  await click("发第二条", "#main");
+  await opened();
+  await ready();
+  await click("拒绝", "dialog.asking");
+  await closed();
+  await until("答复了", async () => (await waiting()).length === 0);
+  assert.deepEqual(await sent(), ["发第一条"]);
+
+  // 应用自己的面板开着：问的在它上面，它学的样子没有顶上那一条
+  await click("wishledger 在问你", "#main");
+  await until("应用的面板", () => page.$(".ui-sheet[open]"));
+  await click("从面板里发", ".ui-sheet");
+  await opened();
+  assert.ok(await covers(), "盖住应用的面板");
+  assert.equal(await page.$eval(".ui-sheet", (e) => !!e.querySelector(".asking-who")), false);
+  await ready();
+  await page.keyboard.press("Escape");
+  await closed();
+  assert.equal((await waiting()).length, 1, "按 Esc 也不是答复");
+  await go("#/approvals");
+  const mine = `.card:has(#ask-${(await waiting())[0].id}) .reject`;
+  await until("可以点了", () => page.$eval(mine, (e) => !e.disabled));
+  await page.click(mine);
+  await until("答复了", async () => (await waiting()).length === 0);
+
+  // 后台来的：正开着它的界面也不弹，只加数字
+  await go("#/open/jotter");
+  await page.evaluate(() => { import("/api.js").then((m) => m.run("trigger", { app: "jotter" })).catch(() => {}); });
+  await until("在等批准", async () => (await waiting()).length === 1);
+  await until("数字加了", counted);
+  await sleep(2500);
+  assert.equal(await panel(), null, "不是这一下引起的不弹");
+  // 它占着应用：再点一下要排队，说清在等什么，仍然不弹那一个
+  await click("发第二条", "#main");
+  await see("有别的请求等你批准");
+  assert.equal(await panel(), null);
+  const [p] = await waiting();
+  await cli("reject", String(p.id), p.digest);
+  await opened();
+  assert.ok(await page.$eval("dialog.asking", (e) => e.innerText.includes("发第二条") && !e.innerText.includes("自己发的")), "轮到以后，只弹自己的那个");
+  await ready();
+  await click("拒绝", "dialog.asking");
+  await until("答复了", async () => (await waiting()).length === 0);
+  assert.deepEqual(await sent(), ["发第一条"]);
+}
+
 /** 往网站提交内容；网站是假的，收到什么由 run.py 记着。 */
 async function sending() {
   const got = () => host.site_got();
-  const count = async (n, why) => assert.equal((await got()).length, n, why);
+  // 答复以后才发出去，机器忙时会晚一会儿
+  const count = async (n, why = "收到几条") => {
+    for (let i = 0; i < 50 && (await got()).length < n; i++) await sleep(100);
+    assert.equal((await got()).length, n, why);
+  };
   const pending = async () => JSON.parse(await cli("--json", "approvals")).data.filter((p) => p.app === "poster");
   // “运行一次”做完了才有回答，那时会带人去动态：等它到了再往下走
   let ran;
@@ -1433,6 +1566,19 @@ async function webhooks() {
   await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
   await (await card.$(".approve")).click();
   await until("批准的发到新网址", async () => (await got())[2]?.path === "/api/webhooks/90817263545/Another9TokenValue?wait=true");
+
+  // 在它自己的界面里点：就在原处问，写明发到哪、用哪个密钥，看不到网址
+  await go("#/open/webhook");
+  await click("告诉大家", "#main");
+  const says = await until("弹出来问", () => page.$eval("dialog.asking[open]", (e) => e.innerText).catch(() => null));
+  for (const t of ["因为你刚点了“告诉大家”", "开播提醒", "hooks.example.com", "整个网址都是密钥，名字是", "开播了"]) assert.ok(says.includes(t), `弹出来的没有写：${t}\n${says}`);
+  await hidden("弹出来的");
+  await shot("网址是密钥-原处批准", { only: ["", "-手机"] });
+  assert.equal((await got()).length, 3, "没批准不能发");
+  await until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));
+  await page.click("dialog.asking .approve");
+  await until("批准的发了", async () => (await got()).length === 4);
+  await see("提交了，收不回");
 }
 
 async function homePage() {
