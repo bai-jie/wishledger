@@ -2885,7 +2885,16 @@ async function canvases() {
   await tap("发球");
   await until("球在飞", () => spot("正在玩"));
   await until("没接住，回到发球", () => spot("发球"), 30000);
+  await see("已记下：第 1 关");
   await shot("画布-打砖块", { only: ["", "-手机"] });
+  // 中途离开，回来能接着玩
+  await go("#/apps");
+  await go("#/open/breakout");
+  await painted();
+  await until("能接着玩", () => spot("接着玩"));
+  await shot("画布-打砖块-接着玩", { only: ["", "-手机"] });
+  await tap("接着玩");
+  await until("接着上次的", () => spot("发球"));
 
   await host.stuck();
   await enable(page, "stuck");
