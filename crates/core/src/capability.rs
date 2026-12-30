@@ -762,6 +762,8 @@ pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
 pub const LLM: &str = "llm.ask";
 /// 往网站提交内容。和别的权限不同：没有选过就是“每次问我”。
 pub const SEND: &str = "net.send";
+/// 读取网页。
+pub const GET: &str = "net.get";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
@@ -1065,14 +1067,14 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
-        name: "net.get",
+        name: GET,
         title: "读取网页",
         actor: "net/main",
         description: "读取网页（GET）",
         effect: Effect::Outbound,
         undoable: false,
         scope: ScopeKind::Domains,
-        permission: "net.get",
+        permission: GET,
         done: "读取网页 {n} 次",
         milestone: "2",
         request: schema::<NetGetArgs>,

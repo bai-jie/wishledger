@@ -121,6 +121,12 @@ impl Core {
         Ok(seen.last + seen.ahead)
     }
 
+    /// 用户给的期限到了没有，和它比：计时和系统时间里晚的那一个。往回改时间不会让期限变长；
+    /// 关机很久再打开，计时还没有跟上，也按系统时间算到期。不能在事务里调用。
+    pub(crate) fn latest_now(&self) -> DbResult<i64> {
+        Ok(self.steady_now()?.max(self.now()))
+    }
+
     /// 时间可能不对，要等到什么时候才照常清理。
     pub(crate) fn purge_waits(&self) -> DbResult<Option<i64>> {
         Ok(self.check_clock()?.doubt.map(|d| d + JUMP))

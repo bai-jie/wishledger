@@ -6,7 +6,8 @@
 
 use super::{
     models::Fake,
-    switches::choose,
+    optional::{self, Say},
+    switches::{change, choose},
     ui::{act, ui_package},
     *,
 };
@@ -15,6 +16,7 @@ use crate::{
     command::AppStatus::{Disabled, Enabled, NotEnabledYet},
     ledger::{FORMAT_VERSION, Store},
     secrets::SecretValue,
+    sends::PerDay,
 };
 
 /// 每样来一点：应用（启用、停用、等着确认新版本、只有界面、别人来做的能力）、运行、撤销、没等到答复的、
@@ -49,6 +51,7 @@ fn lived_in() -> Env {
     let e = Env::with(|o| {
         o.net.test_server = Some(site.addr);
         o.can_answer = true;
+        o.limits.run_time = Duration::from_secs(20);
         o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
     });
     let page = |path: &str, body: &str| {
@@ -231,18 +234,62 @@ fn lived_in() -> Env {
         days: Some(60),
         max_mb: Some(500),
     });
+    since_25(&e);
     e
 }
 
-/// 用格式 24 时的代码做的那一份，解开在新的临时目录里。
+/// 格式 25 起有的：限定、自动提交的次数、启用前选好的、用到时才要的权限（给了的、不给的）。
+fn since_25(e: &Env) {
+    let key = "net.send:a.example.com";
+    let limits = json!({key: {"per_run": 3, "ways": [{"title": "记一条", "method": "POST", "path": "/hook",
+        "json": {"to": "me", "text": {"any": "text", "title": "内容", "max": 20}}}]}});
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com"]}, "limits": limits});
+    let body = "if ((message as any).source !== 'manual/main') return;
+        return (await net.send({ url: 'http://a.example.com/hook', method: 'POST', json: { to: 'me', text: '有限定的' } })).result;";
+    let allow = |app: &str, most: Option<u32>| {
+        let items = e.permissions(app).items;
+        let seen = items.into_iter().find(|i| i.key == key).unwrap().seen;
+        let mut c = change(app, key, Choice::Allow, seen);
+        if let Command::SetPermission { per_day, .. } = &mut c {
+            *per_day = Some(PerDay { most });
+        }
+        e.run(c);
+    };
+    e.enable(package("limited", 1, m.clone(), &actor(body)));
+    allow("limited", Some(5));
+    assert_eq!(says(&e.trigger("limited")), "sent");
+    e.install(package("chosen", 1, m, &actor(body)));
+    allow("chosen", None);
+    e.enable(optional::app(1, json!({})));
+    assert_eq!(optional::click(e, "list", &[Say::Give]).0, "ok");
+    let (said, asked) = optional::click(e, "post", &[Say::Refuse]);
+    assert!(said.starts_with("denied") && asked == 1, "{said}");
+}
+
+/// 能升的最旧的那一份。
 pub fn old_data() -> tempfile::TempDir {
+    made_by(24)
+}
+
+/// 用这一格式时的代码做的那一份，解开在新的临时目录里。
+fn made_by(format: u32) -> tempfile::TempDir {
+    let (z, secrets): (&[u8], &str) = match format {
+        24 => (
+            include_bytes!("migrate/format-24/ledger.db.z"),
+            include_str!("migrate/format-24/secrets.json"),
+        ),
+        25 => (
+            include_bytes!("migrate/format-25/ledger.db.z"),
+            include_str!("migrate/format-25/secrets.json"),
+        ),
+        _ => panic!("没有这一份"),
+    };
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
-    let z = include_bytes!("migrate/format-24/ledger.db.z");
     let all = miniz_oxide::inflate::decompress_to_vec_zlib(z).unwrap();
     fs::write(data.join("ledger.db"), all).unwrap();
-    let secrets = include_str!("migrate/format-24/secrets.json");
     fs::write(data.join("secrets.json"), secrets).unwrap();
     fs::write(data.join("lock"), "").unwrap();
     root
@@ -320,8 +367,8 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
-/// 升级后应该有的：多三张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
-fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
+/// 从 24 升上来应该有的：多三张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+fn upgraded(before: &Dump) -> Dump {
     let mut after = before.clone();
     let plans = after.get_mut("plans").unwrap();
     let all = plans.len();
@@ -335,10 +382,18 @@ fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<Stri
 
 #[test]
 fn nothing_is_lost() {
-    let root = old_data();
+    nothing_is_lost_from(24, upgraded);
+    // 从 25 升上来，什么都不变
+    nothing_is_lost_from(25, Clone::clone);
+}
+
+type Dump = BTreeMap<String, Vec<String>>;
+
+fn nothing_is_lost_from(from: u32, upgraded: fn(&Dump) -> Dump) {
+    let root = made_by(from);
     let before = dump(&ledger(&root));
     let after = upgraded(&before);
-    assert_eq!(version(&ledger(&root)), 24);
+    assert_eq!(version(&ledger(&root)), from);
     let told = AtomicUsize::new(0);
     let tell = || {
         told.fetch_add(1, Ordering::SeqCst);
@@ -359,11 +414,11 @@ fn nothing_is_lost() {
     c.execute("DELETE FROM records", []).unwrap_err();
 
     // 备份是完整的一份，只有自己能读；换回去就和升级前一样
-    let copy = backups(&root).join("ledger-24.db");
+    let copy = backups(&root).join(format!("ledger-{from}.db"));
     assert_eq!((mode(&backups(&root)), mode(&copy)), (0o700, 0o600));
     assert_eq!(fs::read_dir(backups(&root)).unwrap().count(), 1);
-    assert_eq!((version(&copy), dump(&copy)), (24, before.clone()));
-    let again = old_data();
+    assert_eq!((version(&copy), dump(&copy)), (from, before.clone()));
+    let again = made_by(from);
     fs::copy(&copy, ledger(&again)).unwrap();
     upgrade(&again).unwrap();
     assert_eq!(dump(&ledger(&again)), after);
@@ -415,7 +470,7 @@ fn everything_works_afterwards() {
         panic!()
     };
     assert_eq!(rules.len(), 5);
-    let sends = rules.iter().filter(|r| r.per_day.is_some());
+    let sends = (rules.iter().map(|r| &r.rule)).filter(|r| r.terms.is_some());
     let sends: Vec<_> = sends
         .map(|r| (r.spec.app.as_deref().unwrap(), &r.spec.domains[..]))
         .collect();
@@ -465,6 +520,40 @@ fn everything_works_afterwards() {
     // 没有写限定的应用、那时选的“以后都允许”照旧，不问就能提交
     let d = e.trigger("poster");
     assert!(says(&d).starts_with("sent already_sent "), "{}", says(&d));
+}
+
+/// 格式 25 起有的都照旧：限定、次数、启用前选好的、用到时才要的权限给了的和不给的。那时没有期限，就是一直。
+#[test]
+fn what_was_agreed_since_25_still_holds() {
+    let root = made_by(25);
+    let site = site();
+    (site.pages.lock().unwrap()).insert("/hook".into(), html("收到了"));
+    let e = open(&root, |o| {
+        o.net.test_server = Some(site.addr);
+        can_answer(o);
+    });
+    let look = |app: &str| {
+        let i = e.permissions(app).items;
+        let i = i.into_iter().find(|i| i.key == "net.send:a.example.com");
+        let i = i.unwrap();
+        let a = i.auto.unwrap();
+        assert_eq!(
+            (a.terms.until, a.terms.when, a.expired),
+            (None, None, false)
+        );
+        (i.choice, a.terms.per_day.most)
+    };
+    e.days_pass(40);
+    assert_eq!(look("limited"), (Choice::Allow, Some(5)));
+    assert_eq!(look("chosen"), (Choice::Allow, None));
+    assert_eq!(says(&e.trigger("limited")), "sent");
+    e.finish_pending("chosen");
+    assert_eq!(look("chosen"), (Choice::Allow, None));
+    assert_eq!(says(&e.trigger("chosen")), "sent");
+    assert_eq!(optional::click(&e, "list", &[]), optional::got("ok", 0));
+    let (said, asked) = optional::click(&e, "post", &[]);
+    assert!(said.starts_with("denied") && asked == 0, "{said}");
+    assert!(e.records(RecordType::Unreadable).is_empty());
 }
 
 /// 升级前提交过的，重新运行时认得出来：成功的不再发，不知道的先问；写没写 `once` 都一样。

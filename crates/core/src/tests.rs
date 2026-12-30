@@ -79,6 +79,8 @@ mod pictures;
 mod updates;
 
 mod providers;
+/// 只能读哪些地址，重定向的每一跳也核对。
+mod reading;
 mod remind;
 /// 密钥库和带密钥的请求。
 mod secrets;

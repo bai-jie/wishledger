@@ -33,7 +33,7 @@ use crate::{
     scheduler::shown,
     sends,
     text::clip,
-    types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    types::{ErrorCode, Event, Message, Preview, Reply, RequestError, RequestResult},
     ui,
     uninstall::is_cleared,
 };
@@ -868,7 +868,7 @@ impl Core {
         let Some(spec) = capability::find(capability) else {
             return json!({"status": "interrupted", "note": "对方应用的处理被中断，它自己的操作另有记录"});
         };
-        let approve = |_, _| Ok(());
+        let approve = |_: Preview| Ok(());
         let app = self
             .store
             .record(request_id)
@@ -892,6 +892,7 @@ impl Core {
             sending: None,
             read: &OnceLock::new(),
             picked: None,
+            tapped: false,
             session: None,
             record_data: &|_| Ok(()),
         };

@@ -29,7 +29,7 @@ use crate::{
     news::SYSTEM,
     os_sandbox,
     providers::Selections,
-    sends::StagedSend,
+    sends::{self, StagedSend},
     types::RequestResult,
     updates::Channel,
 };
@@ -367,7 +367,11 @@ pub struct Pending {
     /// 用户确认过的权限摘要
     pub confirmed: Option<String>,
     /// 用户为它选的“自动提交”，启用时才成为开关；放弃它、没有启用成，就什么也没有放开
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "sends::staged"
+    )]
     pub sends: Vec<StagedSend>,
 }
 

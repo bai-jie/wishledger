@@ -14,7 +14,7 @@ use crate::{
     builtin::fs::moved_to,
     capability::{self, FS_ADDED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
-    limits::{self, LimitsNow, SendLimits},
+    limits::{self, LimitSpec, LimitsNow},
     optional::{self, Group, OptionalSpec},
     picking::WHAT,
     secrets::{self, SendAs},
@@ -63,10 +63,10 @@ pub struct Manifest {
     pub ui: Option<UiSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, PermissionSpec>,
-    /// `net.send` 的每一项权限只能提交什么：键写成 "net.send:api.example.com"，由设置决定的写 "net.send:@设置名"。
-    /// 没有写的，提交什么不限
+    /// 一项权限只能做什么：往网站提交的写能提交什么，读取网页的写能读哪些地址。键写成
+    /// "net.send:api.example.com"，由设置决定的写 "net.send:@设置名"。没有写的不限
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub limits: BTreeMap<String, SendLimits>,
+    pub limits: BTreeMap<String, LimitSpec>,
     /// 用到时才问用户要的权限，按功能一组一组写：名字 → 哪几条。没有写进来的，启用时就给
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub optional: BTreeMap<String, OptionalSpec>,
@@ -267,7 +267,7 @@ pub struct ItemNow {
     pub scope: Option<Scope>,
     /// 给人看的范围；没有范围的权限为空
     pub shown: Option<String>,
-    /// 往网站提交的：清单里写了只能提交什么
+    /// 清单里写了只能提交什么、只能读哪些地址
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsNow>,
     /// 用到时才要的：清单的 `optional` 里的哪一组
@@ -279,6 +279,11 @@ impl ItemNow {
     /// 用到时才要的：在一组里，那一组的开关没有打开着。
     pub fn later(&self) -> bool {
         self.group.as_ref().is_some_and(|g| !g.on)
+    }
+
+    /// 只有用户操作时能用：用到时才要的，和清单写了只在操作时提交的。
+    pub(crate) fn needs_tap(&self) -> bool {
+        self.later() || self.limits.as_ref().is_some_and(LimitsNow::needs_tap)
     }
 }
 

@@ -714,7 +714,12 @@ impl Core {
             let (Some(auto), Some(Scope::Domains(sites))) = (&e.auto, &i.scope) else {
                 continue;
             };
-            let Some(mut j) = self.judge_all(self.item_probes(a, i)?)? else {
+            let mut probes = self.item_probes(a, i)?;
+            // 只在用户操作时直接提交的，照他正在操作时看
+            if auto.terms.when.is_some() || i.needs_tap() {
+                probes.iter_mut().for_each(|q| q.tapped = true);
+            }
+            let Some(mut j) = self.judge_all(probes)? else {
                 continue;
             };
             let shown: Vec<_> = sites
@@ -723,7 +728,7 @@ impl Core {
                 .collect();
             let site = shown.join("、");
             // 次数用完了，和提交时的判断一样（`auto_send`）
-            if let (Some(most), Really::Auto | Really::Model) = (auto.per_day.most, j.really)
+            if let (Some(most), Really::Auto | Really::Model) = (auto.terms.per_day.most, j.really)
                 && auto.used >= most
             {
                 j.really = Really::Ask;
@@ -750,7 +755,7 @@ impl Core {
                     key: e.key.clone(),
                     site,
                     auto: auto.clone(),
-                    can_send: e.can_send.clone(),
+                    can_send: e.allows.clone(),
                 },
                 really: j.really,
                 why: j.why,

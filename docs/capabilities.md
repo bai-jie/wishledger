@@ -49,7 +49,7 @@
 
 - 审批的流程见 [design.md](design.md) 的“审批”。
 - `notify`：开着桌面版时弹出系统通知，写明是哪个应用说的，内容只当文字显示；一个应用十分钟最多弹 5 条，重复的不弹。没有桌面版时只打印到常驻进程所在的终端。时间线里都能看到。
-- `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审。正文上限 2 MB，总时长 20 秒。
+- `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审，清单写了只能读哪些地址（`limits`）的也重新核对。正文上限 2 MB，总时长 20 秒。
 - `net.send` 的网址、非公网地址、回复的大小（2 MB）和时间（20 秒）和 `net.get` 一样，但不跟随重定向，网站不能写 `*.`。正文最大 100 KB，`DELETE` 不带正文；请求头只能写 `Accept`、`Notion-Version`、`X-GitHub-Api-Version`、`Api-Version`、`X-Api-Version`、`Stripe-Version`。不知道有没有成功时失败，错误类型是 `uncertain`。做法见 design.md 的“往网站提交内容”。
 - `net.get`、`net.send` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。

@@ -189,6 +189,8 @@ fn a_closed_switch_hides_pictures() {
             choice,
             seen: None,
             per_day: None,
+            lasts: None,
+            only_action: None,
             active: false,
         })
     };
@@ -397,6 +399,8 @@ fn canvases_get_pictures_by_the_same_checks() {
         choice: Choice::Deny,
         seen: None,
         per_day: None,
+        lasts: None,
+        only_action: None,
         active: false,
     });
     let got = take(&e, "m", d, path).unwrap();
