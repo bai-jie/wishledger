@@ -24,7 +24,7 @@ use super::{
 use crate::{
     builtin::{state::Memory, time},
     capability::{self, to_value},
-    examples::{Tried, not_sent, unexpected},
+    examples::{Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
     manifest::{Example, ExampleRequest, ExampleStep, Package, SettingKind, Touch},
     runs::{Context, PastRun},
@@ -213,6 +213,9 @@ impl Stage<'_> {
         }
         let mut left = self.left.lock().unwrap();
         if let Some(r) = listed(&mut left) {
+            if let Some(p) = wrong_answer(capability, &args, &r.reply) {
+                self.problem(p);
+            }
             return r.reply.into_result();
         }
         let p = unexpected(&left, capability, &args);

@@ -357,6 +357,7 @@ type Message = {
   source: string;
 } | {
   kind: "request";
+  type?: undefined;
   capability: string;
   args: JsonValue;
   /** 发出请求的应用 */

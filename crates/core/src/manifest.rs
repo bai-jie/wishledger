@@ -336,7 +336,22 @@ pub struct Touch {
 pub struct ExampleRequest {
     pub capability: String,
     pub args: Value,
+    /// 不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值
+    #[serde(default = "done")]
     pub reply: Reply,
+}
+
+fn done() -> Reply {
+    Reply::Ok(serde_json::json!({}))
+}
+
+/// 两段文字除了 `skip` 的字符以外一样。`:`、`.`、`-` 在时刻和数里要紧，不在可以跳过的里面。
+fn like(a: &serde_json::Value, b: &serde_json::Value, skip: impl Fn(char) -> bool) -> bool {
+    let (Some(a), Some(b)) = (a.as_str(), b.as_str()) else {
+        return a == b;
+    };
+    let rest = |s: &str| s.chars().filter(|c| !skip(*c)).collect::<String>();
+    rest(a) == rest(b)
 }
 
 /// 两个当地时刻（`2026-01-15 08:30`，可以带秒）差不到 10 秒。
@@ -355,20 +370,48 @@ fn close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
 
 impl ExampleRequest {
     /// 列的就是这个请求。提醒的编号不核对：新加的那条键里有随机数，例子里写不出来；
-    /// 时刻差几秒也算对：例子里每走一步，钟就走一秒。
+    /// 时刻差几秒也算对：例子里每走一步，钟就走一秒。通知、提醒里的话不计标点和空格；
+    /// 问模型时怎么要求的不核对：那是代码里写死的一大段，再抄一遍没有意思。
     pub(crate) fn asks(&self, capability: &str, args: &Value) -> bool {
-        let same = |a: &Value, b: &Value| match capability.starts_with("remind.") {
-            true => {
-                let mut a = a.clone();
-                a["id"] = b["id"].clone();
-                if close(&a["at"], &b["at"]) {
-                    a["at"] = b["at"].clone();
-                }
-                a == *b
-            }
-            false => a == b,
+        self.capability == capability && self.like(args) == *args
+    }
+
+    /// 例子里的参数，和 `got` 算作一样的几项换成 `got` 的。
+    pub(crate) fn like(&self, got: &Value) -> Value {
+        let mut a = self.args.clone();
+        let (Some(o), Some(got)) = (a.as_object_mut(), got.as_object()) else {
+            return a;
         };
-        self.capability == capability && same(&self.args, args)
+        let mut take = |k: &str, same: &dyn Fn(&Value, &Value) -> bool| {
+            let none = Value::Null;
+            let (x, y) = (o.get(k).unwrap_or(&none), got.get(k).unwrap_or(&none));
+            if !same(x, y) {
+                return;
+            }
+            match got.get(k) {
+                Some(v) => o.insert(k.into(), v.clone()),
+                None => o.shift_remove(k),
+            };
+        };
+        match self.capability.as_str() {
+            "llm.ask" => {
+                take("instructions", &|_, _| true);
+                take("schema", &|_, _| true);
+                take("content", &|a, b| like(a, b, char::is_whitespace));
+            }
+            "notify" | "remind.set" | "remind.cancel" => {
+                let mark =
+                    |c: char| c.is_whitespace() || "，。、；：！？,;!?·•…—“”\"'（）()".contains(c);
+                take("title", &|a, b| like(a, b, mark));
+                take("body", &|a, b| like(a, b, mark));
+                if self.capability != "notify" {
+                    take("id", &|_, _| true);
+                    take("at", &close);
+                }
+            }
+            _ => {}
+        }
+        a
     }
 }
 

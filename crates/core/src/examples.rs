@@ -70,6 +70,9 @@ impl Host for Mock<'_> {
         let found = left.iter().position(|r| r.asks(capability, &args));
         if let Some(i) = found {
             let r = left.remove(i);
+            if let Some(p) = wrong_answer(capability, &args, &r.reply) {
+                problem(p);
+            }
             if capability == "state.set" && matches!(r.reply, Reply::Ok(_)) {
                 // 之后读到的是新的；太大的例子里就写不下
                 let _ = self.world.lock().unwrap().set(&args);
@@ -100,6 +103,7 @@ pub fn run_examples(
     limits: &Limits,
     stop: Stop,
 ) -> Vec<Tried> {
+    let package = &filled(package);
     let sandbox = SandboxLimits {
         memory: limits.memory,
         message_bytes: limits.message_bytes,
@@ -313,10 +317,82 @@ fn run_example(
     (problems, stopped)
 }
 
+/// 例子里的请求和回复，没有写的几项补上平常的值。
+fn filled(p: &Package) -> Package {
+    let mut p = p.clone();
+    for e in &mut p.examples {
+        let steps = e.steps.iter_mut().flat_map(|s| &mut s.requests);
+        e.requests.iter_mut().chain(steps).for_each(fill);
+    }
+    p
+}
+
+fn fill(r: &mut ExampleRequest) {
+    fn put(v: &mut Value, all: Value) {
+        let (Some(o), Value::Object(all)) = (v.as_object_mut(), all) else {
+            return;
+        };
+        for (k, x) in all {
+            o.entry(k).or_insert(x);
+        }
+    }
+    if r.capability == "llm.ask" {
+        put(&mut r.args, json!({"instructions": "（没有写）"}));
+    }
+    let args = &r.args;
+    let Reply::Ok(v) = &mut r.reply else { return };
+    match r.capability.as_str() {
+        "llm.ask" => {
+            let text = v.get("json").map(Value::to_string).unwrap_or_default();
+            put(
+                v,
+                json!({"text": text, "model": "某个模型", "input_tokens": 50, "output_tokens": 10}),
+            );
+        }
+        "net.get" => put(
+            v,
+            json!({"status": 200, "url": args["url"], "content_type": "text/html", "body": ""}),
+        ),
+        "fs.list" => {
+            put(v, json!({"entries": [], "skipped": 0, "hidden": 0}));
+            for e in v["entries"].as_array_mut().into_iter().flatten() {
+                put(e, json!({"type": "file", "size": 1000, "modified_ms": 0}));
+            }
+        }
+        "fs.move" => put(v, json!({"to": args["to"], "created_dirs": []})),
+        "fs.create" | "fs.append" | "fs.replace" => {
+            put(
+                v,
+                json!({"path": args["path"], "created": r.capability == "fs.create"}),
+            );
+        }
+        "fs.read" => {
+            let lines = v["content"].as_str().map_or(0, |t| t.lines().count());
+            put(v, json!({"total_lines": lines, "encoding": "utf-8"}));
+        }
+        "fs.read_raw" => put(v, json!({"data": "AAEC", "size": 3})),
+        "fs.read_image" => put(
+            v,
+            json!({"data": "AAEC", "width": 1200, "height": 1600, "original_width": 3000, "original_height": 4000}),
+        ),
+        "notify" => put(v, json!({"delivered": true})),
+        _ => {}
+    }
+}
+
+/// 模型的回答不符合代码要求的格式：真的问时会当成失败，不会给出这样的回复。
+pub(crate) fn wrong_answer(capability: &str, args: &Value, reply: &Reply) -> Option<String> {
+    let Reply::Ok(v) = reply else { return None };
+    let schema = args.get("schema").filter(|s| s.is_object())?;
+    let schema = jsonschema::validator_for(schema).ok()?;
+    let e = check_schema(&schema, v.get("json")?, "回复里的 json").err()?;
+    (capability == "llm.ask").then(|| format!("llm.ask：{}（和代码里的 schema 不符）", e.message))
+}
+
 /// 例子里没有这个请求。列了同一种、只是参数不同的，指出差在哪里：参数长时光看原文看不出。
 pub(crate) fn unexpected(left: &[ExampleRequest], capability: &str, args: &Value) -> String {
     let near = (left.iter().filter(|r| r.capability == capability))
-        .map(|r| differences(&r.args, args))
+        .map(|r| differences(&r.like(args), args))
         .min_by_key(Vec::len);
     match near.filter(|d| d.len() <= 3) {
         Some(d) => format!("{DIFFERS}{capability}：{}", d.join("；")),
@@ -388,4 +464,98 @@ fn differences(want: &Value, got: &Value) -> Vec<String> {
     let mut out = vec![];
     walk("", want, got, &mut out);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(capability: &str, args: Value, reply: Option<Value>) -> ExampleRequest {
+        let mut v = json!({"capability": capability, "args": args});
+        if let Some(r) = reply {
+            v["reply"] = r;
+        }
+        let mut r = serde_json::from_value(v).unwrap();
+        fill(&mut r);
+        r
+    }
+
+    #[test]
+    fn what_an_example_leaves_out_is_filled_in() {
+        let url = json!({"url": "https://example.com/"});
+        let file = json!({"path": "~/a.txt", "content": "甲"});
+        for (name, args, ok) in [
+            ("llm.ask", json!({"use": "a"}), json!({"json": {"n": 1}})),
+            ("net.get", url, json!({"body": "甲"})),
+            (
+                "fs.list",
+                json!({"dir": "~/a"}),
+                json!({"entries": [{"name": "a.txt"}]}),
+            ),
+            (
+                "fs.read",
+                json!({"path": "~/a.txt"}),
+                json!({"content": "甲\n乙"}),
+            ),
+            ("fs.read_raw", json!({"path": "~/a.pdf"}), json!({})),
+            ("fs.read_image", json!({"path": "~/a.jpg"}), json!({})),
+            ("fs.move", json!({"from": "~/a", "to": "~/b"}), json!({})),
+            ("fs.create", file.clone(), json!({})),
+            ("fs.append", file.clone(), json!({})),
+            ("fs.replace", file, json!({})),
+            ("notify", json!({"title": "甲", "body": "乙"}), json!({})),
+            ("state.set", json!({"key": "a", "value": 1}), json!({})),
+        ] {
+            let r = request(name, args, Some(json!({"ok": ok})));
+            let Reply::Ok(v) = &r.reply else { panic!() };
+            assert_eq!(
+                format_problems(name, &r.args, Some(v)),
+                Vec::<String>::new()
+            );
+        }
+        // 写了的不改，出错的也不动
+        let r = request(
+            "net.get",
+            json!({"url": "u"}),
+            Some(json!({"ok": {"status": 503}})),
+        );
+        assert!(matches!(&r.reply, Reply::Ok(v) if v["status"] == 503));
+        let error = json!({"error": {"code": "timeout", "message": "慢"}});
+        let r = request("net.get", json!({"url": "u"}), Some(error));
+        assert!(matches!(r.reply, Reply::Error(_)));
+        // 不写回复就是做成了
+        let r = request("notify", json!({"title": "甲", "body": "乙"}), None);
+        assert!(matches!(&r.reply, Reply::Ok(v) if v["delivered"] == true));
+    }
+
+    #[test]
+    fn small_differences_in_words_do_not_count() {
+        let r = request(
+            "notify",
+            json!({"title": "该交房租了", "body": "10.5 元，08:30 前"}),
+            None,
+        );
+        let asks =
+            |title: &str, body: &str| r.asks("notify", &json!({"title": title, "body": body}));
+        assert!(asks("该交房租了！", "10.5 元, 08:30 前。"));
+        assert!(!asks("该交水费了", "10.5 元，08:30 前"));
+        assert!(!asks("该交房租了", "105 元，08:30 前"));
+
+        let r = request("llm.ask", json!({"use": "a", "content": "甲 乙"}), None);
+        let args = |of: &str, content: Value| json!({"use": of, "instructions": "做", "content": content, "schema": {"type": "object"}});
+        assert!(r.asks("llm.ask", &args("a", json!("甲\n乙"))));
+        assert!(!r.asks("llm.ask", &args("b", json!("甲 乙"))));
+        assert!(!r.asks("llm.ask", &args("a", json!("甲，乙"))));
+        let mut more = args("a", json!("甲 乙"));
+        more["images"] = json!(["AAEC"]);
+        assert!(!r.asks("llm.ask", &more));
+    }
+
+    #[test]
+    fn an_answer_the_code_would_never_get_is_told() {
+        let args = json!({"use": "a", "schema": {"type": "object", "required": ["n"]}});
+        let bad = |v: Value| wrong_answer("llm.ask", &args, &Reply::Ok(v));
+        assert!(bad(json!({"json": {"n": 1}})).is_none());
+        assert!(bad(json!({"json": {"m": 1}})).unwrap().contains("schema"));
+    }
 }
