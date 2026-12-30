@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod addresses;
+mod limits;
 
 const KEY: &str = "net.send:a.example.com";
 

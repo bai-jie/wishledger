@@ -10,7 +10,7 @@ import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
 import { tile } from "/icons.js";
-import { contract, perDay } from "/permissions.js";
+import { contract, perDay, whole } from "/permissions.js";
 import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
@@ -251,8 +251,8 @@ function howLong(p, from, changed) {
     run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
       h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
     always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
-      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站，或换了那个密钥里的网址，会重新问。随时能在它的权限里改回“每次问我”。"),
-      notes.length > 0 && list(notes.map((x) => u(x))), times.element),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里改回“每次问我”。"),
+      notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), times.element),
   };
   const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
   const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };

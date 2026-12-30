@@ -173,6 +173,7 @@ pub fn set(
         for o in &e.opens {
             let _ = write!(text, "\n  - {}", esc(o));
         }
+        text += &whole(&e.send_full);
     }
     let text = clean(&text);
     if json || !std::io::stdin().is_terminal() {
@@ -193,6 +194,17 @@ fn name(e: &PermissionEntry) -> String {
     format!("{}{scope}", esc(&e.title))
 }
 
+/// 往网站提交的全文：写死的内容都在里面。
+pub fn whole(full: &str) -> String {
+    match full.is_empty() {
+        true => String::new(),
+        false => {
+            let lines = full.lines().map(|l| format!("\n    {}", esc(l)));
+            format!("\n能提交的全文：{}", lines.collect::<String>())
+        }
+    }
+}
+
 /// 每一条权限：选了什么、为什么不能选、更严的规则，和看约定的命令。
 pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
     if all.is_empty() {
@@ -209,6 +221,9 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
         let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
         if let (Some(a), Choice::Allow) = (&e.auto, e.choice) {
             let _ = writeln!(out, "      {}；已经 {} 次", limit(&a.per_day), a.used);
+        }
+        for s in &e.can_send {
+            let _ = writeln!(out, "      {}", esc(s));
         }
         if before != e.of.permission {
             let _ = writeln!(out, "      {}：{}", esc(&e.of.permission), esc(&e.about));
@@ -374,13 +389,17 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
             key,
             site,
             auto,
+            can_send,
             ..
         } => (
             format!(
-                "{} 往 {} 提交内容，{}",
+                "{} 往 {} 提交内容，{}{}",
                 show::named(name, app),
                 esc(site),
-                limit(&auto.per_day)
+                limit(&auto.per_day),
+                (can_send.iter())
+                    .map(|s| format!("\n    {}", esc(s)))
+                    .collect::<String>()
             ),
             format!("wishledger permissions {app} --set {} ask", quoted(key)),
         ),

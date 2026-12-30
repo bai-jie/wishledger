@@ -10,6 +10,10 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 /** “读取网页：example.com”。 */
 const named = (e) => [u(e.title), e.scope ? ["：", exact(e.scope)] : e.unset ? h("span", { class: "hint" }, "（设置还没有填）") : null];
 
+/** 往网站提交的：能提交什么。写死的内容很长，全文收起来。 */
+export const whole = (text) => text && h("details", { class: "inner" }, h("summary", {}, "看全文"), block(text, { max: 200 }));
+const canSend = (e) => (e.can_send ?? []).map((x) => h("p", { class: "hint" }, u(x)));
+
 const other = (e) => e.other_scope && h("p", { class: "hint" }, "正在用的和待启用的版本里，这一条管的地方不一样，另一处是：", exact(e.other_scope));
 
 /** 不逐条问时，24 小时内最多自动提交几次。`auto` 是现在的；`value()` 是填好的，填得不对就说明并返回 null。 */
@@ -48,7 +52,7 @@ async function set(app, of, choice, e, active = false) {
         h("p", {}, named(e), now ? "。" : ["，现在是“", choices[e.choice][0], `”。${back}以后，它能直接做，不再问你。`]),
         times?.element,
         other(e),
-        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x)))),
+        e.opens?.length > 0 && h("div", { class: "risk" }, h("strong", {}, back === "放回" ? "注意，放回以后可能会" : "注意"), ul(e.opens.map((x) => u(x))), whole(e.send_full)),
       ],
       ok: now ? "保存" : `${back}“允许”`,
       danger: !now && back === "改成",
@@ -108,6 +112,7 @@ function entries(r, changed, active = false) {
           : h("strong", {}, u(e.title)), " ", e.added && tag(["新版本多要的", "new"])),
         e.scope ? h("p", { class: "hint" }, exact(e.scope)) : e.unset && h("p", { class: "hint" }, "（设置还没有填）"),
         first && h("p", { class: "hint" }, u(e.about)),
+        !r.asked_below && (e.send_full || e.choice === "allow") && canSend(e), !r.asked_below && whole(e.send_full),
         !(e.contracts?.length > 0) && e.fixed && h("p", { class: "hint" }, "不能单独关：", u(e.fixed)),
         other(e),
         e.auto && e.choice === "allow" && !r.asked_below && h("p", { class: "hint" }, limit(e.auto.per_day), `；已经 ${e.auto.used} 次。`,
@@ -164,7 +169,7 @@ export function sending(r, changed) {
       type: "radio", name: `sending ${e.key}`, value: choice, checked: (choice === "allow") === auto, onchange: () => save(choice),
     }), h("span", {}, text));
     return h("fieldset", { class: "how-long sending" }, h("legend", {}, "往 ", exact(e.scope.split("（")[0]), " 提交内容"),
-      e.can_send.map((x) => h("p", {}, u(x))),
+      e.can_send.map((x) => h("p", {}, u(x))), whole(e.send_full),
       pick("ask", "每次问我（你不在时会等着，不会发）"),
       pick("allow", "自动提交，不问我"),
       auto && h("div", { class: "risk" }, h("p", {}, "以后的内容不会先给你看，发出去收不回。"), times.element),

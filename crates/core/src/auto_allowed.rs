@@ -111,6 +111,9 @@ pub enum AutoWhat {
         key: String,
         site: String,
         auto: AutoSends,
+        /// 能提交到哪里、提交什么
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        can_send: Vec<String>,
     },
     /// 应用的一条权限，用 `SetPermission` 收紧
     Permission {
@@ -710,6 +713,7 @@ impl Core {
                     key: e.key.clone(),
                     site,
                     auto: auto.clone(),
+                    can_send: e.can_send.clone(),
                 },
                 really: j.really,
                 why: j.why,
@@ -904,7 +908,6 @@ impl Core {
                     outcome,
                     ..rule.spec
                 },
-                None,
                 None,
             )?;
             Ok(true)

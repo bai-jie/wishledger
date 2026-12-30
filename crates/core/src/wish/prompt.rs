@@ -374,6 +374,29 @@ if (r.result !== "preview" && (r.status < 200 || r.status > 299)) throw new Erro
 - 不能发邮件、上传文件，也不能发到内网地址。
 - 例子里回复写全：`{"ok": {"status": 200, "result": "sent", "location": null, "content_type": "application/json", "body": "{}", "incomplete": false}}`。
 
+### 限定：只能提交什么
+
+`net.send` 的每一项权限都要在 `limits` 里写明只能提交什么，超出的一律被拒绝。照真正要发的样子写，用户启用前会看到。
+
+```
+"limits": {"net.send:api.notion.com": {"per_run": 5, "ways": [{
+  "title": "新增一页", "method": "POST", "path": "/v1/pages", "headers": {"Notion-Version": "2022-06-28"},
+  "json": {"parent": {"database_id": {"setting": "database"}},
+    "properties": {"Name": {"title": [{"text": {"content": {"any": "text", "title": "标题", "max": 200}}}]}}}}]}}
+```
+
+- 键是 `net.send:` 加网站；由设置决定的写 `net.send:@设置名`，如 `net.send:@webhook`。
+- `ways` 是几种提交，合乎一种就行；`per_run` 是一次运行最多提交几次。每种写 `title`、`method`、`path`，用到的 `headers`、`query`，和正文（`json`、`form`、`text` 写一个，没有正文就不写）。
+- `path` 里 `{设置名}` 是用户填的，`*` 是会变的一段，如 `/repos/{repo}/issues/*/comments`。整个网址是密钥、或整个网址是一项 url 设置的，不写 `path` 和 `query`。
+- 正文和 `headers`、`query` 里的值：
+  - 普通的值写死，要发的必须一样；
+  - `{"setting": "database"}`：设置里填的，原样发，不能先改写；
+  - `{"any": "text", "title": "标题", "max": 200}`：会变的文字，`max` 是最多几个字，代码里要先 `slice` 到这么长；`"number"` 的 `max` 是最大的数（写了就不能小于 0），`"boolean"` 只写 `title`；
+  - `{"any": ["low", "high"], "title": "等级"}`：只能是这几个之一；
+  - `{"each": 每一项的样子, "max": 20}`：项数会变的数组；项数固定的照样写成数组；
+  - `{"optional": 样子}`：这个字段有时不发。没有它的字段每次都要发。
+- 没写的字段、请求头、参数一律不能发；例子里的提交也要合得上。只写这个应用真要做的，能写死的都写死。
+
 ## 例子
 
 例子用来自动检查代码：给定设置、时间、保存着的数据和事件，列出应用会发出的请求（不计顺序）和给它的回复。
@@ -595,6 +618,21 @@ mod tests {
             "id": "a", "version": 1, "name": "a",
             "settings": after("\"settings\": "),
             "permissions": after("\"permissions\": "),
+            "triggers": [{"event": "manual", "actor": "main"}],
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+
+        // “限定”一节的片段
+        let from = RULES.find("### 限定").unwrap();
+        let rest = &RULES[from..];
+        let rest = &rest[rest.find("\"limits\": ").unwrap() + "\"limits\": ".len()..];
+        let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+        let m = json!({
+            "id": "a", "version": 1, "name": "a",
+            "settings": {"database": {"title": "数据库"}},
+            "permissions": {"net.send": ["api.notion.com"]},
+            "limits": v.next().unwrap().unwrap(),
             "triggers": [{"event": "manual", "actor": "main"}],
         });
         let m: Manifest = serde_json::from_value(m).unwrap();

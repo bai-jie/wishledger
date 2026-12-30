@@ -300,6 +300,7 @@ fn agreed(tx: &Transaction) -> DbResult<BTreeMap<String, Value>> {
             active,
             m["permissions"],
             m["settings"],
+            m["limits"],
             m["provides"],
             package["contracts"]
         ]);

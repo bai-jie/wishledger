@@ -112,6 +112,9 @@ pub struct SendOffer {
     pub auto: AutoSends,
     /// 选“以后都允许”要知道的
     pub notes: Vec<String>,
+    /// 清单写了只能提交什么的，每一种的全文
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub full: String,
     /// 允许过，但次数用完了，所以又问
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<String>,
@@ -772,7 +775,9 @@ impl Core {
             && auto.per_day.most.is_some_and(|n| auto.used >= n);
         Ok(Some(SendOffer {
             site: site_shown(site, Some(&self.secret_specs()?)),
-            batch: sends::BATCH,
+            batch: (touched.iter())
+                .filter_map(|i| i.limits.as_ref()?.per_run)
+                .fold(sends::BATCH, u32::min),
             always: need.rules.is_empty(),
             again: full.then(|| {
                 let n = auto.used;
@@ -780,6 +785,7 @@ impl Core {
             }),
             auto,
             notes: e.opens,
+            full: e.send_full,
         }))
     }
 
@@ -931,10 +937,8 @@ impl Core {
                     CommandError::new(CommandErrorCode::Invalid, "这个请求不能选“以后都允许”")
                 })?;
                 let approver = self.approver();
-                let items: Vec<_> = (approver.touched(&q).iter())
-                    .filter(|i| i.of.permission == capability::SEND)
-                    .map(|i| i.of.clone())
-                    .collect();
+                let mut items = approver.touched(&q);
+                items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
                 self.always_send(&q.app_id, &items, site(&q).unwrap_or_default(), per_day)?;
             }

@@ -2026,6 +2026,84 @@
           ]
         }
       },
+      "limits": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "ways": {
+              "type": "array",
+              "items": {
+                "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "description": "应用怎么叫这件事，如“新增一页”",
+                    "type": "string"
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "POST",
+                      "PUT",
+                      "PATCH",
+                      "DELETE"
+                    ]
+                  },
+                  "path": {
+                    "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "query": {
+                    "description": "网址里的参数",
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "headers": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "json": {
+                    "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                  },
+                  "form": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "additionalProperties": true
+                  },
+                  "text": true
+                },
+                "additionalProperties": false,
+                "required": [
+                  "title",
+                  "method"
+                ]
+              },
+              "description": "几种提交，合乎一种就行"
+            },
+            "per_run": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0,
+              "description": "一次运行最多提交几次"
+            }
+          },
+          "required": [
+            "ways"
+          ],
+          "description": "应用能往这里提交什么。"
+        },
+        "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
+      },
       "llm_uses": {
         "type": "object",
         "additionalProperties": {
@@ -2866,6 +2944,84 @@
                         }
                       ]
                     }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "description": "几种提交，合乎一种就行"
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0,
+                          "description": "一次运行最多提交几次"
+                        }
+                      },
+                      "required": [
+                        "ways"
+                      ],
+                      "description": "应用能往这里提交什么。"
+                    },
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
                   },
                   "llm_uses": {
                     "type": "object",
@@ -3789,6 +3945,84 @@
                         }
                       ]
                     }
+                  },
+                  "limits": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "description": "几种提交，合乎一种就行"
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0,
+                          "description": "一次运行最多提交几次"
+                        }
+                      },
+                      "required": [
+                        "ways"
+                      ],
+                      "description": "应用能往这里提交什么。"
+                    },
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限"
                   },
                   "llm_uses": {
                     "type": "object",
@@ -9353,6 +9587,10 @@
                             "type": "string"
                           }
                         },
+                        "send_full": {
+                          "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                          "type": "string"
+                        },
                         "contracts": {
                           "description": "它能请求哪些能力，约定用 `Contract` 看",
                           "type": "array",
@@ -9953,6 +10191,10 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "send_full": {
+                      "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                      "type": "string"
                     },
                     "contracts": {
                       "description": "它能请求哪些能力，约定用 `Contract` 看",
@@ -11647,6 +11889,95 @@
                       "required": [
                         "most"
                       ]
+                    },
+                    "limits": {
+                      "description": "选“允许”时清单里写的限定；没有写的是空的",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "ways": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "way": {
+                                "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                "type": "object",
+                                "properties": {
+                                  "title": {
+                                    "description": "应用怎么叫这件事，如“新增一页”",
+                                    "type": "string"
+                                  },
+                                  "method": {
+                                    "type": "string",
+                                    "enum": [
+                                      "POST",
+                                      "PUT",
+                                      "PATCH",
+                                      "DELETE"
+                                    ]
+                                  },
+                                  "path": {
+                                    "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "query": {
+                                    "description": "网址里的参数",
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "headers": {
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "json": {
+                                    "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                  },
+                                  "form": {
+                                    "type": [
+                                      "object",
+                                      "null"
+                                    ],
+                                    "additionalProperties": true
+                                  },
+                                  "text": true
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "title",
+                                  "method"
+                                ]
+                              },
+                              "url": {
+                                "description": "正好是用户填的这个网址",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "way"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "ways"
+                      ]
                     }
                   },
                   "required": [
@@ -12671,6 +13002,84 @@
                             ]
                           }
                         }
+                      ]
+                    }
+                  },
+                  "limits": {
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "应用能往这里提交什么。",
+                      "type": "object",
+                      "properties": {
+                        "ways": {
+                          "description": "几种提交，合乎一种就行",
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "description": "一次运行最多提交几次",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "ways"
                       ]
                     }
                   },
@@ -13745,6 +14154,10 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "send_full": {
+                              "description": "清单写了只能提交什么的，每一种的全文：写死的都在里面",
+                              "type": "string"
                             },
                             "contracts": {
                               "description": "它能请求哪些能力，约定用 `Contract` 看",
@@ -18958,6 +19371,10 @@
                         "type": "string"
                       }
                     },
+                    "full": {
+                      "description": "清单写了只能提交什么的，每一种的全文",
+                      "type": "string"
+                    },
                     "again": {
                       "description": "允许过，但次数用完了，所以又问",
                       "type": [
@@ -19621,6 +20038,10 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "full": {
+                          "description": "清单写了只能提交什么的，每一种的全文",
+                          "type": "string"
                         },
                         "again": {
                           "description": "允许过，但次数用完了，所以又问",
@@ -26417,6 +26838,84 @@
                       ]
                     }
                   },
+                  "limits": {
+                    "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                    "type": "object",
+                    "additionalProperties": {
+                      "description": "应用能往这里提交什么。",
+                      "type": "object",
+                      "properties": {
+                        "ways": {
+                          "description": "几种提交，合乎一种就行",
+                          "type": "array",
+                          "items": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          }
+                        },
+                        "per_run": {
+                          "description": "一次运行最多提交几次",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "ways"
+                      ]
+                    }
+                  },
                   "llm_uses": {
                     "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
                     "type": "object",
@@ -27289,6 +27788,95 @@
                   "required": [
                     "most"
                   ]
+                },
+                "limits": {
+                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "ways": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "way": {
+                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                            "type": "object",
+                            "properties": {
+                              "title": {
+                                "description": "应用怎么叫这件事，如“新增一页”",
+                                "type": "string"
+                              },
+                              "method": {
+                                "type": "string",
+                                "enum": [
+                                  "POST",
+                                  "PUT",
+                                  "PATCH",
+                                  "DELETE"
+                                ]
+                              },
+                              "path": {
+                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "query": {
+                                "description": "网址里的参数",
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "headers": {
+                                "type": "object",
+                                "additionalProperties": true
+                              },
+                              "json": {
+                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                              },
+                              "form": {
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "additionalProperties": true
+                              },
+                              "text": true
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "title",
+                              "method"
+                            ]
+                          },
+                          "url": {
+                            "description": "正好是用户填的这个网址",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "way"
+                        ]
+                      }
+                    },
+                    "per_run": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "ways"
+                  ]
                 }
               },
               "required": [
@@ -27450,6 +28038,95 @@
                     "additionalProperties": false,
                     "required": [
                       "most"
+                    ]
+                  },
+                  "limits": {
+                    "description": "选“允许”时清单里写的限定；没有写的是空的",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "ways": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "way": {
+                              "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "description": "应用怎么叫这件事，如“新增一页”",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "enum": [
+                                    "POST",
+                                    "PUT",
+                                    "PATCH",
+                                    "DELETE"
+                                  ]
+                                },
+                                "path": {
+                                  "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "query": {
+                                  "description": "网址里的参数",
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "json": {
+                                  "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                },
+                                "form": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                "text": true
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "method"
+                              ]
+                            },
+                            "url": {
+                              "description": "正好是用户填的这个网址",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "way"
+                          ]
+                        }
+                      },
+                      "per_run": {
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "ways"
                     ]
                   }
                 },
@@ -29678,6 +30355,84 @@
                         ]
                       }
                     },
+                    "limits": {
+                      "description": "`net.send` 的每一项权限只能提交什么：键写成 \"net.send:api.example.com\"，由设置决定的写 \"net.send:@设置名\"。\n没有写的，提交什么不限",
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "应用能往这里提交什么。",
+                        "type": "object",
+                        "properties": {
+                          "ways": {
+                            "description": "几种提交，合乎一种就行",
+                            "type": "array",
+                            "items": {
+                              "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                              "type": "object",
+                              "properties": {
+                                "title": {
+                                  "description": "应用怎么叫这件事，如“新增一页”",
+                                  "type": "string"
+                                },
+                                "method": {
+                                  "type": "string",
+                                  "enum": [
+                                    "POST",
+                                    "PUT",
+                                    "PATCH",
+                                    "DELETE"
+                                  ]
+                                },
+                                "path": {
+                                  "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "query": {
+                                  "description": "网址里的参数",
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "headers": {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                },
+                                "json": {
+                                  "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                },
+                                "form": {
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                "text": true
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "title",
+                                "method"
+                              ]
+                            }
+                          },
+                          "per_run": {
+                            "description": "一次运行最多提交几次",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "ways"
+                        ]
+                      }
+                    },
                     "llm_uses": {
                       "description": "用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型",
                       "type": "object",
@@ -30618,6 +31373,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -30820,6 +31664,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -31196,6 +32047,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -31398,6 +32338,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -31774,6 +32721,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -31976,6 +33012,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -32359,6 +33402,95 @@
                                   "required": [
                                     "most"
                                   ]
+                                },
+                                "limits": {
+                                  "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                  "type": [
+                                    "object",
+                                    "null"
+                                  ],
+                                  "properties": {
+                                    "ways": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "way": {
+                                            "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                            "type": "object",
+                                            "properties": {
+                                              "title": {
+                                                "description": "应用怎么叫这件事，如“新增一页”",
+                                                "type": "string"
+                                              },
+                                              "method": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "POST",
+                                                  "PUT",
+                                                  "PATCH",
+                                                  "DELETE"
+                                                ]
+                                              },
+                                              "path": {
+                                                "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "query": {
+                                                "description": "网址里的参数",
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "headers": {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              },
+                                              "json": {
+                                                "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                              },
+                                              "form": {
+                                                "type": [
+                                                  "object",
+                                                  "null"
+                                                ],
+                                                "additionalProperties": true
+                                              },
+                                              "text": true
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "title",
+                                              "method"
+                                            ]
+                                          },
+                                          "url": {
+                                            "description": "正好是用户填的这个网址",
+                                            "type": [
+                                              "string",
+                                              "null"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "way"
+                                        ]
+                                      }
+                                    },
+                                    "per_run": {
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "ways"
+                                  ]
                                 }
                               },
                               "required": [
@@ -32561,6 +33693,13 @@
                                 "used",
                                 "notice"
                               ]
+                            },
+                            "can_send": {
+                              "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -32948,6 +34087,95 @@
                                         "required": [
                                           "most"
                                         ]
+                                      },
+                                      "limits": {
+                                        "description": "选“允许”时清单里写的限定；没有写的是空的",
+                                        "type": [
+                                          "object",
+                                          "null"
+                                        ],
+                                        "properties": {
+                                          "ways": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "way": {
+                                                  "description": "一种提交，照真正要发的样子写。值里可以写 {\"setting\": 设置名}、{\"any\": …}、{\"each\": …}、{\"optional\": …}",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "title": {
+                                                      "description": "应用怎么叫这件事，如“新增一页”",
+                                                      "type": "string"
+                                                    },
+                                                    "method": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "POST",
+                                                        "PUT",
+                                                        "PATCH",
+                                                        "DELETE"
+                                                      ]
+                                                    },
+                                                    "path": {
+                                                      "description": "如 \"/repos/{repo}/issues/*\"：`{repo}` 是用户填的设置，`*` 是会变的一段。整个网址由一项设置决定时不写",
+                                                      "type": [
+                                                        "string",
+                                                        "null"
+                                                      ]
+                                                    },
+                                                    "query": {
+                                                      "description": "网址里的参数",
+                                                      "type": "object",
+                                                      "additionalProperties": true
+                                                    },
+                                                    "headers": {
+                                                      "type": "object",
+                                                      "additionalProperties": true
+                                                    },
+                                                    "json": {
+                                                      "description": "正文：`json`、`form`、`text` 只写一个，没有正文就都不写"
+                                                    },
+                                                    "form": {
+                                                      "type": [
+                                                        "object",
+                                                        "null"
+                                                      ],
+                                                      "additionalProperties": true
+                                                    },
+                                                    "text": true
+                                                  },
+                                                  "additionalProperties": false,
+                                                  "required": [
+                                                    "title",
+                                                    "method"
+                                                  ]
+                                                },
+                                                "url": {
+                                                  "description": "正好是用户填的这个网址",
+                                                  "type": [
+                                                    "string",
+                                                    "null"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "way"
+                                              ]
+                                            }
+                                          },
+                                          "per_run": {
+                                            "type": [
+                                              "integer",
+                                              "null"
+                                            ],
+                                            "format": "uint32",
+                                            "minimum": 0
+                                          }
+                                        },
+                                        "required": [
+                                          "ways"
+                                        ]
                                       }
                                     },
                                     "required": [
@@ -33150,6 +34378,13 @@
                                       "used",
                                       "notice"
                                     ]
+                                  },
+                                  "can_send": {
+                                    "description": "能提交到哪里、提交什么",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
                                   }
                                 },
                                 "required": [

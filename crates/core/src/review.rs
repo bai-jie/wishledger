@@ -18,6 +18,7 @@ use crate::{
     capability::{self, FS_ADDED},
     contract::changes as contract_changes,
     core::{Core, LoadedApp},
+    limits,
     manifest::{
         Config, IfMissed, ItemNow, Manifest, Package, PermissionSpec, SECRET, Scope, ScopeItem,
         Trigger,
@@ -226,6 +227,7 @@ fn lines(
                 false => format!("{k}（{what}）{}", scope_text(s, home, secrets)),
             }
         })
+        .chain(limits::lines(a))
         .collect();
     let provides = (a.manifest.provides.keys())
         .filter_map(|k| a.contracts.get(k))
@@ -282,6 +284,12 @@ fn digest(a: &LoadedApp, risks: &[String]) -> String {
     }
     if a.manifest.ui.is_some() {
         v["ui"] = json!(true);
+    }
+    let limits: BTreeMap<String, _> = (a.manifest.items(&a.config.settings).into_iter())
+        .filter_map(|i| Some((i.of.to_string(), i.limits?)))
+        .collect();
+    if !limits.is_empty() {
+        v["limits"] = json!(limits);
     }
     // 看哪个文件夹、开没开着，由设置决定
     let watched = |t: &Trigger| t.watches(&a.config.settings);
@@ -802,11 +810,13 @@ impl Core {
                 }
             }
         }
+        let mut sending = vec![];
         if let Some(old) = &old {
             let seen: BTreeSet<String> = (risks(old, &others, self.home()).into_iter())
                 .flat_map(|r| r.ways)
                 .collect();
             ways.retain(|r| r.ways.iter().any(|w| !seen.contains(w)));
+            sending = limits::changed(old, &a, true);
             let uses = &old.manifest.llm_uses;
             let new_use = (new.manifest.llm_uses.iter()).any(|(k, u)| uses.get(k) != Some(u));
             let home = self.home();
@@ -838,6 +848,7 @@ impl Core {
             self.home(),
         );
         let (mut out, _, provides) = lines(&a, &others, self.home(), &secrets);
+        out.extend(sending);
         out.extend(later);
         out.extend(provides.into_iter().map(|p| format!("供别的应用请求 {p}")));
         out.extend(ways.into_iter().map(|r| r.text));
@@ -978,6 +989,7 @@ impl Core {
                         .map(|l| format!("去掉 {l}")),
                 );
             }
+            changes.extend(limits::changed(old, &a, false));
             changes.extend(contract_changes(&old.contracts, &a.contracts));
         }
         let package = self.package_hash(app, config.version);

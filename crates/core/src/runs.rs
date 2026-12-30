@@ -886,6 +886,7 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            in_run: None,
             sending: None,
             read: &OnceLock::new(),
             session: None,

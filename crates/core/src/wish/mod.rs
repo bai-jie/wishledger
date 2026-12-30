@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 use crate::{
     agent::is_system_dir,
     bounds::check_value,
-    capability::{ScopeKind, permission_scope, to_value},
+    capability::{SEND, ScopeKind, permission_scope, to_value},
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_file::Catalog,
     core::{Core, json_column},
@@ -1340,6 +1340,16 @@ fn review_output(p: &Package, base: Option<&Package>) -> Vec<String> {
     // 还会定时运行的，界面多半只是看结果和“现在运行”，由系统自动试（examples.rs）
     if m.ui.is_some() && m.triggers.is_empty() && !p.examples.iter().any(acts) {
         out.push("只有界面的应用，至少要有一个例子写 steps，在界面上做一次操作".into());
+    }
+    let items = m.items(&m.default_settings());
+    for i in items
+        .iter()
+        .filter(|i| i.of.permission == SEND && i.limits.is_none())
+    {
+        out.push(format!(
+            "limits 里要写明 \"{}\" 只能提交什么：照真正要发的样子写 ways，和 per_run",
+            i.of
+        ));
     }
     for (key, spec) in &m.permissions {
         let (Some(ScopeKind::Folders), PermissionSpec::Scope(items)) =

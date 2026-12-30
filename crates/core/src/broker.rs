@@ -580,6 +580,7 @@ impl Core {
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            in_run: step.asked.map(|a| &a.sends),
             sending: step.sending.get(),
             read: &step.read,
             session: step.session,
@@ -1020,8 +1021,14 @@ impl Core {
         };
         // 是哪件事在预演时就定了
         if step.capability == capability::SEND {
-            let key = item.preview.check["key"].as_str().unwrap_or_default();
-            let s = self.sent_before(app.id(), key.into()).map_err(internal)?;
+            let was = |k: &str| {
+                item.preview.check[k]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            let s = self.sent_before(app.id(), was("key"), was("origin"));
+            let s = s.map_err(internal)?;
             step.sending.get_or_init(|| s);
         }
         let now = self.preview(&step, &handler, None);

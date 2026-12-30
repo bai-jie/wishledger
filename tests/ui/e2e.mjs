@@ -1522,7 +1522,9 @@ async function webhooks() {
   await shot("网址是密钥-先问还是自动", { only: ["", "-手机"] });
   await page.click(pick("allow"));
   await see("以后的内容不会先给你看，发出去收不回。");
-  await see("就这一个地址，提交什么不限");
+  await see("就这一个地址，而且只能提交下面这样的，别的一律拒绝。");
+  await see("每次变的：“消息”（最多 50 字）");
+  await see("一次运行最多 1 次。");
   const times = await page.waitForSelector(".sending input[name=per-day]");
   await times.evaluate((e) => { e.value = ""; });
   await times.type("1");
@@ -1540,6 +1542,10 @@ async function webhooks() {
   await go("#/timeline?app=webhook");
   await see("往网站提交内容");
   await hidden("动态");
+  await go("#/auto");
+  await click("能提交什么");
+  await see("它叫这件事“发一条消息”");
+  await hidden("自动同意");
 
   // 换了网址：又问
   await go("#/resources/secrets");
@@ -1572,7 +1578,15 @@ async function webhooks() {
   await click("告诉大家", "#main");
   const says = await until("弹出来问", () => page.$eval("dialog.asking[open]", (e) => e.innerText).catch(() => null));
   for (const t of ["因为你刚点了“告诉大家”", "开播提醒", "hooks.example.com", "整个网址都是密钥，名字是", "开播了"]) assert.ok(says.includes(t), `弹出来的没有写：${t}\n${says}`);
+  // 选“以后都允许”前看得到限定的全文
+  const choose = (v) => page.click(`dialog.asking .how-long input[value=${v}]`);
+  await choose("always");
+  await click("看全文", "dialog.asking");
+  const full = await page.$eval("dialog.asking .risk", (e) => e.innerText);
+  for (const t of ["发一条消息", "最多 50 字", '"content"']) assert.ok(full.includes(t), `限定里没有写：${t}\n${full}`);
   await hidden("弹出来的");
+  await shot("网址是密钥-原处批准-限定", { only: ["", "-手机"] });
+  await choose("once");
   await shot("网址是密钥-原处批准", { only: ["", "-手机"] });
   assert.equal((await got()).length, 3, "没批准不能发");
   await until("可以点了", () => page.$eval("dialog.asking .approve", (e) => !e.disabled));

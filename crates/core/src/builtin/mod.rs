@@ -31,7 +31,7 @@ use crate::{
     core::{Core, LoadedApp},
     progress::Chat,
     sandbox::Stop,
-    sends::Sending,
+    sends::{InRun, Sending},
     text::clip,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
 };
@@ -77,6 +77,8 @@ pub struct Cx<'a> {
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
+    /// 这次运行里往网站提交的情况；执行计划时没有
+    pub(crate) in_run: Option<&'a InRun>,
     /// 往网站提交时：是哪件事，以前提交过没有
     pub(crate) sending: Option<&'a Sending>,
     /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用

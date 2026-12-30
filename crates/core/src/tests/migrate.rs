@@ -12,7 +12,7 @@ use super::{
 };
 use crate::{
     approver::{ASK_USER, Choice},
-    command::AppStatus::{Disabled, Enabled},
+    command::AppStatus::{Disabled, Enabled, NotEnabledYet},
     ledger::{FORMAT_VERSION, Store},
     secrets::SecretValue,
 };
@@ -181,6 +181,15 @@ fn lived_in() -> Env {
         act(&e, "notes", "set", data, json!({})).unwrap();
     }
 
+    // 预演好了，还没有确认
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com"], "state": true}});
+    let body = "await net.send({ url: 'http://a.example.com/hook', method: 'POST', text: '草稿' });
+        await state.set({ key: 'sent', value: true });";
+    e.install(package("draft", 1, m, &actor(body)));
+    e.confirm_permissions("draft");
+    assert_eq!(e.preview("draft").items.len(), 2);
+
     // 停用的、出错停下来的、卸载了的
     e.enable(package("off", 1, json!({}), &actor("return '好';")));
     e.run(Command::Disable { app: "off".into() });
@@ -311,10 +320,22 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
+/// 升级后应该有的：多一张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
+    let mut after = before.clone();
+    let plans = after.get_mut("plans").unwrap();
+    let all = plans.len();
+    plans.retain(|p| !p.contains("'ready'"));
+    assert_eq!(plans.len(), all - 1);
+    after.insert("run_sends".into(), vec![]);
+    after
+}
+
 #[test]
 fn nothing_is_lost() {
     let root = old_data();
     let before = dump(&ledger(&root));
+    let after = upgraded(&before);
     assert_eq!(version(&ledger(&root)), 24);
     let told = AtomicUsize::new(0);
     let tell = || {
@@ -322,7 +343,7 @@ fn nothing_is_lost() {
     };
     drop(Store::open(&ledger(&root), &tell).unwrap());
     assert_eq!(version(&ledger(&root)), FORMAT_VERSION);
-    assert_eq!(dump(&ledger(&root)), before);
+    assert_eq!(dump(&ledger(&root)), after);
     let fresh = tempfile::tempdir().unwrap();
     let new = fresh.path().join("ledger.db");
     drop(Store::open(&new, &tell).unwrap());
@@ -343,7 +364,7 @@ fn nothing_is_lost() {
     let again = old_data();
     fs::copy(&copy, ledger(&again)).unwrap();
     upgrade(&again).unwrap();
-    assert_eq!(dump(&ledger(&again)), before);
+    assert_eq!(dump(&ledger(&again)), after);
 }
 
 #[test]
@@ -351,7 +372,9 @@ fn everything_works_afterwards() {
     let root = old_data();
     let site = site();
     let page = "网页";
-    (site.pages.lock().unwrap()).insert("/page".into(), html(page));
+    for path in ["/page", "/hook"] {
+        (site.pages.lock().unwrap()).insert(path.into(), html(page));
+    }
     let e = open(&root, |o| o.net.test_server = Some(site.addr));
     let Response::Apps(apps) = e.run(Command::Apps {}) else {
         panic!()
@@ -360,6 +383,7 @@ fn everything_works_afterwards() {
     assert_eq!(
         shown,
         [
+            ("draft", NotEnabledYet),
             ("echo", Enabled),
             ("mover", Enabled),
             ("notes", Enabled),
@@ -369,6 +393,21 @@ fn everything_works_afterwards() {
         ]
     );
     assert_eq!(e.app("tidy").next_step, Some(NextStep::Preview));
+    // 升级前预演好的提交：旧计划执行不了，什么也没发，重新预演后照常
+    assert_eq!(e.app("draft").next_step, Some(NextStep::Preview));
+    let old = rusqlite::Connection::open(backups(&root).join("ledger-24.db")).unwrap();
+    let sql = "SELECT id FROM plans WHERE status = 'ready'";
+    let plan = old.query_row(sql, [], |r| r.get(0)).unwrap();
+    let r = e.sys().execute(Command::ConfirmPlan { plan });
+    assert_eq!(r.unwrap_err().code, CommandErrorCode::NotFound);
+    let hits = || {
+        let raw = site.raw.lock().unwrap();
+        raw.iter().filter(|r| r.contains("草稿")).count()
+    };
+    assert_eq!((hits(), e.app("draft").status), (0, NotEnabledYet));
+    let r = e.confirm(e.preview("draft").id);
+    assert_eq!((r.done.len(), r.skipped.len(), r.enabled), (2, 0, true));
+    assert_eq!(hits(), 1);
     assert_eq!(e.app("notes").reminders.unwrap().count, 2);
     let Response::Rules(rules) = e.run(Command::Rules {}) else {
         panic!()
@@ -407,11 +446,19 @@ fn everything_works_afterwards() {
     assert_eq!(d.entry.error, None);
     assert_eq!(says(&d), "整理了 0 个");
     let sent = site.raw.lock().unwrap();
-    assert!(!sent.iter().any(|r| r.contains("/hook")), "{sent:?}");
+    assert!(
+        !sent
+            .iter()
+            .any(|r| r.contains("/hook") && !r.contains("草稿")),
+        "{sent:?}"
+    );
     drop(sent);
     e.clock.fetch_add(7_200_000, Ordering::SeqCst);
     e.sys().tick().unwrap();
     assert_eq!(e.note_titles(), ["吃药", "吃药"]);
+    // 没有写限定的应用、那时选的“以后都允许”照旧，不问就能提交
+    let d = e.trigger("poster");
+    assert!(says(&d).starts_with("sent already_sent "), "{}", says(&d));
 }
 
 /// 升级前提交过的，重新运行时认得出来：成功的不再发，不知道的先问；写没写 `once` 都一样。
@@ -440,8 +487,13 @@ fn submissions_are_remembered() {
             let t = s.spawn(|| super::unanswered::rerun(&e, &x, true));
             while !t.is_finished() {
                 for p in pending(&e) {
-                    assert!(p.summary.contains("不知道有没有成功"), "{}", p.summary);
-                    assert_eq!(hits("/gone"), if allow { asked } else { 0 });
+                    // 那时没等到答复的，现在多核对两样，和那次不算完全相同：再问一次，不会不问就发
+                    if p.summary.contains("/two") {
+                        assert_eq!(hits("/two"), 0);
+                    } else {
+                        assert!(p.summary.contains("不知道有没有成功"), "{}", p.summary);
+                        assert_eq!(hits("/gone"), if allow { asked } else { 0 });
+                    }
                     asked += 1;
                     e.run(Command::Answer {
                         id: p.id,
@@ -456,11 +508,17 @@ fn submissions_are_remembered() {
             }
             t.join().unwrap()
         });
-        let gone = if allow { "sent sent" } else { "denied denied" };
-        assert_eq!(says(&d), format!("already_sent already_sent {gone} sent"));
-        assert_eq!(asked, 2);
-        assert_eq!((hits("/hook"), hits("/two")), (0, 1));
-        assert_eq!(hits("/gone"), if allow { 2 } else { 0 });
+        let rest = if allow {
+            "sent sent sent"
+        } else {
+            "denied denied denied"
+        };
+        assert_eq!(says(&d), format!("already_sent already_sent {rest}"));
+        assert_eq!((asked, hits("/hook")), (3, 0));
+        assert_eq!(
+            (hits("/gone"), hits("/two")),
+            if allow { (2, 1) } else { (0, 0) }
+        );
     }
 }
 
@@ -474,10 +532,12 @@ fn stops_anywhere_without_harm() {
         let done = point == "committed";
         let now = if done { FORMAT_VERSION } else { 24 };
         assert_eq!(version(&ledger(&root)), now, "{point}");
-        assert_eq!(dump(&ledger(&root)), before, "{point}");
+        let after = upgraded(&before);
+        let want = if done { &after } else { &before };
+        assert_eq!(dump(&ledger(&root)), *want, "{point}");
         upgrade(&root).unwrap();
         assert_eq!(version(&ledger(&root)), FORMAT_VERSION);
-        assert_eq!(dump(&ledger(&root)), before, "{point}");
+        assert_eq!(dump(&ledger(&root)), after, "{point}");
         let left: Vec<_> = (fs::read_dir(backups(&root)).unwrap().flatten())
             .map(|f| f.file_name())
             .collect();

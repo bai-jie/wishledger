@@ -14,6 +14,7 @@ use crate::{
     builtin::fs::moved_to,
     capability::{self, FS_ADDED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
+    limits::{self, LimitsNow, SendLimits},
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -60,6 +61,10 @@ pub struct Manifest {
     pub ui: Option<UiSpec>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub permissions: BTreeMap<String, PermissionSpec>,
+    /// `net.send` 的每一项权限只能提交什么：键写成 "net.send:api.example.com"，由设置决定的写 "net.send:@设置名"。
+    /// 没有写的，提交什么不限
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub limits: BTreeMap<String, SendLimits>,
     /// 用模型做哪几种事：名字 → 说明。用户可以给每种选不同的模型
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub llm_uses: BTreeMap<String, LlmUseSpec>,
@@ -234,6 +239,9 @@ pub struct ItemNow {
     pub scope: Option<Scope>,
     /// 给人看的范围；没有范围的权限为空
     pub shown: Option<String>,
+    /// 往网站提交的：清单里写了只能提交什么
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limits: Option<LimitsNow>,
 }
 
 /// 应用实现的一种能力。格式和说明在应用包的约定里。
@@ -881,6 +889,7 @@ impl Manifest {
                 }
             }
         }
+        limits::check(self)?;
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
@@ -1066,7 +1075,13 @@ impl Manifest {
                 item,
             };
             if !out.iter().any(|i| i.of == of) {
-                out.push(ItemNow { of, scope, shown });
+                let limits = self.limits.get(&of.to_string());
+                out.push(ItemNow {
+                    limits: limits.map(|l| l.now(&of, settings)),
+                    of,
+                    scope,
+                    shown,
+                });
             }
         };
         for (key, spec) in &self.permissions {
