@@ -8,7 +8,7 @@
 5. `docs/capabilities.md`：具体的 actor、能力和事件类型
 6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
 7. 做能力的约定、按需装的应用、权限开关时：`docs/capability-contracts.md`（第 1～5 步已实现；用户同意先按它试试）
-8. 改权限的范围、启用时或用到时怎么给权限时：`docs/grants.md`（限定已实现，其余是设计）
+8. 改权限的范围、启用时或用到时怎么给权限时：`docs/grants.md`（限定、可选权限已实现，其余是设计）
 9. 改界面时：`docs/interaction.md`（怎么动、怎么分层、什么放卡片）
 10. 做 Android 相关的，或写 `cfg(target_os = "linux")` 时：`docs/android.md`
 
@@ -52,6 +52,7 @@
 ## 代码在哪：权限、审批、约定、密钥
 
 - 权限开关：`switches.rs`。
+- 可选权限（清单的 `optional`）：`optional.rs`（格式、存下来的、更新时），能不能用在 `approver.rs` 的 `closed`，问在 `broker.rs` 的 `ask_optional` 和 `asking.rs`。只有 broker 查过是用户刚点的，才把 `tapped` 填成真；别处编请求一律填假（“自动同意”那一页除外，它只看不做）。
 - 审批：`approver.rs`（查规则）、`asking.rs`（询问和待批准）、`unanswered.rs`（没等到答复的，重新运行）、`llm.rs`（含外部命令）。
 - 自动同意：`auto_allowed.rs`，网页在 `auto.js`。新加一种不问用户就会做的办法，要在这里列出来，并在 `tests/auto_allowed.rs` 里加上。
 - 看约定：`contract.rs`，由 `capability.rs` 的定义拼出来。两样的网页都在 `permissions.js`。
