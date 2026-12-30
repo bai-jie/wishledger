@@ -247,6 +247,14 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 .then_some(())
                 .ok_or("手机的状态有 maker、failure 和七个是否".into());
         }
+        // 没有就是空的
+        "phone_wallpaper" => {
+            let ok = data.as_object().is_some_and(|o| {
+                o.iter()
+                    .all(|(k, v)| k == "color" && v.as_str().is_some_and(|c| c.starts_with('#')))
+            });
+            return ok.then_some(()).ok_or("壁纸的颜色只有 color".into());
+        }
         // `Web::status` 里拼出来的
         "samples" => {
             let ok = data.as_array().is_some_and(|a| {
