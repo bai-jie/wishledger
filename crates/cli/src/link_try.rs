@@ -13,7 +13,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr},
+    net::Shutdown,
     path::{Component, Path, PathBuf},
     str::FromStr,
     sync::Arc,
@@ -27,15 +27,22 @@ use wishledger_core::{
     helper::Helper,
     link::{
         ask::{Answer, Answers, LARGEST, Peer},
-        certificate::CertificateSeed,
         code::Code,
-        control::{Known, NetworkSeed},
+        control::NetworkSeed,
         listen::listen,
         network::{Address, Helping, Network, NetworkKey, Relay},
         pair::{self, Card, Knock},
         process::{Process, Setup},
-        relay::{self, RelayProcess},
         secure::{self, DeviceKey, Identity},
+    },
+};
+#[cfg(not(target_os = "android"))]
+use {
+    std::net::{IpAddr, Ipv4Addr, SocketAddr},
+    wishledger_core::link::{
+        certificate::CertificateSeed,
+        control::Known,
+        relay::{self, RelayProcess},
     },
 };
 
