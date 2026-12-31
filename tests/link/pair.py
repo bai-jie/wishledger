@@ -18,7 +18,12 @@ def ask(at, **command):
     return answer["ok"]["data"]
 
 
+def known(at):
+    return {d["key"] for d in ask(at, command="devices")["devices"]}
+
+
 one, other, name = (*sys.argv[1:], "笔记本")[:3]
+before = known(one)
 code = ask(other, command="start_pairing")["code"]
 joining = threading.Thread(target=ask, daemon=True, args=(one,), kwargs={"command": "join_device", "code": code, "mine": True})
 joining.start()
@@ -31,4 +36,4 @@ else:
     sys.exit(f"没有等到来配对的：{now}")
 ask(other, command="accept_pairing", device=now["guest"]["key"], name=name, mine=True, rights="approve")
 joining.join()
-print(ask(one, command="devices")["devices"][0]["key"])
+print(*known(one) - before)

@@ -7,7 +7,7 @@ apart=(unshare --user --map-root-user --net --mount --pid --fork --mount-proc)
 if [ "$1" != --inside ]; then
   program=$(realpath "$1")
   shift
-  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard
+  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard whole wholehard
   for tool in ip iptables nsenter unshare; do
     command -v $tool >/dev/null || { echo "跳过：没有 $tool"; exit 0; }
   done
@@ -74,7 +74,7 @@ if [[ ! " ${home[*]} " == *" $kind "* ]]; then
     at "$router" sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
     # 有的路由器每连一个地方换一个端口，打不了洞
     each=
-    [[ $router == router-b && $kind =~ ^(hard|removed|flood|realhard)$ ]] && each=--random-fully
+    [[ $router == router-b && $kind =~ ^(hard|removed|flood|realhard|wholehard)$ ]] && each=--random-fully
     at "$router" iptables -t nat -A POSTROUTING -o wan -j MASQUERADE $each
     for chain in INPUT FORWARD; do
       at "$router" iptables -A $chain -i wan -m conntrack --ctstate NEW,INVALID -j DROP
@@ -100,7 +100,7 @@ if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   at vps iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   for p in $protocols; do at vps iptables -A INPUT -p "$p" --dport 7443 -j ACCEPT; done
 fi
-if [[ ! " ${home[*]} apart real realhard " == *" $kind "* ]]; then
+if [[ ! " ${home[*]} apart real realhard whole wholehard " == *" $kind "* ]]; then
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
@@ -121,7 +121,7 @@ used() {
   echo "$1：中转占 $((kb / 1024)) MB 内存，用了 $((ticks * 1000 / $(getconf CLK_TCK))) 毫秒 CPU"
 }
 
-if [[ $kind == real* ]]; then
+if [[ $kind == real* || $kind == whole* ]]; then
   # 三台真的常驻进程：打开帮忙连接，各自和它配对，那两台再互相配对
   here=$(dirname "$0")
   on() { local d=$1; shift; "$program" --home "$log/$d/home" --data-dir "$log/$d/data" "$@"; }
@@ -152,7 +152,27 @@ if [[ $kind == real* ]]; then
   python3 -I "$here/pair.py" "$log/phone" "$log/vps" phone || exit 1
   python3 -I "$here/pair.py" "$log/computer" "$log/vps" computer || exit 1
   until_seen vps '连着 2 台' relay status
-  python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone || exit 1
+  other=$(python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone) || exit 1
+  if [[ $kind == whole* ]]; then
+    # 配对以后的全走一遍：打开、批准、移除
+    mkdir "$log/computer/home/proj"
+    {
+      echo '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}'
+      echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"cmd_run","arguments":{"command":"true"}}}'
+      sleep 60
+    } | on computer mcp "$log/computer/home/proj" >"$log/agent" 2>&1 &
+    url=$(on phone ui --no-open | grep -o 'http://[^ ]*')
+    relayed=false
+    [ "$kind" = wholehard ] && relayed=true
+    at phone python3 -I "$here/whole.py" "$url" "$other" $relayed \
+      "$program" --home "$log/computer/home" --data-dir "$log/computer/data" devices remove phone || { tail "$log"/*.log "$log/agent"; exit 1; }
+    # 账本里写着是哪一台批准的
+    run=$(on computer --json timeline | sed -n 's/.*"run_id": \([0-9]*\).*/\1/p' | head -n 1)
+    on computer --json run "$run" | grep -A5 '"answered_on": {' | grep '"name": "phone"' || { on computer --json run "$run"; exit 1; }
+    grep '"id":1' "$log/agent" || { echo "批准了却没有答复"; cat "$log/agent"; exit 1; }
+    until_seen phone '"is": ?"(down|refused)"' --json devices
+    exit 0
+  fi
   up='"relayed": ?false'
   if [ "$kind" = realhard ]; then
     # 打不了洞，一直中转；帮忙的那台重新启动以后，两台自己又连上

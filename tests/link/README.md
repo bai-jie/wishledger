@@ -6,7 +6,7 @@
 |---|---|
 | 安全层、一问一答、网络进程崩了或说胡话、关起来以后还能做什么 | `cargo test -p wishledger-core --lib link::` |
 | 真的 iroh，两头在本机：连通、同时收发、崩溃后恢复、经过的字节里没有原文 | `cargo test -p wishledger --test link` |
-| 模拟的几种网络 | `tests/link/run.sh target/debug/wishledger`，约一分钟；后面写名字就只跑那几种 |
+| 模拟的几种网络 | `tests/link/run.sh target/debug/wishledger`，一两分钟；后面写名字就只跑那几种 |
 | 来回要 0.2 秒时，打开另一台的首页要多久 | `tests/link/open.sh target/debug/wishledger`，约 10 秒；第二个参数是那一台的程序，可以给另一个版本 |
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
@@ -35,6 +35,7 @@
 - `flood`：100 个地址一起猛连（`flood.py`：不说话的、说一半的、说胡话的、连上就走的，加上 UDP），认得的照样能重新连上。
 
 - `real`：三台真的常驻进程，走一遍用户的做法：公网上的那台 `relay on`，另外两台各自和它配对，再互相配对。`realhard` 同样，但打不了洞：一直中转，帮忙的那台重新启动后自己又连上，移除的马上断开。
+- `whole`：接着走完剩下的：打开另一台的页面，在那里批准它的一个请求，那一台移除这一台后马上进不去。`wholehard` 同样，但一直中转。
 
 要 Linux、`iproute2`、`iptables`，还要允许普通用户建 namespace。缺了哪样，或没有权限（如有的 CI），就说明原因、跳过，不算失败。
 
