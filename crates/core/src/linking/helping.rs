@@ -30,10 +30,11 @@ use crate::{
     link::{
         ask::Answer,
         certificate::CertificateSeed,
+        code::Code,
         control::{Known, NetworkSeed},
         network::{CertificateSum, NetworkKey, Relay},
         process::Setup,
-        relay::{self, RelayProcess},
+        relay::{self, Pass, RelayProcess},
     },
 };
 
@@ -51,6 +52,8 @@ const SETTLE: Duration = Duration::from_secs(2);
 const NOTE: Duration = Duration::from_secs(60);
 const DAYS: i64 = 30;
 const DAY: i64 = 86_400_000;
+/// 配对好了以后，等那台说它帮忙连接，最多等多久。
+const TOLD: Duration = Duration::from_secs(60);
 /// 域名最长多少（RFC 1035）。
 const NAME: usize = 253;
 
@@ -80,6 +83,9 @@ pub struct HelpingNow {
     pub running: bool,
     /// 为什么用不了
     pub trouble: Option<String>,
+    /// 哪几台“我的设备”在帮这一台
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub helpers: Vec<String>,
     /// 经中转连着这一台的设备叫什么
     pub connected: Vec<String>,
     /// 今天、最近 30 天转了多少字节
@@ -98,6 +104,8 @@ pub(crate) struct Helping(Mutex<State>);
 struct State {
     relay: Option<(HelpingAt, Arc<RelayProcess>)>,
     own: Option<NetworkKey>,
+    /// 从外面看这一台在哪里，打开时查到的
+    outside: Vec<SocketAddr>,
     /// 中转没有开起来的原因
     trouble: Option<String>,
     /// 上次给两个进程的名单
@@ -113,6 +121,18 @@ struct State {
     closed: Option<u16>,
     /// 上面两样什么时候再试
     tried: Option<Instant>,
+    /// 正在和一台帮忙连接的设备配对，它还没有说过自己帮忙：先照配对码里写的用
+    borrowed: Option<Borrowed>,
+    /// 上次给中转的临时口令，和到什么时候
+    passed: Option<(String, Instant)>,
+}
+
+#[derive(Clone)]
+struct Borrowed {
+    relay: Relay,
+    word: String,
+    /// 配对好了，等到这时还没有听到它说就不用了
+    until: Option<Instant>,
 }
 
 impl Helping {
@@ -120,15 +140,22 @@ impl Helping {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 该重新打开网络了。配对到一半时不打断。
+    /// 该重新打开网络了。配对到一半时不打断，除非就是为了它。
     pub(super) fn due(&self, pairing: bool) -> bool {
-        let at = self.state().changed;
-        !pairing && at.is_some_and(|t| t.elapsed() >= SETTLE)
+        let s = self.state();
+        let now = s.changed.is_some_and(|t| t.elapsed() >= SETTLE);
+        now && (!pairing || s.borrowed.as_ref().is_some_and(|b| b.until.is_none()))
     }
 
     /// 正在重新打开，不用再催。
     pub(super) fn reopened(&self) {
         self.state().changed = None;
+    }
+
+    /// 等着重新打开。
+    #[cfg(test)]
+    pub(super) fn changes(&self) -> bool {
+        self.state().changed.is_some()
     }
 
     fn reopen(&self, soon: bool) {
@@ -203,7 +230,7 @@ fn wait_free<T>(mut open: impl FnMut() -> std::io::Result<T>) -> std::io::Result
 fn busy(kind: &str, port: u16, e: &std::io::Error) -> String {
     match e.kind() {
         std::io::ErrorKind::AddrInUse => {
-            format!("{kind} 端口 {port} 已经被别的程序占用，换一个：加上 --port")
+            format!("{kind} 端口 {port} 已经被别的程序占用，换一个端口")
         }
         std::io::ErrorKind::PermissionDenied => {
             format!("{kind} 端口 {port} 不让用：1024 以下的要管理员，换一个大一些的")
@@ -226,6 +253,10 @@ impl Core {
     /// 要打开网络了：用得着哪几台帮忙，自己要不要帮忙。自己的中转也在这里开。
     pub(super) fn set_up_helping(&self, setup: &mut Setup) -> DbResult<()> {
         let mut missing = vec![];
+        let borrowed = self.linking.helping.state().borrowed.clone();
+        let mut word = borrowed
+            .as_ref()
+            .map(|b| (b.relay.certificate, b.word.clone()));
         for (key, offer) in self.offers()? {
             // 域名现在指向哪里，每次打开网络都重新问
             if let Some(at) = resolve(&offer.address, offer.port).first() {
@@ -233,13 +264,21 @@ impl Core {
                     at: *at,
                     certificate: offer.certificate,
                 };
+                let pass = word.take_if(|(c, _)| *c == offer.certificate);
                 setup.relays.push(crate::link::network::Helping {
                     host: Some(key),
-                    ..relay.into()
+                    pass: pass.map(|(_, word)| word),
+                    relay,
                 });
             } else {
                 missing.push((offer.address, offer.port));
             }
+        }
+        if let (Some(b), Some((_, pass))) = (borrowed, word) {
+            setup.relays.push(crate::link::network::Helping {
+                pass: Some(pass),
+                ..b.relay.into()
+            });
         }
         let own = self.config::<HelpingAt>(HELPING)?;
         if own.is_none() {
@@ -262,6 +301,7 @@ impl Core {
         {
             let mut s = self.linking.helping.state();
             (s.own, s.sent) = (own, None);
+            s.outside.clone_from(&setup.outside);
             s.trouble = started.err();
             s.closed = s.trouble.is_some().then_some(at.port);
             if setup.outside.is_empty() {
@@ -277,6 +317,7 @@ impl Core {
 
     /// 上次有域名找不到、端口打不开的，隔一阵在后台再试；有一样好了就重新打开网络。
     pub(super) fn retry_helping(&self) {
+        self.drop_borrowed();
         let (missing, closed) = {
             let mut s = self.linking.helping.state();
             let nothing = s.missing.is_empty() && s.closed.is_none();
@@ -310,7 +351,10 @@ impl Core {
                 let helper = self.options.helper.clone().ok_or("找不到自己的程序")?;
                 let seed = certificate(&setup.key);
                 let r = RelayProcess::start(relay::Setup::new(helper, seed, sockets))?;
-                self.linking.helping.state().counted = 0;
+                {
+                    let mut s = self.linking.helping.state();
+                    (s.counted, s.passed) = (0, None);
+                }
                 Arc::new(r)
             }
         };
@@ -324,8 +368,97 @@ impl Core {
     /// 停下中转。直连着的不受影响。
     pub(super) fn stop_helping_now(&self) {
         let _ = self.note_traffic(true);
-        let old = std::mem::take(&mut *self.linking.helping.state());
-        drop(old);
+        let relay = {
+            let mut s = self.linking.helping.state();
+            (s.own, s.trouble, s.sent, s.closed, s.passed) = Default::default();
+            s.outside.clear();
+            s.relay.take()
+        };
+        drop(relay);
+    }
+
+    /// 要和配对码里的那台配对。它帮忙连接、这一台还没有从它那里听说过，就先照配对码用它的中转，
+    /// 凭口令放行：云主机只放行了 TCP 时，只有这一条路。
+    pub(super) fn borrow_relay(&self, code: &Code) -> CommandResult<()> {
+        let Some(relay) = &code.at.relay else {
+            return Ok(());
+        };
+        let offers = self.offers()?;
+        let mut known = (offers.iter()).filter(|(_, o)| o.certificate == relay.certificate);
+        // 帮忙的是第三台，而且已经在用：不用口令。就是那台自己的话，它可能已经不认得这一台了
+        let used = known.any(|(key, _)| *key != code.at.key);
+        if used || !is_public(relay.at.ip()) || relay.at.port() < 1024 {
+            return Ok(());
+        }
+        self.linking.helping.state().borrowed = Some(Borrowed {
+            relay: relay.clone(),
+            word: code.password.relay_word(),
+            until: None,
+        });
+        self.linking.helping.reopen(true);
+        self.settle_links();
+        self.wait_reopened();
+        Ok(())
+    }
+
+    /// 配对完了。`mine`：配好了一台“我的设备”，它马上会说自己帮不帮忙，先别断开。
+    pub(super) fn return_relay(&self, mine: bool) {
+        let gone = {
+            let mut s = self.linking.helping.state();
+            match &mut s.borrowed {
+                Some(b) if mine => {
+                    b.until = Some(Instant::now() + TOLD);
+                    None
+                }
+                b => b.take(),
+            }
+        };
+        if gone.is_some() {
+            self.linking.helping.reopen(false);
+        }
+    }
+
+    /// 等了太久，那台没有说自己帮忙。
+    fn drop_borrowed(&self) {
+        let over = |b: &mut Borrowed| b.until.is_some_and(|t| Instant::now() >= t);
+        let gone = self.linking.helping.state().borrowed.take_if(over);
+        if gone.is_some() {
+            self.linking.helping.reopen(false);
+        }
+    }
+
+    fn wait_reopened(&self) {
+        let until = Instant::now() + Duration::from_secs(30);
+        while self.linking.helping.state().changed.is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// 正显示着配对码的话，中转让拿着口令的那一台进来；停了就不让。
+    pub(super) fn repass(&self) {
+        let pass = self.linking.state().pairing.relay_pass();
+        let relay = {
+            let mut s = self.linking.helping.state();
+            let Some((_, relay)) = &s.relay else { return };
+            let relay = relay.clone();
+            if s.passed == pass {
+                return;
+            }
+            s.passed.clone_from(&pass);
+            relay
+        };
+        relay.pass(pass.map(|(word, until)| Pass {
+            word,
+            seconds: until.saturating_duration_since(Instant::now()).as_secs(),
+        }));
+    }
+
+    /// 帮不了别的设备了，是为什么。没有打开、wishledger 没有一直开着的不算。
+    pub(crate) fn helping_problem(&self) -> CommandResult<Option<String>> {
+        if !self.helps()? || self.linking.state().answers.is_none() {
+            return Ok(None);
+        }
+        Ok(self.helping_now()?.trouble)
     }
 
     /// 认得哪几把网络公钥。帮忙连接时陌生人连不进来，除非正在配对。
@@ -403,6 +536,7 @@ impl Core {
         let mine = self.device(who)?.is_some_and(|d| d.mine);
         let ok = |o: &Offer| check_address(&o.address).is_ok_and(|a| a == o.address) && o.port > 0;
         let new = said.filter(|o| mine && ok(o));
+        let sum = new.as_ref().map(|o| o.certificate);
         let changed = self.store.tx(|tx| {
             let key = who.to_string();
             let old: Option<String> = tx
@@ -423,6 +557,12 @@ impl Core {
             // 它不再帮忙的，下次打开网络时才不用：现在重开会断开已经直连的
             Ok(new.is_some())
         })?;
+        // 它亲口说过了，不用再照配对码里的
+        self.linking
+            .helping
+            .state()
+            .borrowed
+            .take_if(|b| Some(b.relay.certificate) == sum);
         if changed {
             self.linking.helping.reopen(false);
         }
@@ -490,6 +630,12 @@ impl Core {
             ));
         }
         let at = HelpingAt { address, port };
+        // 什么都没有变：只再检查一次，不断开正连着的
+        let same = {
+            let s = self.linking.helping.state();
+            let relay = s.relay.as_ref().filter(|(_, r)| r.trouble().is_none());
+            relay.is_some_and(|(then, _)| *then == at) && s.trouble.is_none() && s.outside == ips
+        };
         // 端口在用着的话，先说清楚，不改设置
         if self.relay_port()? != Some(port) || self.linking.helping.state().relay.is_none() {
             let udp_ours = self
@@ -504,16 +650,15 @@ impl Core {
                 UdpSocket::bind(("0.0.0.0", port)).map_err(|e| failed(busy("UDP", port, &e)))?;
             }
         }
-        self.set_config(HELPING, Some(to_value(&at)))?;
-        self.linking.helping.reopen(true);
-        self.settle_links();
+        if !same {
+            self.set_config(HELPING, Some(to_value(&at)))?;
+            self.linking.helping.reopen(true);
+            self.settle_links();
+        }
         let mut checked = vec![];
         if self.linking.state().answers.is_some() && self.links_switched_on()? {
             // 等新的那一份开起来
-            let until = Instant::now() + Duration::from_secs(30);
-            while self.linking.helping.state().changed.is_some() && Instant::now() < until {
-                std::thread::sleep(Duration::from_millis(20));
-            }
+            self.wait_reopened();
             let on = self.links_ready()?;
             let relay = self
                 .linking
@@ -621,7 +766,7 @@ impl Core {
             )
         })?;
         let links = self.store.tx(known_links)?;
-        let running = traffic.is_some() && trouble.is_none();
+        let running = traffic.is_some();
         let traffic = traffic.unwrap_or_default();
         let fresh = traffic.bytes.saturating_sub(counted);
         let name = |k: &NetworkKey| {
@@ -629,11 +774,18 @@ impl Core {
             let d = self.device(&device.parse().ok()?).ok()??;
             Some(d.name)
         };
+        let trouble = match self.links_switched_on()? {
+            false => Some("“和我的其他设备连接”关着，别的设备连不过来".into()),
+            true => trouble,
+        };
+        let helpers = self.offers()?;
+        let helpers = helpers.iter().filter_map(|(k, _)| name(k)).collect();
         let connected = traffic.connected.iter().filter(|k| Some(**k) != own);
         Ok(HelpingNow {
-            running,
+            running: running && trouble.is_none(),
             trouble: trouble.filter(|_| at.is_some()),
             at,
+            helpers,
             connected: connected.filter_map(name).collect(),
             today: today as u64 + fresh,
             month: month as u64 + fresh,

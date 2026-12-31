@@ -20,15 +20,24 @@ def ask(at, **command):
 
 one, other, name = (*sys.argv[1:], "笔记本")[:3]
 code = ask(other, command="start_pairing")["code"]
-joining = threading.Thread(target=ask, daemon=True, args=(one,), kwargs={"command": "join_device", "code": code, "mine": True})
+
+
+def join():
+    try:
+        ask(one, command="join_device", code=code, mine=True)
+    except SystemExit as e:  # 在另一个线程里，不打印就看不到
+        print(e, file=sys.stderr)
+
+
+joining = threading.Thread(target=join, daemon=True)
 joining.start()
-for _ in range(300):
+for _ in range(400):
     now = ask(other, command="pairing")
     if now["is"] == "asking":
         break
     time.sleep(0.1)
 else:
-    sys.exit(f"没有等到来配对的：{now}")
+    sys.exit(f"没有等到来配对的：{now['is']}")
 ask(other, command="accept_pairing", device=now["guest"]["key"], name=name, mine=True, rights="approve")
 joining.join()
 print(ask(one, command="devices")["devices"][0]["key"])
