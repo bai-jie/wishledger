@@ -42,7 +42,9 @@ use crate::{
     optional::OptionalAnswer,
     picking::PickedFile,
     ports::{PortSpec, PortsInfo},
-    progress::{ChatProgress, ExplainProgress, FileProgress, TrialProgress, WishProgress},
+    progress::{
+        ChatProgress, CodeSeen, ExplainProgress, FileProgress, TrialProgress, WishProgress,
+    },
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -51,6 +53,7 @@ use crate::{
     trial::{Trial, TrialInfo},
     types::Reply,
     ui::{
+        diff::LookChanges,
         look::{Color, Icon},
         picture::AppPicture,
         view::{Glance, View},
@@ -58,7 +61,7 @@ use crate::{
     unanswered::Unanswered,
     uninstall::{AppData, AppDataList, AppDataValue, UninstallCheck, UninstalledApp},
     updates::{About, Licenses},
-    wish::{Wish, WishNotice, fix::FixCheck},
+    wish::{Wish, WishNotice, fix::FixCheck, talk::Talk},
 };
 
 /// 用户命令。
@@ -627,6 +630,29 @@ pub enum Command {
     CancelWish {
         wish: i64,
     },
+    /// 接着 `wish` 再说一句：正在写就先排着，做好了就对应用现在的版本再许一次愿。
+    /// 做好后同样只是待启用版本。`text` 为空：把停住的、排着的接着做
+    SayNext {
+        wish: i64,
+        #[serde(default)]
+        text: String,
+    },
+    /// 撤回还排着的一句；`said` 是它的 `id`
+    UnsayNext {
+        wish: i64,
+        said: i64,
+    },
+    /// 和这次许愿一串的全部，以及做出来的应用现在怎样
+    WishTalk {
+        wish: i64,
+    },
+    /// 两个版本看起来差在哪里：用同样的数据、同一时刻各画一次来比，另有权限、设置和例子。
+    /// 只读，也不能看还没有确认过权限、不能一步启用的版本的界面
+    LookChanges {
+        app: String,
+        from: u32,
+        to: u32,
+    },
     /// 让模型修一次运行之前要告诉用户的：为什么失败，会把什么发给谁。什么也不改
     CheckFix {
         run: i64,
@@ -664,6 +690,9 @@ pub enum Command {
         wish: i64,
         #[serde(default)]
         thinking: bool,
+        /// 也要写到一半的代码，从这里接着
+        #[serde(default)]
+        code: Option<CodeSeen>,
     },
     /// 正在进行的解释说到哪里了；没有在进行则为空
     ExplainProgress {
@@ -729,6 +758,11 @@ pub enum Command {
     },
     /// 换回旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演
     Rollback {
+        app: String,
+        version: u32,
+    },
+    /// 换回这个版本会怎样：会不会马上生效，数据会不会变。什么也不改
+    CheckRollback {
         app: String,
         version: u32,
     },
@@ -1007,6 +1041,8 @@ impl Command {
                 | Wish { .. }
                 | ReplyWish { .. }
                 | CancelWish { .. }
+                | SayNext { .. }
+                | UnsayNext { .. }
                 | Fix { .. }
                 | Explain { .. }
                 | Rollback { .. }
@@ -1248,6 +1284,21 @@ pub struct VersionInfo {
     pub manifest: Manifest,
 }
 
+/// 换回一个版本会怎样。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RollbackCheck {
+    pub version: u32,
+    /// 换回后马上就在用；否则成为待启用的版本，要照新版本那样确认
+    pub at_once: bool,
+    /// 为什么不能马上用
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<String>,
+    /// 应用存着几条数据：换回不会动它们
+    pub data: u32,
+    /// 其中几条是现在的版本装上以后存的或改的，旧版本可能不认得
+    pub newer: u32,
+}
+
 /// 应用的界面，和画它外框所需的信息。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct AppView {
@@ -1379,6 +1430,9 @@ pub enum Response {
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
+    WishTalk(Box<Talk>),
+    LookChanges(Box<LookChanges>),
+    RollbackCheck(RollbackCheck),
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
     ChatProgress(Option<Box<ChatProgress>>),

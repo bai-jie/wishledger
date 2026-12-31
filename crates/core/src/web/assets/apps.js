@@ -22,6 +22,8 @@ import { still } from "/view.js";
 import { appStatus, flags, mailbox, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
+/** 让模型接着改：许愿做的，在它旁边改；别的重新许一次愿。 */
+const goOn = (info) => (info.madeBy ? `#/bench/${info.madeBy}` : `#/wish?app=${encodeURIComponent(info.app)}`);
 export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
 
 /** 因为设置关着而不会发生的，下面的“什么时候运行”里有，这里不说。 */
@@ -78,6 +80,7 @@ export async function one(root, { id }) {
       await run("models"),
     ];
     const mail = settings.some((s) => s.spec.type === "mailbox") && await run("mail_accounts");
+    info.madeBy = versions.find((v) => v.version === (info.pending ?? info.active)?.version)?.wish;
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
@@ -145,7 +148,7 @@ const waitingThere = (info) => h("section", { class: "steps", "aria-labelledby":
   h("h2", { id: "steps" }, info.active ? `有新版本，版本 ${info.pending.version}` : "还没启用"),
   h("p", { class: "warning" }, `${onlyThere("看过、启用")}。`),
   info.active && h("p", { class: "hint" }, `在那以前，继续用版本 ${info.active.version}。`),
-  h("div", { class: "folds" }, h("a", { class: "fold", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改")));
+  h("div", { class: "folds" }, h("a", { class: "fold", href: goOn(info) }, "让模型接着改")));
 
 /** 它是附带的，程序里带的比正在用的新。 */
 const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer", needs: "update_bundled" },
@@ -482,7 +485,7 @@ function pending(info, names, now, body, broken, redraw, change) {
     info.arrival(),
     body,
     h("section", {}, h("h3", {}, "先不启用"), h("div", { class: "folds" }, change,
-      !broken && h("a", { class: "fold", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改"),
+      !broken && h("a", { class: "fold", href: goOn(info) }, "让模型接着改"),
       action("放弃这个版本", discard, { class: "danger-outline" }))));
 }
 
@@ -689,7 +692,7 @@ function versionList(info, versions, redraw) {
       h("span", {}, `版本 ${v.version}`), time(v.installed_at),
       h("span", {}, v.active && tag(["正在用", "on"]), v.pending && tag(["待启用", "new"]),
         v.wish && [" 来自", h("a", { href: `#/wish/${v.wish}` }, `许愿 ${v.wish}`)]),
-      info.active && !v.active && !v.pending ? back(v) : h("span", {})))));
+      !v.active && !v.pending ? back(v) : h("span", {})))));
 }
 
 /** 清单、例子和代码，展开时才取；先只展开清单，它说了应用能做什么。 */

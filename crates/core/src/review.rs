@@ -17,7 +17,7 @@ use crate::{
     bundled,
     capability::{self, FS_ADDED, MAIL_RECEIVED},
     contract::changes as contract_changes,
-    core::{Core, LoadedApp},
+    core::{AppRow, Core, LoadedApp},
     limits,
     mail::Place,
     manifest::{
@@ -279,6 +279,24 @@ pub(crate) fn said_about(a: &LoadedApp, others: &[&LoadedApp], key: &str) -> Str
         None => "现在没有应用实现".into(),
     };
     format!("{}；{}，{to}", c.title(), c.by(name))
+}
+
+/// 权限、运行时间、供别人请求的（`lines` 的三样）等，新的比旧的多了、少了什么。
+fn differences(
+    (old, before): (&LoadedApp, [&[String]; 3]),
+    (new, now): (&LoadedApp, [&[String]; 3]),
+) -> Vec<String> {
+    let mut out = vec![];
+    for (new, old) in now.into_iter().zip(before) {
+        let more = new.iter().filter(|l| !old.contains(l));
+        out.extend(more.map(|l| format!("新增 {l}")));
+        let less = old.iter().filter(|l| !new.contains(l));
+        out.extend(less.map(|l| format!("去掉 {l}")));
+    }
+    out.extend(limits::changed(old, new, false));
+    out.extend(optional::now_required(old, new));
+    out.extend(contract_changes(&old.contracts, &new.contracts));
+    out
 }
 
 fn lines(
@@ -1036,6 +1054,38 @@ impl Core {
         Ok((old.map(|o| o.config.version), out))
     }
 
+    /// 任意两个版本的权限、运行时间等差在哪里，写法和 `PermissionReview::changes` 一样。
+    /// 设置照现在的沿用。只给人看，不用来判断能不能启用。
+    pub(crate) fn changes_between(
+        &self,
+        app: &str,
+        versions: [(&Package, u32); 2],
+        row: &AppRow,
+    ) -> Result<Vec<String>, String> {
+        let from = self.target(row).map_err(|e| e.message)?.0;
+        let load = |(p, version): (&Package, u32)| {
+            let same = |c: &&Config| c.version == version;
+            let mine = (row.active.iter()).chain(row.pending.as_ref().map(|p| &p.config));
+            let config = match mine.into_iter().find(same) {
+                Some(c) => c.clone(),
+                None => Config {
+                    version,
+                    settings: self
+                        .carried(&p.manifest, Some(&from))
+                        .map_err(|e| e.message)?,
+                },
+            };
+            self.load_with(app, &config, true)
+        };
+        let (old, new) = (load(versions[0])?, load(versions[1])?);
+        let others = self.other_apps(app);
+        let others: Vec<&LoadedApp> = others.iter().map(|x| &**x).collect();
+        let secrets = self.secret_specs().map_err(|e| e.to_string())?;
+        let texts = |a| lines(a, &others, self.home(), &secrets);
+        let ((p, t, v), (p2, t2, v2)) = (texts(&old), texts(&new));
+        Ok(differences((&old, [&p, &t, &v]), (&new, [&p2, &t2, &v2])))
+    }
+
     pub fn review(
         &self,
         app: &str,
@@ -1198,21 +1248,8 @@ impl Core {
                     provides: new(&provides, &v),
                 });
             }
-            for (new, old) in [(&permissions, &p), (&triggers, &t), (&provides, &v)] {
-                changes.extend(
-                    new.iter()
-                        .filter(|l| !old.contains(l))
-                        .map(|l| format!("新增 {l}")),
-                );
-                changes.extend(
-                    old.iter()
-                        .filter(|l| !new.contains(l))
-                        .map(|l| format!("去掉 {l}")),
-                );
-            }
-            changes.extend(limits::changed(old, &a, false));
-            changes.extend(optional::now_required(old, &a));
-            changes.extend(contract_changes(&old.contracts, &a.contracts));
+            let now = [&permissions, &triggers, &provides].map(|x| &x[..]);
+            changes = differences((old, [&p, &t, &v]), (&a, now));
         }
         let package = self.package_hash(app, config.version);
         let package = package.map_err(|e| e.to_string())?;

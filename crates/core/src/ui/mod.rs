@@ -5,6 +5,7 @@
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
 pub(crate) mod canvas;
+pub mod diff;
 mod fit;
 pub(crate) mod glance;
 pub mod look;
@@ -26,7 +27,7 @@ use serde_json::{Value, json};
 use crate::{
     approver::{DecideRequest, Verdict},
     bounds::check_value,
-    builtin::{Cx, Overlay},
+    builtin::{Cx, Overlay, time},
     capability::{self, PORT_LIST, PortListReply, to_value},
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
@@ -118,6 +119,8 @@ struct Reader<'a> {
     app: &'a LoadedApp,
     /// 启用前看的时候：应用文件带来的数据
     brought: Option<Overlay>,
+    /// 比两个版本时：两次都当作这个时刻
+    at: Option<i64>,
     requests: AtomicU32,
     stop: Stop<'a>,
 }
@@ -210,6 +213,9 @@ impl Reader<'_> {
                 return Err(RequestError::new(ErrorCode::Denied, m));
             }
         }
+        if let (Some(at), "time.now") = (self.at, capability) {
+            return Ok(to_value(&time::reply(&time::local(at))));
+        }
         actor.execute(&cx, capability, args, &preview)
     }
 }
@@ -259,6 +265,7 @@ impl Core {
                 true => Some(self.brought_overlay(app)?),
                 false => None,
             },
+            at: None,
             requests: AtomicU32::new(0),
             stop: &|| self.closing_reason(),
         };

@@ -427,7 +427,7 @@ fn progress_tells_a_rewrite_for_proof_from_a_failed_check() {
     };
     let until = std::time::Instant::now() + Duration::from_secs(20);
     let p = loop {
-        let p = w.e.sys().core().wish_progress(wish.id, true);
+        let p = w.e.sys().core().wish_progress(wish.id, true, None);
         if let Some(p) = p.filter(|p| !p.before.is_empty() && p.thinking.is_some()) {
             break p;
         }

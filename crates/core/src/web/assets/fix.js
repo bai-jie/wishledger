@@ -222,6 +222,15 @@ export function fixResult(r) {
   ];
 }
 
+/** 两个版本的清单和代码差在哪几行。 */
+export async function linesBetween(app, from, to) {
+  const { diff } = await run("version_changes", { app, from, to });
+  // 全文只用来上色，取不到就不上
+  const [old, now] = diff ? await Promise.all([from, to].map((v) => run("package", { app, version: v }).catch(() => null))) : [];
+  const sources = (file) => old && now && [old, now].map((p) => p.sources[file.replace(/\.ts$/, "")] ?? "");
+  return diff ? block(diff, { diff: true, max: 200, lang: (text) => diffColors(text, sources) }) : h("p", {}, "代码和清单都没有变。");
+}
+
 /** 新旧两个版本的代码和清单差在哪里；打开时才取。 */
 export function changesFrom(w) {
   if (!w.base || !w.result) return null;
@@ -232,11 +241,7 @@ export function changesFrom(w) {
     loaded = true;
     try {
       const { app, version } = w.result;
-      const { diff } = await run("version_changes", { app, from: w.base.version, to: version });
-      // 全文只用来上色，取不到就不上
-      const [old, now] = diff ? await Promise.all([w.base.version, version].map((v) => run("package", { app, version: v }).catch(() => null))) : [];
-      const sources = (file) => old && now && [old, now].map((p) => p.sources[file.replace(/\.ts$/, "")] ?? "");
-      fill(body, diff ? block(diff, { diff: true, max: 200, lang: (text) => diffColors(text, sources) }) : h("p", {}, "代码和清单都没有变。"));
+      fill(body, await linesBetween(app, w.base.version, version));
     } catch (e) {
       loaded = false;
       fill(body, h("p", { class: "error-text" }, message(e)));

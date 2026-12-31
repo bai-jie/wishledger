@@ -7,7 +7,7 @@ use crate::{
     explain::ExplainAsk,
     model_stream::AnswerStage,
     models::Cost,
-    progress::{StepKind, WishProgress},
+    progress::{CodeProgress, CodeSeen, StepKind, WishProgress},
     wish::{Wish, WishStatus},
 };
 
@@ -555,8 +555,30 @@ fn the_key_is_hidden_across_chunks() {
 
 impl Env {
     fn wish_progress(&self, wish: i64, thinking: bool) -> Option<WishProgress> {
-        match self.run(Command::WishProgress { wish, thinking }) {
+        let code = None;
+        match self.run(Command::WishProgress {
+            wish,
+            thinking,
+            code,
+        }) {
             Response::WishProgress(p) => p.map(|p| *p),
+            r => panic!("{r:?}"),
+        }
+    }
+    /// 接着看代码；`seen` 是上次看到哪里。
+    fn wish_code(&self, wish: i64, seen: Option<&CodeProgress>, changes: bool) -> CodeProgress {
+        let (mark, from) = seen.map_or((String::new(), 0), |c| (c.mark.clone(), c.next));
+        let code = Some(CodeSeen {
+            mark,
+            from,
+            changes,
+        });
+        match self.run(Command::WishProgress {
+            wish,
+            thinking: false,
+            code,
+        }) {
+            Response::WishProgress(Some(p)) => p.code.unwrap(),
             r => panic!("{r:?}"),
         }
     }
@@ -676,8 +698,20 @@ fn a_wish_shows_what_it_is_doing() {
         None,
         "要了才给"
     );
+    // 代码也是要了才给，每次只给新写的
+    assert_eq!(p.code, None);
+    let begun = e.wish_code(id, None, true);
+    assert!(begun.text.ends_with("export"), "{begun:?}");
+    assert_eq!((begun.from, begun.whole, begun.cut), (0, false, false));
+    assert_eq!((begun.why.len(), &begun.changes), (0, &None));
+    assert_eq!(e.wish_code(id, Some(&begun), true).text, "");
     let p = at(StepKind::Examples);
     assert_eq!(p.steps.last().unwrap().size, Some(1));
+    let rest = e.wish_code(id, Some(&begun), true);
+    assert_eq!((rest.from, rest.whole), (begun.next, true));
+    let source: Value = serde_json::from_str(&first).unwrap();
+    assert_eq!(begun.text + &rest.text, source["source"].as_str().unwrap());
+    assert_eq!(rest.changes, None, "新应用第一次写，没有可比的");
     let kinds: Vec<_> = p.steps.iter().map(|s| s.kind).collect();
     use StepKind::*;
     assert_eq!(
@@ -687,8 +721,7 @@ fn a_wish_shows_what_it_is_doing() {
 
     // 例子不对，写第二次：知道上一次用了多久，也有了参考
     let second = hello(true);
-    let half = second.len() / 3;
-    let half = (half..).find(|i| second.is_char_boundary(*i)).unwrap();
+    let half = second.find("\"examples\"").unwrap() + 11;
     let mut all = vec![say(&second[..half]), hold(), say(&second[half..])];
     all.extend(finish("stop", 0.01));
     f.streams(all);
@@ -703,6 +736,20 @@ fn a_wish_shows_what_it_is_doing() {
         (e.wish_progress(id, false))
             .is_some_and(|p| p.recent_ms == Some((1000, 900_000)) && !p.slower)
     });
+    // 从头写了：接不上原来的，重新给；说得出上一次为什么没通过、改了哪几行
+    wait("第二次的代码", || {
+        e.wish_code(id, Some(&rest), true).whole
+    });
+    let again = e.wish_code(id, Some(&rest), true);
+    assert_ne!(again.mark, rest.mark);
+    assert_eq!(again.from, 0);
+    assert_eq!(again.text, source["source"].as_str().unwrap());
+    assert!(
+        again.why.len() == 1 && again.why[0].contains('二'),
+        "{again:?}"
+    );
+    let changes = again.changes.unwrap();
+    assert_eq!((changes.version, &*changes.diff), (None, ""));
     e.sys().wait_idle();
     let w = e.wished(id);
     assert_eq!(w.status, WishStatus::Installed, "{w:?}");
@@ -718,6 +765,68 @@ fn a_wish_shows_what_it_is_doing() {
     };
     let all = format!("{all:?}");
     assert!(!all.contains("先想") && !all.contains("wish_progress"));
+}
+
+/// 改应用时和要改的版本比；写得太长的分几次给，超过上限的不给。
+#[test]
+fn half_written_code_is_limited_and_compared() {
+    let (f, e, _) = with(20_000, 20_000);
+    let old = format!("{}\n// 旧的一行\n", actor(""));
+    e.install(package("m", 1, json!({}), &old));
+    let written = |source: &str| {
+        let all = json!({"outcome": "app", "message": "好", "manifest": {}, "source": source});
+        let all = all.to_string();
+        // 停在下一个字段开头，这时代码已经写完
+        vec![
+            say(&(all[..all.len() - 1].to_string() + ", \"examples\": [")),
+            Part::Hold,
+        ]
+    };
+    let begin = |source: &str| {
+        f.streams(written(source));
+        let Response::WishNotice(n) = e.run(Command::WishNotice {}) else {
+            panic!()
+        };
+        e.run(Command::AcceptWishNotice { to: n.to });
+        let w = e.run(Command::Wish {
+            text: "改一行".into(),
+            app: Some("m".into()),
+        });
+        let Response::Wish(w) = w else { panic!() };
+        wait("写完代码", || {
+            (e.wish_progress(w.id, false))
+                .is_some_and(|p| p.steps.last().is_some_and(|s| s.kind == StepKind::Examples))
+        });
+        w.id
+    };
+    let new = old.replace("旧的一行", "新的一行<b>");
+    let id = begin(&new);
+    let c = e.wish_code(id, None, true).changes.unwrap();
+    assert_eq!(c.version, Some(1));
+    assert!(
+        c.diff.contains("-// 旧的一行") && c.diff.contains("+// 新的一行<b>"),
+        "{c:?}"
+    );
+    assert_eq!(e.wish_code(id, None, false).changes, None);
+    e.run(Command::CancelWish { wish: id });
+    e.sys().wait_idle();
+    assert_eq!(e.wish_progress(id, true), None);
+
+    let long = "// 很长的一行\n".repeat(20_000);
+    let id = begin(&long);
+    let (mut got, mut seen) = (String::new(), None);
+    loop {
+        let c = e.wish_code(id, seen.as_ref(), true);
+        assert!(c.text.len() <= 64 << 10 && c.cut && c.changes.is_none());
+        if c.text.is_empty() {
+            break;
+        }
+        got += &c.text;
+        seen = Some(c);
+    }
+    assert!(got.len() > 255 << 10 && got.len() <= 256 << 10 && long.starts_with(&got));
+    e.run(Command::CancelWish { wish: id });
+    e.sys().wait_idle();
 }
 
 #[test]

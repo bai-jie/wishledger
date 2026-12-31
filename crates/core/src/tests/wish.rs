@@ -6,6 +6,8 @@ use crate::{
     wish::{Wish, WishStatus},
 };
 
+mod talk;
+
 struct Fake {
     e: Env,
     dir: PathBuf,

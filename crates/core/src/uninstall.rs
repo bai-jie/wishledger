@@ -301,6 +301,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
     crate::looks::forget_app(tx, app)?;
     home::forget(tx, app)?;
     forget_app(tx, app)?;
+    crate::wish::talk::forget_app(tx, app)?;
     tx.execute(
         "UPDATE wishes SET body = json_set(body, '$.uninstalled', json('true'))
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",
