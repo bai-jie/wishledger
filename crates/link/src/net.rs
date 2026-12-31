@@ -53,6 +53,8 @@ const CHUNK: usize = 64 << 10;
 /// 从外面看的地址，刚问过就不用再问；经中转连着时隔一阵子再问一次，路由器可能换了端口。
 const FRESH: Duration = Duration::from_secs(20);
 const STALE: Duration = Duration::from_secs(60);
+/// 没有问到的，隔这么久就再问：那台可能刚重新启动。
+const AGAIN: Duration = Duration::from_secs(10);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -408,6 +410,7 @@ impl Net {
             if seen.1.is_some_and(|t| t.elapsed() < fresh) {
                 return;
             }
+            let mut told = false;
             for h in &net.relays {
                 let Some(now) = outside::ask(&net.endpoint, h).await else {
                     continue;
@@ -416,9 +419,12 @@ impl Net {
                     net.endpoint.remove_external_addr(&old).await;
                 }
                 net.endpoint.add_external_addr(now).await;
+                told = true;
                 break;
             }
-            seen.1 = Some(Instant::now());
+            // 没有问到的，当作早就问过
+            let ago = if told { Duration::ZERO } else { STALE - AGAIN };
+            seen.1 = Instant::now().checked_sub(ago);
         });
     }
 
