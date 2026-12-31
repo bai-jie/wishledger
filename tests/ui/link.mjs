@@ -267,10 +267,14 @@ async function hostile({ context, origin, far, bad, until, sleep, step, bar, ins
     p.on("download", (d) => seen.push(`下载 ${d.suggestedFilename()}`));
   }
   const url = `${origin}/there/${bad}`;
+  // 正在换页时问不到，不能一直等
+  const ready = async () => !!inside(p) && Promise.race([
+    inside(p).evaluate(() => window.ready === true).catch(() => false), sleep(500).then(() => false)]);
   const open = async () => {
     await p.goto(`${origin}/#/me`);
     await p.goto(url);
-    await until("坏电脑的页面", async () => !!(await inside(p)?.$("button")));
+    // 按钮先画出来，evil.js 要另外取：没有运行就点，什么都不会发生
+    await until("坏电脑的页面", ready);
   };
   // 另一台设备的门：外层那一页写着是哪个端口
   const csp = (await fetch(`${origin}/there/${far}`)).headers.get("content-security-policy");
@@ -305,7 +309,7 @@ async function hostile({ context, origin, far, bad, until, sleep, step, bar, ins
     if (seen.length > 0) made.push(`${way}：${seen.splice(0)}`);
     if (received > 0) made.push(`${way}：外面收到了 ${received} 次`);
     received = 0;
-    const alive = await inside(p)?.$("button").catch(() => null);
+    const alive = await ready();
     // Firefox 弹出自己的“粘贴”等用户点，它会吃掉下一次点按
     const popup = NAME === "firefox" && way === "读剪贴板";
     if (popup) await p.keyboard.press("Escape");
