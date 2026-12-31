@@ -49,7 +49,7 @@ export async function helping(root) {
     const address = h("input", { name: "address", value: at?.address ?? "", autocomplete: "off", spellcheck: "false", autocapitalize: "off", maxlength: 253, placeholder: "home.example.com" });
     const port = h("input", { name: "port", value: at?.port ?? PORT, inputmode: "numeric", autocomplete: "off", maxlength: 5 });
     const f = h("form", { needs: "help_others", onsubmit: (e) => e.preventDefault(), oninput: () => f.setAttribute("data-changed", "") },
-      field("公网地址", address, "公网 IP 或域名。云主机的在服务商的网页上看；IP 会变的话用域名。"),
+      field("公网地址", address, "公网 IP 或域名。VPS 的在服务商的网页上看，家里的看路由器的 WAN 地址；IP 会变就用域名。"),
       field("端口", port, "TCP 和 UDP 都用它。"),
       h("div", { class: "buttons" }, action(at ? "换成这个" : "打开", async () => {
         const n = Number(port.value);
@@ -78,19 +78,19 @@ export async function helping(root) {
   function paint(d) {
     const { at } = d;
     refill(root, h("h1", {}, title),
-      h("p", { class: "lead" }, "两台设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮它们找到对方。能直连就直连，不行就经它中转；内容都加密，它看不到。"),
+      h("p", { class: "lead" }, "两台设备不在同一个 Wi-Fi 下时，要有一台一直开着、从外面连得到的帮它们找到对方。能直连就直连，不行就经它中转；内容都加密，它看不到。"),
       d.helpers?.length > 0 && h("section", {}, h("h2", {}, "在帮这一台的"),
         h("p", {}, d.helpers.map((n, i) => [i > 0 && "、", "“", u(n), "”"]), "。在外面也能连上其他设备，只要它们也和它配对过。")),
       at && now(d, at),
       !at && !d.helpers?.length && h("section", {}, h("h2", {}, "要准备什么"),
-        h("p", {}, "家里的电脑和手机多半没有公网地址，要一台 VPS（云主机），一直开着。"),
-        h("ol", {}, h("li", {}, "在 VPS 上装好 wishledger，让它一直运行。"),
-          h("li", {}, "在云服务商的网页上放行 7443 端口，TCP 和 UDP 都要。"),
-          h("li", {}, "在 VPS 上运行：", h("code", {}, "wishledger relay on --address 它的公网地址")),
-          h("li", {}, "让每台设备各和它配对一次，选“我的设备”。"))),
+        h("p", {}, "一台一直开着、从外面连得到的设备，比如 VPS，或家里有公网地址的电脑。它睡眠时就帮不上了。"),
+        h("ol", {}, h("li", {}, "在那一台上装好 wishledger，让它一直运行。"),
+          h("li", {}, "放行 7443 端口，TCP 和 UDP 都要：VPS 在服务商的网页上放行，家里的在路由器上转发到那一台。"),
+          h("li", {}, "在那一台的这一页打开，或运行：", h("code", {}, "wishledger relay on --address 它的公网地址")),
+          h("li", {}, "让每台设备各和它配对一次，选“我的设备”。没有屏幕的，在它的终端里运行：", h("code", {}, "wishledger devices pair")))),
       onPhone() ? !at && h("p", { class: "hint" }, "手机不能帮忙：它没有固定的公网地址。")
         : at ? h("section", {}, h("h2", {}, "换地址或端口"), form(at))
-          : h("section", {}, h("h2", {}, "让这一台帮忙"), h("p", {}, "这一台有公网地址、一直开着才有用。"), form()),
+          : h("section", {}, h("h2", {}, "让这一台帮忙"), h("p", {}, "这一台从外面连得到、一直开着才有用。"), form()),
       at && h("section", { needs: "stop_helping" }, h("h2", {}, "关掉"), h("div", { class: "buttons" }, action("关掉", stopping, { class: "danger" }))));
   }
 

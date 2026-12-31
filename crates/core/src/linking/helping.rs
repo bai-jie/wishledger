@@ -210,7 +210,7 @@ fn check_address(text: &str) -> CommandResult<String> {
 
 fn firewall(port: u16) -> String {
     format!(
-        "多半是防火墙没有放行：在云服务商的网页上（安全组、防火墙规则）放行 {port} 端口的 TCP 和 UDP 两种，机器自己有防火墙（ufw、firewalld）的话也要放行"
+        "{port} 端口的 TCP 和 UDP 都要放行：VPS 在服务商的网页上（安全组、防火墙规则）放行，家里的在路由器上转发到这一台；机器自己有防火墙的也要放行"
     )
 }
 
@@ -378,7 +378,7 @@ impl Core {
     }
 
     /// 要和配对码里的那台配对。它帮忙连接、这一台还没有从它那里听说过，就先照配对码用它的中转，
-    /// 凭口令放行：云主机只放行了 TCP 时，只有这一条路。
+    /// 凭口令放行：只放行了 TCP 时，只有这一条路。
     pub(super) fn borrow_relay(&self, code: &Code) -> CommandResult<()> {
         let Some(relay) = &code.at.relay else {
             return Ok(());
@@ -625,7 +625,7 @@ impl Core {
         };
         if let Some(private) = ips.iter().find(|a| !is_public(a.ip())) {
             return invalid(format!(
-                "{} 不是公网地址，外面的设备连不到。云主机的网卡上常常只有内网地址，公网地址在云服务商的网页上看；家里的宽带多半没有公网地址",
+                "{} 不是公网地址，外面的设备连不到。VPS 的网卡上常常只有内网地址，公网地址在服务商的网页上看；家里的看路由器上的 WAN 地址，它也不是公网的话，这台帮不了忙",
                 private.ip()
             ));
         }
@@ -706,12 +706,16 @@ impl Core {
         let port = at.port;
         match asked {
             None => vec![format!(
-                "还没有从外面试过：没有在线的“我的设备”。{port} 端口的 TCP 和 UDP 都要放行，云主机要在服务商的网页上（安全组、防火墙规则）放行"
+                "还没有从外面试过：没有在线的“我的设备”。{}",
+                firewall(port)
             )],
             Some((name, tcp, udp)) => {
                 let mut out = vec![match tcp {
                     true => format!("“{name}”从外面连得到 TCP {port}"),
-                    false => format!("“{name}”从外面连不到 TCP {port}。{}", firewall(port)),
+                    false => format!(
+                        "“{name}”连不到 TCP {port}。它和这一台在同一个局域网里的话，这次不算：有的路由器不让里面的设备连自己的公网地址，让它换到别的网络（如手机热点）再试。不在一起的话，多半是没有放行。{}",
+                        firewall(port)
+                    ),
                 }];
                 out.push(match udp {
                     true => format!("“{name}”从外面连得到 UDP {port}"),
