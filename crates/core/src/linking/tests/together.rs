@@ -441,6 +441,18 @@ fn removed_events(one: &One) -> Vec<serde_json::Value> {
     all
 }
 
+/// `from` 真的能操作 `to`。只看状态码不行：不认得、没有权限的回答也是 200，内容里才写着错误。
+fn operates(from: &One, to: &One) -> bool {
+    let Ok(line) = from.sys().link_to(&to.key()) else {
+        return false;
+    };
+    let q = br#"{"command":"home"}"#;
+    let r = line
+        .reach("/api/command", q)
+        .unwrap_or_else(|| line.ask("/api/command", q));
+    r.is_ok_and(|a| a.status == 200 && a.body.starts_with(br#"{"ok""#))
+}
+
 /// 在书房移除笔记本：手机马上断开它、收回权限，写着是谁说的；重新配对一次又好了。
 #[test]
 fn removing_on_one_removes_everywhere() {
@@ -453,9 +465,7 @@ fn removing_on_one_removes_everywhere() {
         device: l,
         rights: DeviceRights::Approve,
     });
-    until("笔记本操作手机", || {
-        is(laptop.asks(phone.key()) == Ok(200))
-    });
+    until("笔记本操作手机", || is(operates(&laptop, &phone)));
     // 笔记本介绍来、还没有同意的
     let w = says(&laptop, &phone, new_key(), 50, "平板");
     assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
@@ -470,7 +480,8 @@ fn removing_on_one_removes_everywhere() {
     );
     assert_eq!(names(&phone), ["书房"]);
     assert!(introduced(&phone).is_empty());
-    assert_ne!(laptop.asks(phone.key()), Ok(200));
+    // 账本里移除了就不行，不等断开
+    assert!(!operates(&laptop, &phone));
     let events = removed_events(&phone);
     assert_eq!(events.len(), 1);
     assert_eq!(events[0]["payload"]["by"], d.to_string());
