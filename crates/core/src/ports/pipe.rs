@@ -64,7 +64,7 @@ pub(super) struct Traffic {
 
 /// 一直到两个方向都说完，或断了。`tcp` 要已经交给 `live`。
 pub(super) fn pipe(mut s: Secure, tcp: &TcpStream, live: &Live, traffic: &Traffic) {
-    // 按键、画面都是小块，不等着凑成大的
+    // 小块的不等着凑成大的
     let _ = tcp.set_nodelay(true);
     let _ = sockopt::set_socket_keepalive(tcp, true);
     #[cfg(any(target_os = "linux", target_os = "android"))]

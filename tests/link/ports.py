@@ -1,4 +1,4 @@
-"""端口转发的量和断网，由 ports.sh 用：serve | measure <转发的地址> <转到第三台的地址> <直接连的地址> | hold <地址> <开好时建的文件> [cut]。
+"""端口转发的量和断网，由 ports.sh 用：serve [端口] | measure <转发的地址> <转到第三台的地址> <直接连的地址> | hold <地址> <开好时建的文件> [cut]。
 
 服务听 7000：第一个字节 e 是回声，g 后面八个字节是要多少就给多少，p 是收完了说一个字节。"""
 import os, socket, struct, sys, threading, time
@@ -6,8 +6,8 @@ import os, socket, struct, sys, threading, time
 BLOCK = b"\x5a" * 65536
 
 
-def serve():
-    with socket.create_server(("0.0.0.0", 7000), backlog=200) as l:
+def serve(port="7000"):
+    with socket.create_server(("0.0.0.0", int(port)), backlog=200) as l:
         while True:
             threading.Thread(target=answer, args=(l.accept()[0],), daemon=True).start()
 

@@ -30,7 +30,7 @@ use crate::{
     failure::Failure,
     home::Home,
     ledger::Record,
-    linking::{DevicesInfo, PairingNow},
+    linking::{DevicesInfo, HelpingNow, PairingNow},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
@@ -813,6 +813,17 @@ pub enum Command {
     },
     /// 停下配对，也就是不同意
     StopPairing {},
+    /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
+    HelpOthers {
+        /// 公网 IP 或域名
+        address: String,
+        /// TCP 和 UDP 都用它
+        port: u16,
+    },
+    /// 不再帮忙连接。已经直连着的不受影响
+    StopHelping {},
+    /// 帮忙连接现在怎样
+    HelpingNow {},
     /// 给一台设备改个名字
     RenameDevice {
         device: DeviceKey,
@@ -952,6 +963,8 @@ impl Command {
                 | RevokePort { .. }
                 | OpenPort { .. }
                 | ClosePort { .. }
+                | HelpOthers { .. }
+                | StopHelping {}
         )
     }
 }
@@ -1212,7 +1225,8 @@ pub enum ProblemKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub kind: ProblemKind,
-    pub app: String,
+    /// 哪个应用的；没有的是这一台帮忙连接的事
+    pub app: Option<String>,
     pub text: String,
     pub run_id: Option<i64>,
     /// 连续失败的，最近一次的原因
@@ -1338,6 +1352,7 @@ pub enum Response {
     Devices(Box<DevicesInfo>),
     Pairing(Box<PairingNow>),
     Ports(Box<PortsInfo>),
+    Helping(Box<HelpingNow>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,

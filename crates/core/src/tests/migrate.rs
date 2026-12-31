@@ -380,7 +380,7 @@ fn upgraded(before: &Dump) -> Dump {
     after
 }
 
-/// 从 25 升上来应该有的：只多两张空表。
+/// 从 25 升上来应该有的：只多几张空表。
 fn with_devices(before: &Dump) -> Dump {
     let mut after = before.clone();
     after.insert("devices".into(), vec![]);
@@ -389,6 +389,8 @@ fn with_devices(before: &Dump) -> Dump {
     for t in ["ports", "port_devices", "port_numbers"] {
         after.insert(t.into(), vec![]);
     }
+    after.insert("device_helps".into(), vec![]);
+    after.insert("relay_days".into(), vec![]);
     after
 }
 

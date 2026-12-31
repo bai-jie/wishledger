@@ -86,4 +86,22 @@ run desk ports revoke 回声 笔记本 >/dev/null
 sleep 3
 at laptop ip link set eth0 up
 wait $holding
+echo '-- 自己的中转连不到，停了以后别的程序用同一个端口又连得到'
+n=0
+for host in 127.0.0.1 ::1 192.168.1.3; do
+  n=$((n + 1))
+  run desk ports add "中转$n" 7443 --host $host --for 笔记本 >/dev/null
+done
+run desk relay on --address 8.8.4.4 --port 7443 >/dev/null
+at desk python3 -Ic 'import socket; socket.create_connection(("127.0.0.1", 7443), 5)' # 真的在听
+for n in 1 2 3; do
+  if at laptop python3 -I "$here/ports.py" one "$(open "中转$n")" 2>/dev/null; then echo "连到了自己的中转（$n）"; exit 1; fi
+done
+refused=$(run laptop ports | grep -c '不许连这个地址')
+[ "$refused" = 3 ] || { echo "三条里只有 $refused 条说不许"; run laptop ports; exit 1; }
+run desk relay off >/dev/null
+at desk python3 -I "$here/ports.py" serve 7443 &
+sleep 1
+at laptop python3 -I "$here/ports.py" one "$(open 中转1)"
+
 echo 全部通过

@@ -118,7 +118,7 @@ fn not_our_own_ports() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();
     assert!(place::connect(None, port).is_ok());
-    own::mark(port);
+    let mark = own::Mark::new(port);
     for host in [
         None,
         Some("127.0.0.1"),
@@ -137,10 +137,22 @@ fn not_our_own_ports() {
     // 别的机器上碰巧一样的端口不算
     let far: SocketAddr = format!("192.168.254.253:{port}").parse().unwrap();
     assert!(place::check(vec![far]).is_ok());
-    own::unmark(port);
+    // 记了两次的，两个都停了才算没有
+    let again = own::Mark::new(port);
+    drop(mark);
+    assert_eq!(place::connect(None, port).err(), Some(Why::NotAllowed));
+    drop(again);
     assert!(place::connect(None, port).is_ok());
     drop(l);
     assert_eq!(place::connect(None, port).err(), Some(Why::Nobody));
+
+    // 用 `listen` 听的，听着就是，放开了就不是；同一个数字以后给别的程序用，不会误拒
+    let ours = own::listen(IpAddr::from([127, 0, 0, 1]), 0).unwrap();
+    let port = ours.local_addr().unwrap().port();
+    assert_eq!(place::connect(None, port).err(), Some(Why::NotAllowed));
+    drop(ours);
+    let _other = TcpListener::bind(("127.0.0.1", port)).unwrap();
+    assert!(place::connect(None, port).is_ok());
 }
 
 #[test]
@@ -393,6 +405,78 @@ fn bytes_go_both_ways_and_each_side_can_finish() {
     until("都让出来", || {
         let n = info(&t.desk, Command::Ports {}).entries[0].connections;
         (n == 0 && opened(&info(&t.phone, Command::Ports {}), &id)?.connections == 0).then_some(())
+    });
+}
+
+/// 这台电脑在局域网里的地址；只有回环的机器上没有。
+fn lan() -> Option<String> {
+    let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+    s.connect("192.168.254.253:9").ok()?;
+    let ip = s.local_addr().ok()?.ip();
+    (!ip.is_loopback() && place::allowed(ip)).then(|| ip.to_string())
+}
+
+/// 帮忙连接的中转也是自己的：开着时，早就写在单子上的也连不到，不管写的是哪个地址。
+/// 真的中转进程在 `tests/link/ports.sh` 里试。
+#[test]
+fn our_own_relay_cannot_be_reached() {
+    let t = two();
+    let port = {
+        let free = TcpListener::bind(("0.0.0.0", 0)).unwrap();
+        free.local_addr().unwrap().port()
+    };
+    let mut hosts = vec![None, Some("127.0.0.1".into()), Some("::1".into())];
+    if let Some(ip) = lan() {
+        hosts.push(Some(ip));
+    }
+    let ids = hosts.iter().enumerate().map(|(n, host)| PortSpec {
+        host: host.clone(),
+        ..spec(&format!("第 {n} 条"), port, &[t.p])
+    });
+    let ids: Vec<_> = ids.map(|s| add(&t.desk, s)).collect();
+    // 打开、停下中转时网络会重新打开，那一会儿找不到它
+    let answer = |id: &str| {
+        until("连上那台设备", || {
+            let (_, a) = raw(&t.phone, t.d, id).ok()?;
+            Some(a).filter(|a| *a != Answer::No(Why::Other))
+        })
+    };
+    let all = |want: Answer| {
+        for (id, host) in ids.iter().zip(&hosts) {
+            assert_eq!(answer(id), want, "{host:?}");
+        }
+    };
+    all(Answer::No(Why::Nobody));
+
+    let on = || {
+        // 刚停的那个可能还没有放开端口
+        until("打开中转", || {
+            let c = Command::HelpOthers {
+                address: "8.8.4.4".into(),
+                port,
+            };
+            t.desk.sys().execute(c).ok()
+        });
+        // 网络是假的，中转要另外开
+        t.desk.relays();
+        TcpStream::connect(("127.0.0.1", port)).unwrap();
+    };
+    on();
+    all(Answer::No(Why::NotAllowed));
+    let c = Command::AddPort {
+        port: spec("再加一条", port, &[t.p]),
+    };
+    assert!(t.desk.fails(c).contains("自己在用"));
+    // 停下再开同一个端口：旧的晚一点才停完，也不能把新的放出来
+    t.desk.run(Command::StopHelping {});
+    on();
+    all(Answer::No(Why::NotAllowed));
+
+    // 停了，别的程序用同一个端口，又连得到
+    t.desk.run(Command::StopHelping {});
+    let _other = until("放开端口", || TcpListener::bind(("0.0.0.0", port)).ok());
+    until("不再算自己的", || {
+        (answer(&ids[0]) == Answer::Connected).then_some(())
     });
 }
 

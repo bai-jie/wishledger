@@ -3,7 +3,7 @@
 
 use std::{
     io,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream},
     sync::{Arc, Mutex, atomic::AtomicUsize},
     time::{Duration, Instant},
 };
@@ -17,7 +17,10 @@ use super::{
     http::{self, Reply, Request},
     lock, reply,
 };
-use crate::link::listen::Seat;
+use crate::{
+    link::listen::Seat,
+    ports::own::{self, Listening},
+};
 
 const LOGIN: &str = "/api/login";
 /// 一次性口令多久没用就作废。
@@ -208,15 +211,11 @@ pub(super) trait Behind: Send + Sync + 'static {
 
 /// 开始接。监听的一直开着，到进程退出。`connections`：正开着几个。
 pub(super) fn serve<B: Behind>(
-    listeners: Vec<TcpListener>,
+    listeners: Vec<Listening>,
     behind: &Arc<B>,
     connections: &Arc<AtomicUsize>,
 ) {
     for l in listeners {
-        // 别的设备经端口转发连不进来
-        if let Ok(at) = l.local_addr() {
-            crate::ports::own::mark(at.port());
-        }
         let (behind, connections) = (behind.clone(), connections.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
@@ -259,11 +258,11 @@ fn accept<B: Behind>(mut s: TcpStream, behind: &Arc<B>, connections: &Arc<Atomic
 
 /// 听 `localhost` 的一个端口。浏览器两种地址都可能去连，所以都占住：
 /// 只占一个的话，本机别的用户能占另一个，冒充我们。
-pub(super) fn bind_localhost() -> io::Result<(Vec<TcpListener>, u16)> {
+pub(super) fn bind_localhost() -> io::Result<(Vec<Listening>, u16)> {
     for _ in 0..50 {
-        let v4 = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let v4 = own::listen(Ipv4Addr::LOCALHOST, 0)?;
         let port = v4.local_addr()?.port();
-        match TcpListener::bind((Ipv6Addr::LOCALHOST, port)) {
+        match own::listen(Ipv6Addr::LOCALHOST, port) {
             Ok(v6) => return Ok((vec![v4, v6], port)),
             // 正好有人占着：换一个端口
             Err(e) if e.kind() == io::ErrorKind::AddrInUse => {}

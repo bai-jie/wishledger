@@ -162,3 +162,40 @@ fn two_real_daemons_pair_and_part() {
     assert!(laptop.send(&again).is_err());
     assert!(desk.info().devices.is_empty(), "{guest:?}");
 }
+
+/// 帮忙连接：真的开起来中转，关掉以后端口放开。
+#[test]
+fn relay_from_the_command_line() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let vps = Daemon::start(root.join("vps"));
+    let listen = || std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+    let port = |t: &std::net::TcpListener| t.local_addr().unwrap().port().to_string();
+    let (free, busy) = (port(&listen()), listen());
+    let busy_port = port(&busy);
+
+    let (ok, said) = vps.cli(&["relay", "status"]);
+    assert!(ok && said.contains("没有打开"), "{said}");
+    let (ok, said) = vps.cli(&["relay", "on", "--address", "10.0.0.5"]);
+    assert!(!ok && said.contains("不是公网地址"), "{said}");
+    let on = ["relay", "on", "--address", "8.8.4.4", "--port"];
+    let (ok, said) = vps.cli(&[&on[..], &[&*busy_port]].concat());
+    assert!(!ok && said.contains("占用"), "{said}");
+
+    let (ok, said) = vps.cli(&[&on[..], &[&*free]].concat());
+    assert!(ok && said.contains("还没有从外面试过"), "{said}");
+    assert!(said.contains("没有设备连着"), "{said}");
+    let here = ("127.0.0.1", free.parse::<u16>().unwrap());
+    std::net::TcpStream::connect(here).unwrap();
+    let (ok, said) = vps.cli(&["relay", "status"]);
+    assert!(
+        ok && said.contains(&free) && said.contains("今天 0 字节"),
+        "{said}"
+    );
+
+    let (ok, said) = vps.cli(&["relay", "off"]);
+    assert!(ok && said.contains("没有打开"), "{said}");
+    until("放开端口", || {
+        std::net::TcpStream::connect(here).is_err().then_some(())
+    });
+}

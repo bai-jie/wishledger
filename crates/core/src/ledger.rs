@@ -325,6 +325,10 @@ CREATE TABLE IF NOT EXISTS port_devices(
 -- 别的设备的一条，在这一台上打开时用哪个端口
 CREATE TABLE IF NOT EXISTS port_numbers(
   device TEXT NOT NULL, port TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY(device, port)) WITHOUT ROWID;
+-- 我的设备里帮忙连接的：在哪里、只认哪张证书（`linking::helping::Offer`）
+CREATE TABLE IF NOT EXISTS device_helps(device TEXT PRIMARY KEY, offer TEXT NOT NULL);
+-- 这一台帮忙中转了多少字节，day 是从 1970 年起的第几天；不记是谁和谁
+CREATE TABLE IF NOT EXISTS relay_days(day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL);
 -- 从别的设备来的用户命令：记录的编号，和是哪一台；`request` 是它答复的请求
 CREATE TABLE IF NOT EXISTS device_commands(
   command INTEGER PRIMARY KEY, device TEXT NOT NULL, request INTEGER);

@@ -441,7 +441,6 @@ impl Core {
         let t = std::thread::spawn(move || {
             me.listen(&core, &listener, &woken);
             drop(listener);
-            own::unmark(at.port());
         });
         *lock(&o.listening) = Some(t);
         lock(&self.ports.open.all).push(o);
@@ -449,7 +448,7 @@ impl Core {
     }
 
     /// 上次用的那个数字；没有用过、被占了就从原来的加一万起往后找。用了哪个就记下。
-    fn bind_number(&self, device: &DeviceKey, p: &Given) -> CommandResult<TcpListener> {
+    fn bind_number(&self, device: &DeviceKey, p: &Given) -> CommandResult<own::Listening> {
         let key = device.to_string();
         let (last, others) = self.store.tx(|tx| {
             let last: Option<u16> = tx
@@ -471,13 +470,11 @@ impl Core {
         let next = (first..first + NUMBERS).filter_map(|n| u16::try_from(n).ok());
         let next = next.filter(|n| !others.contains(n) && Some(*n) != last);
         for n in last.into_iter().chain(next) {
-            // 先记成自己的再听，中间没有空当
+            // 自己在听的，换了别的本机地址也不去挤
             if own::is(n) {
                 continue;
             }
-            own::mark(n);
-            let Ok(l) = TcpListener::bind((Ipv4Addr::LOCALHOST, n)) else {
-                own::unmark(n);
+            let Ok(l) = own::listen(Ipv4Addr::LOCALHOST, n) else {
                 continue;
             };
             if Some(n) != last {

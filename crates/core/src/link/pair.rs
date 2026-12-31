@@ -22,6 +22,7 @@ use super::{
     ask::HANDSHAKE,
     network::Address,
     purpose::{Opening, Purpose, Refusal, Reply},
+    relay::Pass,
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
 };
 use crate::{
@@ -38,6 +39,11 @@ impl Password {
         let mut all = [0; 16];
         getrandom::fill(&mut all).map_err(|e| format!("取不到随机数：{e}"))?;
         Ok(Self(all))
+    }
+
+    /// 帮忙连接的那台还不认得来配对的，中转凭它放行。由口令算出来：中转不可信，不给它口令本身。
+    pub fn relay_word(&self) -> String {
+        Pass::word(&hex(&self.0))
     }
 }
 

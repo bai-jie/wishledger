@@ -342,6 +342,10 @@ pub fn need(c: &Command) -> Need {
         | Pairing {}
         | AcceptPairing { .. }
         | StopPairing {}
+        // 让这一台在公网上开端口，也看得到别的设备什么时候连着
+        | HelpOthers { .. }
+        | StopHelping {}
+        | HelpingNow {}
         // 连同“这台设备做过什么”一起删掉
         | DeleteHistory { .. }
         // 会在这一台上弹出钥匙串的窗口，或改成存明文

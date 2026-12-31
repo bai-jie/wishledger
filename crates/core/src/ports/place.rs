@@ -90,6 +90,8 @@ pub(super) fn connect(host: Option<&str>, port: u16) -> Result<TcpStream, Why> {
         match TcpStream::connect_timeout(at, CONNECT) {
             // 没有人听的端口，连的时候自己碰巧用了同一个，就会连上自己
             Ok(s) if s.local_addr().ok() == s.peer_addr().ok() => why = Why::Nobody,
+            // 核对以后才开始听的，在这里拦住：连得上时它已经记着了
+            Ok(_) if is_ours(*at) => return Err(Why::NotAllowed),
             Ok(s) => return Ok(s),
             Err(e) if e.kind() == io::ErrorKind::ConnectionRefused => why = Why::Nobody,
             Err(_) => {}

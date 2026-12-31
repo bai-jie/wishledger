@@ -2,7 +2,7 @@
 
 use std::{
     io::{ErrorKind, Read, Write},
-    os::unix::net::UnixStream,
+    os::{fd::AsFd, unix::net::UnixStream},
 };
 
 use crate::link::{
@@ -28,21 +28,22 @@ fn each_socket_follows_its_line() {
     for id in 0..40 {
         let (a, b) = UnixStream::pair().unwrap();
         if id % 3 == 0 {
-            send(&core, &ToNetwork::Moved, None).unwrap();
+            send(&core, &ToNetwork::Moved, &[]).unwrap();
         }
-        send(&core, &connect(id), Some(&b)).unwrap();
+        send(&core, &connect(id), &[b.as_fd()]).unwrap();
         ours.push(a);
     }
     drop(core);
-    let mut orders = Orders::new(network);
+    let mut orders = Orders::<ToNetwork>::new(network);
     let mut next = 0;
-    while let Some((order, fd)) = orders.read().unwrap() {
+    while let Some((order, mut fds)) = orders.read().unwrap() {
         let ToNetwork::Connect { id, .. } = order else {
-            assert!(fd.is_none());
+            assert!(fds.is_empty());
             continue;
         };
         assert_eq!(id, next);
-        let mut stream = UnixStream::from(fd.unwrap());
+        let mut stream = UnixStream::from(fds.pop().unwrap());
+        assert!(fds.is_empty());
         stream.write_all(&[id as u8]).unwrap();
         next += 1;
     }
@@ -61,7 +62,7 @@ fn broken_lines_are_errors() {
         let (mut a, b) = UnixStream::pair().unwrap();
         a.write_all(bytes).unwrap();
         drop(a);
-        Orders::new(b).read()
+        Orders::<ToNetwork>::new(b).read()
     };
     let mut no_fd = serde_json::to_vec(&connect(1)).unwrap();
     no_fd.push(b'\n');

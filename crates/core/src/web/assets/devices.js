@@ -6,6 +6,7 @@ import { onPhone, run } from "/api.js";
 import { armed } from "/apps.js";
 import { action, button, confirm, copy, field, fill, h, handIn, message, refill, toast, turns, u } from "/dom.js";
 import { guest, may } from "/guest.js";
+import { helping } from "/helping.js";
 import { icon } from "/icons.js";
 import { drawQr } from "/qr.js";
 import { status, time } from "/words.js";
@@ -23,6 +24,7 @@ export function show(root, { id }) {
     return { title: "我的设备" };
   }
   if (id === "add") return add(root);
+  if (id === "help") return helping(root);
   if (id) return one(root, id);
   return overview(root);
 }
@@ -101,7 +103,9 @@ async function overview(root) {
           : h("p", { class: "hint" }, "要加一台，或改这里的设置，请到那台设备上做。")),
       h("section", {}, h("h2", {}, "端口转发"), h("ul", { class: "rows" }, h("li", {}, h("a", { class: "row", href: "#/ports" },
         h("span", { class: "row-main" }, "在外面也能连到家里的网页服务等"), icon("next"))))),
-      h("section", {}, h("h2", {}, "这一台"), naming(d, page.look), linking(d, page.look)));
+      h("section", {}, h("h2", {}, "这一台"), naming(d, page.look), linking(d, page.look),
+        may("helping_now") && h("ul", { class: "rows" }, h("li", {}, h("a", { class: "row", href: "#/devices/help" },
+          h("span", { class: "row-main" }, h("strong", {}, "帮忙连接"), h("p", {}, "不在同一个 Wi-Fi 下时，怎么连得上")), icon("next"))))));
   });
   await page.look();
   return { title: "我的设备", stop: page.stop };

@@ -652,3 +652,220 @@ fn the_own_key_is_not_a_secret_one_can_use() {
     pair_up(&desk, &phone, DeviceRights::Operate);
     assert_ne!(desk.key(), d);
 }
+
+// ---------- 帮忙连接 ----------
+
+use super::helping::Offer;
+use crate::{
+    command::{Problem, ProblemKind},
+    devices::NewDevice,
+    helper::Helper,
+    link::network::{CertificateSum, Helping, Relay},
+};
+
+fn offer(address: &str, port: u16, certificate: u8) -> Offer {
+    Offer {
+        address: address.into(),
+        port,
+        certificate: CertificateSum([certificate; 32]),
+    }
+}
+
+impl One {
+    /// 不经过配对，直接认得一台；它的网络公钥全是 `n`。
+    fn knows(&self, name: &str, mine: bool, n: u8) -> DeviceKey {
+        let key = Identity::generate().unwrap().1.key();
+        let new = NewDevice {
+            key,
+            name: name.into(),
+            said: name.into(),
+            kind: DeviceKind::Computer,
+            mine,
+            rights: DeviceRights::None,
+        };
+        self.core().add_device(new).unwrap();
+        let at = Address {
+            key: NetworkKey([n; 32]),
+            ips: vec![],
+            relay: None,
+        };
+        self.core().note_link(&key, Some(&at), None).unwrap();
+        key
+    }
+    /// 现在打开网络的话，用哪几台中转。
+    pub(crate) fn relays(&self) -> Vec<Helping> {
+        let helper = Helper::at("/bin/false");
+        let mut setup = Setup::new(helper, NetworkSeed([9; 32]));
+        self.core().set_up_helping(&mut setup).unwrap();
+        setup.relays
+    }
+    fn helping(&self) -> HelpingNow {
+        match self.run(Command::HelpingNow {}) {
+            Response::Helping(h) => *h,
+            r => panic!("{r:?}"),
+        }
+    }
+    fn problems(&self) -> Vec<Problem> {
+        match self.run(Command::Problems {}) {
+            Response::Problems(p) => p,
+            r => panic!("{r:?}"),
+        }
+    }
+    /// 要不要重新打开网络，看过就当作打开过了。
+    fn reopens(&self) -> bool {
+        let helping = &self.core().linking.helping;
+        let was = helping.changes();
+        helping.reopened();
+        was
+    }
+}
+
+#[test]
+fn a_helper_that_moves_is_found_again_and_a_removed_one_is_not_used() {
+    let net = Net::new();
+    let one = net.one("笔记本");
+    let vps = one.knows("机房", true, 3);
+    let core = one.core();
+    let says = |o| core.note_offer(&vps, o).unwrap();
+    assert!(one.relays().is_empty());
+
+    says(Some(offer("8.8.4.4", 7443, 1)));
+    assert!(one.reopens());
+    let r = one.relays();
+    assert_eq!((r.len(), r[0].host), (1, Some(NetworkKey([3; 32]))));
+    assert_eq!(r[0].relay.at, "8.8.4.4:7443".parse().unwrap());
+    assert!(r[0].pass.is_none());
+    assert_eq!(one.helping().helpers, ["机房"]);
+    // 又说了一遍一样的，不为它断开
+    says(Some(offer("8.8.4.4", 7443, 1)));
+    assert!(!one.reopens());
+
+    // 地址、端口、证书变了，都换成新的
+    for (o, at) in [
+        (offer("8.8.8.8", 7443, 1), "8.8.8.8:7443"),
+        (offer("8.8.8.8", 8443, 1), "8.8.8.8:8443"),
+        (offer("8.8.8.8", 8443, 2), "8.8.8.8:8443"),
+    ] {
+        says(Some(o.clone()));
+        assert!(one.reopens());
+        let r = one.relays();
+        let new = Relay {
+            at: at.parse().unwrap(),
+            certificate: o.certificate,
+        };
+        assert_eq!((r.len(), &r[0].relay), (1, &new));
+    }
+    // 地址写得不对的当作没有说
+    says(Some(offer("https://x/", 7443, 1)));
+    assert!(one.relays().is_empty());
+
+    says(Some(offer("8.8.4.4", 7443, 1)));
+    assert_eq!(one.relays().len(), 1);
+    one.run(Command::RemoveDevice { device: vps });
+    assert!(one.relays().is_empty());
+    assert!(one.helping().helpers.is_empty());
+    let rows = "SELECT count(*) FROM device_helps";
+    let left: i64 = (one.core().store)
+        .tx(|tx| tx.query_row(rows, [], |r| r.get(0)))
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// 帮忙的看得到谁和谁连，所以别人的不用。
+#[test]
+fn only_my_own_devices_help() {
+    let net = Net::new();
+    let one = net.one("笔记本");
+    let theirs = one.knows("小王的", false, 4);
+    let o = offer("8.8.4.4", 7443, 1);
+    one.core().note_offer(&theirs, Some(o.clone())).unwrap();
+    assert!(!one.reopens() && one.relays().is_empty());
+    // 不认得的更不用
+    let stranger = Identity::generate().unwrap().1.key();
+    one.core().note_offer(&stranger, Some(o)).unwrap();
+    assert!(!one.reopens() && one.relays().is_empty());
+}
+
+/// 只放行了 TCP 时，新来的靠配对码里的口令经中转进来。
+#[test]
+fn a_code_lends_the_relay_until_pairing_is_over() {
+    let net = Net::new();
+    let one = net.one("笔记本");
+    let code = |ip: &str| Code {
+        device: Identity::generate().unwrap().1.key(),
+        at: Address {
+            key: NetworkKey([3; 32]),
+            ips: vec![],
+            relay: Some(Relay {
+                at: ip.parse().unwrap(),
+                certificate: CertificateSum([1; 32]),
+            }),
+        },
+        password: Password([5; 16]),
+    };
+    let word = Password([5; 16]).relay_word();
+    assert!(!word.contains("05050505"), "中转看得到口令");
+    // 配对码是别人给的，不能让这一台去连内网里的
+    one.core().borrow_relay(&code("192.168.1.1:7443")).unwrap();
+    assert!(one.relays().is_empty());
+
+    let public = code("8.8.4.4:7443");
+    one.core().borrow_relay(&public).unwrap();
+    let r = one.relays();
+    assert_eq!((r.len(), r[0].pass.as_ref()), (1, Some(&word)));
+    // 没有配上：不再用
+    one.core().return_relay(false);
+    assert!(one.relays().is_empty());
+
+    // 配上了：等它说自己帮忙，中间不断
+    one.core().borrow_relay(&public).unwrap();
+    let vps = one.knows("机房", true, 3);
+    one.core().return_relay(true);
+    assert_eq!(one.relays().len(), 1);
+    one.core()
+        .note_offer(&vps, Some(offer("8.8.4.4", 7443, 1)))
+        .unwrap();
+    let r = one.relays();
+    assert_eq!((r.len(), r[0].pass.as_ref()), (1, None));
+
+    // 已经在用的那台介绍的第三台，不用口令，也不断开
+    one.reopens();
+    let mut third = public;
+    third.at.key = NetworkKey([8; 32]);
+    one.core().borrow_relay(&third).unwrap();
+    assert!(one.relays()[0].pass.is_none());
+}
+
+#[test]
+fn trouble_with_helping_needs_attention() {
+    let net = Net::new();
+    let one = net.one("机房");
+    let port = relay_port();
+    let on = |address: &str, port| Command::HelpOthers {
+        address: address.into(),
+        port,
+    };
+    assert!(one.fails(on("10.0.0.5", port)).contains("公网"));
+    assert!(one.fails(on("8.8.4.4", 80)).contains("1024"));
+    assert!(one.fails(on("http://x", port)).contains("域名"));
+    assert_eq!(one.helping().at, None);
+
+    one.run(on("8.8.4.4", port));
+    // 还没有认得别的设备，也开着网络等它们来
+    assert!(one.open() && one.problems().is_empty());
+    one.run(Command::SetLinking { on: false });
+    let p = one.problems();
+    assert_eq!((p[0].kind, &p[0].app), (ProblemKind::Stuck, &None));
+    assert!(p[0].text.contains("关着"), "{}", p[0].text);
+    one.run(Command::SetLinking { on: true });
+    assert!(one.problems().is_empty());
+
+    one.run(Command::StopHelping {});
+    assert_eq!(one.helping().at, None);
+    until("关掉网络", || is(!one.open()));
+}
+
+fn relay_port() -> u16 {
+    let free = std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+    free.local_addr().unwrap().port()
+}

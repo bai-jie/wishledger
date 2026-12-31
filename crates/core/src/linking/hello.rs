@@ -9,7 +9,10 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use super::On;
+use super::{
+    On,
+    helping::{Offer, TRY},
+};
 use crate::{
     core::Core,
     devices::{DeviceKey, DeviceRights},
@@ -40,6 +43,14 @@ struct Hello {
     at: Option<Address>,
     #[serde(deserialize_with = "rights")]
     gives: DeviceRights,
+    /// 它帮忙连接。看不懂的当作没有，别的照样有用
+    #[serde(default, deserialize_with = "maybe")]
+    helps: Option<Offer>,
+}
+
+fn maybe<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Offer>, D::Error> {
+    let v = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(v).ok())
 }
 
 /// 挡在上层的 `answers` 前面：配对、问候由这里答，别的转交。
@@ -54,7 +65,7 @@ impl Answers for Front {
     }
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
-            PATH => MOST,
+            PATH | TRY => MOST,
             wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
@@ -63,6 +74,12 @@ impl Answers for Front {
         if path == wire::PATH {
             let own = self.core.upgrade().and_then(|c| c.ports_given(who).ok());
             return own.map_or_else(|| Answer::text(503, "正在退出"), Answer::bytes);
+        }
+        if path == TRY {
+            return match self.core.upgrade() {
+                Some(core) => core.try_helper(who, &body),
+                None => Answer::text(503, "正在退出"),
+            };
         }
         if path != PATH {
             return self.inner.answer(who, path, body);
@@ -105,6 +122,7 @@ impl Core {
             who: self.own_card()?,
             at: network.and_then(|n| n.address().ok()),
             gives: d.rights,
+            helps: self.own_offer()?,
         };
         Ok(serde_json::to_vec(&hello).ok())
     }
@@ -121,7 +139,8 @@ impl Core {
         let at = h.at.filter(|a| !a.ips.is_empty() || a.relay.is_some());
         let noted = self
             .device_says(who, &h.who)
-            .and_then(|()| self.note_link(who, at.as_ref(), Some(h.gives)));
+            .and_then(|()| self.note_link(who, at.as_ref(), Some(h.gives)))
+            .and_then(|()| self.note_offer(who, h.helps));
         if let Err(e) = noted {
             eprintln!("记不下别的设备：{e}");
         }

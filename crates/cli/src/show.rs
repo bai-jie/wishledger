@@ -13,7 +13,7 @@ use wishledger_core::{
     devices::{Device, DeviceKey, DeviceRights, OnDevice},
     examples::ExampleResult,
     failure::Failure,
-    linking::{DeviceNow, DevicesInfo, IdentityNow, LinkState},
+    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, LinkState},
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     ports::{PortEntry, PortsInfo},
@@ -409,6 +409,40 @@ fn operation(o: &Operation) -> String {
 fn on_device(d: &OnDevice) -> String {
     let gone = if d.removed { "（已移除）" } else { "" };
     format!("“{}”{gone}上", esc(&d.name))
+}
+
+fn helping(h: &HelpingNow) -> String {
+    let mut out = match &h.at {
+        Some(at) => {
+            let (address, port) = (esc(&at.address), at.port);
+            format!("帮忙连接打开了：{address} 端口 {port}（TCP 和 UDP）")
+        }
+        None => "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into(),
+    };
+    if !h.helpers.is_empty() {
+        let _ = write!(out, "\n帮这一台的：{}", esc(&h.helpers.join("、")));
+    }
+    if h.at.is_none() {
+        return out;
+    }
+    match &h.trouble {
+        Some(why) => {
+            let _ = write!(out, "\n现在用不了：{}", esc(why));
+        }
+        None if h.running => {
+            let _ = match &h.connected[..] {
+                [] => write!(out, "\n现在没有设备连着"),
+                all => write!(out, "\n现在连着 {} 台：{}", all.len(), esc(&all.join("、"))),
+            };
+        }
+        None => out += "\nwishledger 要一直开着才能帮忙：运行 wishledger serve",
+    }
+    let (today, month) = (contents::size(h.today), contents::size(h.month));
+    let _ = write!(out, "\n中转了：今天 {today}，最近 30 天 {month}");
+    for line in &h.checked {
+        let _ = write!(out, "\n{}", esc(line));
+    }
+    out
 }
 
 fn devices(i: &DevicesInfo) -> String {
@@ -1863,13 +1897,21 @@ pub fn response(r: &Response) -> String {
             p,
             |p| {
                 let run = p.run_id.map_or(String::new(), |r| format!("（运行 {r}）"));
+                let app = p.app.as_deref();
                 let next = match (&p.failure, p.run_id) {
                     (Some(f), Some(r)) => {
-                        format!("\n  {}", failed(f, &p.app, r).replace('\n', "\n  "))
+                        format!(
+                            "\n  {}",
+                            failed(f, app.unwrap_or_default(), r).replace('\n', "\n  ")
+                        )
                     }
                     _ => String::new(),
                 };
-                format!("{}：{}{run}{next}", esc(&p.app), esc(&p.text))
+                format!(
+                    "{}：{}{run}{next}",
+                    esc(app.unwrap_or("帮忙连接")),
+                    esc(&p.text)
+                )
             },
             "没有需要留意的事",
         ),
@@ -1891,6 +1933,7 @@ pub fn response(r: &Response) -> String {
         Response::Devices(i) => devices(i),
         Response::Pairing(_) => "好了".into(),
         Response::Ports(p) => ports(p),
+        Response::Helping(h) => helping(h),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

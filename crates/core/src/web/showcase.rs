@@ -103,6 +103,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "accept_pairing" => "devices",
         "ports" | "add_port" | "change_port" | "remove_port" | "revoke_port" | "open_port"
         | "close_port" => "ports",
+        "help_others" | "stop_helping" | "helping_now" => "helping",
         "pairing" | "start_pairing" | "stop_pairing" => "pairing",
         "discard_pending"
         | "choose_provider"

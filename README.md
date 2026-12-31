@@ -228,6 +228,10 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
 
+### 在 VPS 上帮其他设备互相连接
+
+设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙，照 [docs/vps.md](docs/vps.md) 做。
+
 ### 安装（Mac）
 
 要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或下载试用版（只有 Apple 芯片的，Intel 的要自己编译）：
