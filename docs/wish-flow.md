@@ -1,4 +1,4 @@
-# 许愿的新流程（方案，还没做，等用户看过再动手）
+# 许愿的新流程（方案，第 1 步已做，其余还没做）
 
 现在的做法见 [design.md 第 7 节](design.md#7-许愿生成)。这里的“打算、草样、样本、草稿、轮”是新词，动手时先加进术语表。
 
@@ -216,7 +216,7 @@
 
 | 步 | 做什么 | 大概改哪些 |
 |---|---|---|
-| 1 | 并排试看、接着说、换回没启用过的版本、改了什么 | `wish/mod.rs`、`system.rs`（换回）、`command.rs`、`web/mod.rs`，新的 `wish/talk.rs`（接着哪一次，新表）、`ui/diff.rs`；网页新的 `workbench.js`，`wish.js`、`apps.js`、`shell.css` |
+| 1（已做） | 并排试看、接着说、换回没启用过的版本、改了什么 | `wish/mod.rs`、`system.rs`（换回）、`command.rs`、`web/mod.rs`，新的 `wish/talk.rs`（接着哪一次，新表）、`ui/diff.rs`；网页新的 `workbench.js`，`wish.js`、`apps.js`、`shell.css` |
 | 2 | 边写边显示代码 | `progress.rs`（多给代码的文字，点开才给）；网页 `progress.js`，用现有的 `code-colors.js` |
 | 3 | 三种改法的试验；够好才换用小的 agent 循环 | 新的 `wish/draft.rs`（草稿、按原文换）、`wish/agent.rs`（循环、上限、退路），`wish/prompt.rs`、`wish/mod.rs`；`model_call.rs`、`models.rs`（收发工具调用、命中缓存的数量和价格，改了格式要迁移）、`model_hints.rs`（哪些模型用哪种）、`progress.rs` |
 | 4 | 打算、选项、草样；可以用的应用、现成的先问 | 新的 `wish/plan.rs`（提示词、检查）、`wish/usable.rs`（哪些应用、给模型看的约定、总开关），`wish/mod.rs`、`wish/prompt.rs`、`progress.rs`，“会发给谁”的说明；放宽一起启用时 `together.rs`、`providers.rs`；网页新的 `draft.js`，`progress.js`、`wish.js` |
