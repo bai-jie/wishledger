@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # 没有 arm64 的机器时，用 qemu 模拟一台来跑 check.sh（seccomp、内存上限和指针标记都是真的）
 # 用法：qemu.sh <arm64 的 Linux 内核> <arm64 的静态 busybox> <check.sh 的三个参数…>
+# 安装包里的程序是动态链接的，要跑它就再给 SYSTEM=<目录>，里面是安卓的 bin/linker64 和 lib64/{libc,libm,libdl}.so，
+# 可以从 AOSP 的 prebuilts/runtime 里 com.android.runtime-arm64.apex 取出来
+# 模拟的机器慢，解大图片的几个测试会超过自己的时限，真的 arm64 上不会
 set -euo pipefail
 here=$(dirname "$(realpath "$0")")
 d=$(mktemp -d)
@@ -11,6 +14,7 @@ cp "$3" "$d/root/wishledger"
 cp "$4" "$d/root/tests"
 cp -r "$5" "$d/root/apps"
 cp "$here/check.sh" "$d/root/"
+[ -z "${SYSTEM:-}" ] || cp -r "$SYSTEM" "$d/root/system"
 cat > "$d/root/init" <<'I'
 #!/bin/busybox sh
 /bin/busybox --install -s /bin
