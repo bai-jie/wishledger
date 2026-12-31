@@ -56,7 +56,7 @@ def tally(more="", permissions={}):
 def pressed(label): return "    { type: 'button', label: '" + label + "', action: { name: 'zero' } },\n"
 if "过百告诉我" in p: out(tally(pressed("清零") + pressed("归零"), {"notify": True}))
 if "再加归零" in p: out(tally(pressed("清零") + pressed("归零")))
-if "慢一点改" in p: time.sleep(6); out(tally(pressed("清零") + "    { type: 'text', text: '慢慢数' },\n"))
+if "慢一点改" in p: time.sleep(15); out(tally(pressed("清零") + "    { type: 'text', text: '慢慢数' },\n"))
 if "能清零" in p: out(tally(pressed("清零")))
 if "帮我数数" in p: out(tally())
 if "你帮用户换 wishledger" in p:
