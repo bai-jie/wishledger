@@ -266,7 +266,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 
 ## 开发
 
-- `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/desktop`：桌面版，单独一个工作区；`android/`：安卓版的外壳；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`apps/`：样例应用。
+- `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/desktop`：桌面版，单独一个工作区；`android/`：安卓版的外壳；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`crates/link`：设备互联的网络进程，里面是 iroh，怎么试见 `tests/link/README.md`；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 - 测试联网的应用：调试版（不含发布的程序）认 `WISHLEDGER_TEST_SITE=127.0.0.1:端口`，应用要去的网站全都换成本机这个假的，`tests/ui/run.py` 用它。
 - 试“过了几天会怎样”：调试版认 `WISHLEDGER_TEST_DAYS_AHEAD=天数`，程序的时间快这么多天，系统时间不动。
