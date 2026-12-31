@@ -20,6 +20,7 @@ use crate::{
     command::{Command, CommandError, CommandErrorCode, CommandResult},
     core::Core,
     ledger::{DbResult, Record, RecordType, field},
+    link::pair::Card,
     text::{is_deceptive, same_name},
 };
 
@@ -323,6 +324,15 @@ pub fn need(c: &Command) -> Need {
         | RenameDevice { .. }
         | SetDeviceRights { .. }
         | RemoveDevice { .. }
+        | NameThisDevice { .. }
+        | SetLinking { .. }
+        | SetIdentity { .. }
+        // 配对要有人在这一台面前
+        | StartPairing {}
+        | JoinDevice { .. }
+        | Pairing {}
+        | AcceptPairing { .. }
+        | StopPairing {}
         // 连同“这台设备做过什么”一起删掉
         | DeleteHistory { .. }
         // 会在这一台上弹出钥匙串的窗口，或改成存明文
@@ -477,6 +487,16 @@ fn tidy(said: &str, max: usize) -> String {
     cut.trim().into()
 }
 
+/// 一台设备自己报的名字里能显示的部分；可能一个字也不剩。
+pub(crate) fn tidy_name(said: &str) -> String {
+    tidy(said, MAX_NAME)
+}
+
+/// 用户给这一台自己起的名字。
+pub(crate) fn own_name(name: &str) -> CommandResult<String> {
+    check_name(&[], &DeviceKey([0; 32]), name)
+}
+
 /// 用户起的名字能不能用。`all`：认得的设备；和 `key` 自己的一样不算重名。
 fn check_name(all: &[Device], key: &DeviceKey, name: &str) -> CommandResult<String> {
     let bad = |m: String| Err(error(CommandErrorCode::Invalid, m));
@@ -547,8 +567,8 @@ impl Core {
     /// 配对好了，用户也确认了。由确认配对的那条用户命令调用，它会记账。已经认得的换成新的；
     /// 以前移除过的，旧的记录又对得上它。
     pub fn add_device(&self, d: NewDevice) -> CommandResult<Device> {
-        let most = self.limits().devices;
-        self.store.tx(|tx| {
+        let (most, mut less) = (self.limits().devices, false);
+        let added = self.store.tx(|tx| {
             let all = devices_in(tx)?;
             if all.iter().filter(|x| x.key != d.key).count() >= most {
                 let m = format!("最多认得 {most} 台设备，先移除不用的");
@@ -558,6 +578,7 @@ impl Core {
                 Ok(n) => n,
                 Err(e) => return Ok(Err(e)),
             };
+            less = all.iter().any(|x| x.key == d.key && x.rights > d.rights);
             let now = self.now();
             let device = Device {
                 key: d.key,
@@ -583,7 +604,24 @@ impl Core {
                 ],
             )?;
             Ok(Ok(device))
-        })?
+        })??;
+        if less {
+            self.streams.cut_from(&added.key);
+        }
+        Ok(added)
+    }
+
+    /// 认得的一台说了自己现在的名字、是什么设备。用户确认过的名字不变。
+    pub(crate) fn device_says(&self, key: &DeviceKey, who: &Card) -> DbResult<()> {
+        let (said, kind) = (tidy_name(&who.name), code(who.kind));
+        self.store.tx(|tx| {
+            tx.prepare_cached(
+                "UPDATE devices SET said = ?2, kind = ?3
+                 WHERE key = ?1 AND removed IS NULL AND (said <> ?2 OR kind <> ?3)",
+            )?
+            .execute([key.to_string(), said, kind])
+            .map(|_| ())
+        })
     }
 
     /// 改一台认得的设备，返回改好以后全部的。
@@ -650,6 +688,7 @@ impl Core {
             Ok(Ok(()))
         })?;
         self.streams.cut(device);
+        self.forget_link(device)?;
         Ok(left)
     }
 

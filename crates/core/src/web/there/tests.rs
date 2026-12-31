@@ -20,6 +20,7 @@ use crate::{
     link::{
         ask::{Answer, Answers},
         fake::{Fake, Wires},
+        links::Links,
         network::Network,
         secure::Identity,
     },
@@ -189,7 +190,10 @@ impl Two {
         Self {
             _root: root,
             wires,
-            web: Web::start(near.clone(), Some(links)).unwrap(),
+            web: {
+                near.use_links(links);
+                Web::start(near.clone()).unwrap()
+            },
             near,
             far,
             net: there,
@@ -546,7 +550,8 @@ fn every_device_has_its_own_door() {
             it.key()
         })
         .collect();
-    let web = Web::start(near, Some(links)).unwrap();
+    near.use_links(links);
+    let web = Web::start(near).unwrap();
     let own = Page::new(&web.open().unwrap().url);
     let ask = |what: &str, key| own.post("/api/there", &json!({what: key})).json();
     let pages: Vec<_> = (far.iter())

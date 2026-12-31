@@ -50,7 +50,6 @@ use crate::{
     capability::CAPABILITIES,
     command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     devices::{DeviceKey, Need, need},
-    link::links::Links,
     llm::{LlmConfig, LlmUse},
     picking,
     sandbox::engine,
@@ -182,6 +181,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/api.js" => js(file!("api.js")),
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
+        "/devices.js" => js(file!("devices.js")),
         "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
@@ -404,7 +404,15 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Devices {}
         | RenameDevice { .. }
         | SetDeviceRights { .. }
-        | RemoveDevice { .. } => Ok(()),
+        | RemoveDevice { .. }
+        | NameThisDevice { .. }
+        | SetLinking { .. }
+        | SetIdentity { .. }
+        | StartPairing {}
+        | JoinDevice { .. }
+        | Pairing {}
+        | AcceptPairing { .. }
+        | StopPairing {} => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -524,11 +532,11 @@ pub fn page(path: &str) -> Option<Page> {
 }
 
 impl Web {
-    fn new(system: Arc<System>, address: SocketAddr, links: Option<Arc<Links>>) -> Arc<Self> {
+    fn new(system: Arc<System>, address: SocketAddr, listens: bool) -> Arc<Self> {
         // cookie 不区分端口，名字带上端口，两个常驻进程才不会互相覆盖
         let cookie = format!("wishledger_{}", address.port());
         let gate = Gate::new(address.to_string(), Some(cookie));
-        let there = links.map(|l| Arc::new(There::new(system.clone(), l, gate.origin())));
+        let there = listens.then(|| Arc::new(There::new(system.clone(), gate.origin())));
         Arc::new(Self {
             system,
             address,
@@ -543,7 +551,7 @@ impl Web {
 
     /// 不监听：由同一个 app 里的外壳转交，见 [`Web::call`]。
     pub fn inside(system: Arc<System>) -> Arc<Self> {
-        Self::new(system, (Ipv4Addr::UNSPECIFIED, 0).into(), None)
+        Self::new(system, (Ipv4Addr::UNSPECIFIED, 0).into(), false)
     }
 
     /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
@@ -597,10 +605,10 @@ impl Web {
         }
     }
 
-    /// 开始监听。端口由系统分配。`links`：连着别的设备的线，有才能打开它们。
-    pub fn start(system: Arc<System>, links: Option<Arc<Links>>) -> io::Result<Arc<Self>> {
+    /// 开始监听。端口由系统分配。
+    pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let web = Self::new(system, listener.local_addr()?, links);
+        let web = Self::new(system, listener.local_addr()?, true);
         gate::serve(vec![listener], &web, &web.connections);
         Ok(web)
     }

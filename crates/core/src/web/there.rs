@@ -35,9 +35,10 @@ use crate::{
     devices::{Device, DeviceKey, DeviceKind},
     link::{
         ask::{LARGEST, Unanswered},
-        links::{Line, Links},
+        links::Line,
         listen::Seat,
     },
+    linking::LinkState,
     system::System,
 };
 
@@ -94,7 +95,6 @@ fn offline(e: &Unanswered) -> Reply {
 pub struct Far {
     system: Arc<System>,
     key: DeviceKey,
-    line: Arc<Line>,
     /// 它的页面；还没有取到时没有
     pages: Mutex<Option<Arc<Pack>>>,
     /// 连上了，但它不让看：它说的原因
@@ -114,33 +114,14 @@ pub struct Look {
     pub mine: bool,
     /// 最后一次在线（毫秒时间戳）
     pub seen: i64,
-    pub state: State,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[cfg_attr(test, derive(Deserialize))]
-#[serde(rename_all = "snake_case", tag = "is")]
-pub enum State {
-    /// 第一次连，还没有结果
-    Connecting,
-    /// 能用了。`relayed`：经中转；还不知道怎么连着的时候没有
-    Up {
-        relayed: Option<bool>,
-        /// 来回多少毫秒
-        round_trip: Option<u64>,
-    },
-    /// 连不上、断开了，会接着试
-    Down { why: String },
-    /// 找到了，但它不让这一台操作：没有给权限，或不认得这一台了
-    Refused { why: String },
+    pub state: LinkState,
 }
 
 impl Far {
-    fn new(system: Arc<System>, key: DeviceKey, line: Arc<Line>) -> Arc<Self> {
+    fn new(system: Arc<System>, key: DeviceKey) -> Arc<Self> {
         Arc::new(Self {
             system,
             key,
-            line,
             pages: Mutex::default(),
             refused: Mutex::default(),
             files: Mutex::default(),
@@ -156,6 +137,11 @@ impl Far {
         })
     }
 
+    /// 和它之间的线，每次现拿：网络关了再开，就是另一条。没有的话说为什么。
+    fn line(&self) -> Result<Arc<Line>, Unanswered> {
+        self.system.link_to(&self.key).map_err(Unanswered::NotDone)
+    }
+
     /// 看它的页面换了没有，断着就试着连一次。同时只有一处在做，别处马上返回。
     fn refresh(&self) {
         let Some(_only) = Seat::take(&self.fetching, 1).filter(|_| self.device().is_ok()) else {
@@ -164,9 +150,10 @@ impl Far {
         let old = lock(&self.pages).clone();
         let have: Vec<_> = old.into_iter().chain([Pack::own().clone()]).collect();
         let question = Pack::question(&have);
-        let said = match self.line.now().up {
-            true => self.line.ask(pack::PATH, question.as_bytes()),
-            false => match self.line.reach(pack::PATH, question.as_bytes()) {
+        let Ok(line) = self.line() else { return };
+        let said = match line.now().up {
+            true => line.ask(pack::PATH, question.as_bytes()),
+            false => match line.reach(pack::PATH, question.as_bytes()) {
                 Some(r) => r,
                 None => return,
             },
@@ -191,25 +178,20 @@ impl Far {
     /// 现在怎样。没有连着就在后台试着连，下次来看就知道。
     pub fn look(self: &Arc<Self>) -> CommandResult<Look> {
         let d = self.device()?;
-        let now = self.line.now();
+        let line = self.system.link_to(&self.key);
+        let now = line.as_ref().map(|l| LinkState::of(l));
+        let now = now.unwrap_or_else(|why| LinkState::Down { why: why.clone() });
+        let up = matches!(now, LinkState::Up { .. });
         let refused = lock(&self.refused).clone();
         let ready = lock(&self.pages).is_some();
-        if !now.up || !ready || refused.is_some() {
+        if !up || !ready || refused.is_some() {
             let me = self.clone();
             std::thread::spawn(move || me.refresh());
         }
-        let state = match (now.up, now.trouble, refused) {
-            (true, _, Some(why)) => State::Refused { why },
-            (false, Some(why), _) if now.refused => State::Refused { why },
-            (true, ..) if ready => {
-                let route = self.line.route();
-                State::Up {
-                    relayed: route.as_ref().map(|r| r.direct.is_none()),
-                    round_trip: route.map(|r| r.round_trip.as_millis() as u64),
-                }
-            }
-            (false, Some(why), _) => State::Down { why },
-            _ => State::Connecting,
+        let state = match (now, refused) {
+            (LinkState::Up { .. }, Some(why)) => LinkState::Refused { why },
+            (LinkState::Up { .. }, None) if !ready => LinkState::Connecting,
+            (now, _) => now,
         };
         Ok(Look {
             name: d.name,
@@ -228,7 +210,7 @@ impl Far {
         if let Err(e) = self.device() {
             return error(e);
         }
-        match self.line.ask(path, content) {
+        match self.line().and_then(|l| l.ask(path, content)) {
             Ok(a) => {
                 self.system.knows_device(&self.key);
                 Reply::new(status(a.status), kind(&a.kind), a.body)
@@ -269,7 +251,7 @@ impl Far {
 
     /// 单独取一个文件。
     fn fetch(&self, path: &str) -> Reply {
-        match self.line.ask(path, b"") {
+        match self.line().and_then(|l| l.ask(path, b"")) {
             Ok(a) => Reply::new(status(a.status), kind(&a.kind), a.body),
             Err(e) => Reply::new(503, TEXT, format!("取不到：{e}").into_bytes()),
         }
@@ -279,7 +261,6 @@ impl Far {
 /// 这一台打开着的别的设备。
 pub(super) struct There {
     system: Arc<System>,
-    links: Arc<Links>,
     /// 这一台自己的页面是哪个来源：只有它能把那边的页面放进框里
     around: String,
     doors: Mutex<HashMap<DeviceKey, Arc<Door>>>,
@@ -297,10 +278,9 @@ enum Ask {
 }
 
 impl There {
-    pub fn new(system: Arc<System>, links: Arc<Links>, around: String) -> Self {
+    pub fn new(system: Arc<System>, around: String) -> Self {
         Self {
             system,
-            links,
             around,
             doors: Mutex::default(),
         }
@@ -312,12 +292,8 @@ impl There {
         if let Some(d) = doors.get(key) {
             return Ok(d.clone());
         }
-        let known = (self.system.device(key)).and_then(|_| self.links.to(key));
-        let line = known.ok_or_else(|| {
-            let m = "不认得那台设备，可能已经在这一台上移除了";
-            CommandError::new(CommandErrorCode::UnknownDevice, m)
-        })?;
-        let far = Far::new(self.system.clone(), *key, line);
+        let far = Far::new(self.system.clone(), *key);
+        far.device()?;
         let door = Door::open(far, self.around.clone()).map_err(|e| {
             let m = format!("开不了给那台设备的端口：{e}");
             CommandError::new(CommandErrorCode::Internal, m)

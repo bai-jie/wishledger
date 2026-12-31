@@ -5,11 +5,11 @@ import http from "node:http";
 import { NAME } from "./browsers.mjs";
 
 export async function devices({ host, context, page, until, sleep, step, shot }) {
-  const { own: me, far, bad } = await host.devices();
-  // 这一台刚才重新启动过
+  const { bad } = await host.devices();
   await page.goto(await host.url());
   await page.waitForSelector("#nav a");
   const { origin } = new URL(page.url());
+  const { me, far } = await pairing({ host, page, until, step, shot });
 
   /** 最上面一条，和框里那台设备的页面。 */
   const bar = (p = page) => p.$eval("#there", (e) => e.innerText);
@@ -112,6 +112,99 @@ export async function devices({ host, context, page, until, sleep, step, shot })
   // 关掉：回到自己的页面，还登录着
   await page.evaluate(() => [...document.querySelectorAll("#there button")].find((b) => b.innerText === "关掉").click());
   await page.waitForSelector("#nav a");
+
+  step("在“我的设备”里移除：问一次，然后不再认得");
+  await until("回到了“我的设备”", () => page.evaluate(() => location.hash === "#/devices"));
+  await page.evaluate((k) => { location.hash = `#/devices/${k}`; }, bad);
+  await until("坏电脑的一页", async () => (await page.$eval("#main", (e) => e.innerText)).includes("马上断开，不再认得它"));
+  const press = (root) => page.evaluate((root) => [...document.querySelectorAll(`${root} button`)].find((b) => b.innerText === "移除").click(), root);
+  await press("#main");
+  await page.waitForSelector("dialog[open]");
+  await sleep(500);
+  await press("dialog[open]");
+  await until("列表里没有了", async () => {
+    const { devices: left } = (await host.ask({ command: "devices" })).data;
+    return !left.some((d) => d.key === bad) && page.evaluate(() => location.hash === "#/devices" && !document.querySelector("#main").innerText.includes("坏电脑"));
+  });
+}
+
+/** 在“我的设备”里和书房电脑配对，再打开它。返回两台的设备公钥。 */
+async function pairing({ host, page, until, step, shot }) {
+  const text = () => page.$eval("#main", (e) => e.innerText);
+  const says = (t) => until(`写着“${t}”`, async () => (await text()).includes(t));
+  const click = (t, root = "#main") => until(`按钮“${t}”`, () => page.evaluate((t, root) => {
+    const b = [...document.querySelectorAll(`${root} :is(button, a, label)`)].find((e) => e.innerText.trim() === t && e.checkVisibility() && !e.disabled);
+    b?.click();
+    return !!b;
+  }, t, root));
+  const far = async (command) => (await host.far_ask(command)).data;
+  const asking = () => until("那台有人来配对", async () => {
+    const p = await far({ command: "pairing" });
+    return p.is === "asking" && p.guest;
+  });
+
+  step("配对：粘贴另一台的配对码，两边数字一样，那边同意了才成");
+  await page.evaluate(() => { location.hash = "#/me"; });
+  await until("“我的”里有这一页", async () => (await text()).includes("我的设备"));
+  await page.evaluate(() => { location.hash = "#/devices"; });
+  await says("坏电脑");
+  await click("加一台");
+  await page.waitForSelector("textarea[name=code]");
+  const paste = async (code) => {
+    await page.$eval("textarea[name=code]", (e, code) => { e.value = code; }, code);
+    await click("配对");
+  };
+  await paste((await far({ command: "start_pairing" })).code);
+  let guest = await asking();
+  assert.equal(guest.said, "笔记本");
+  await until("数字一样", async () => (await text()).includes(guest.number));
+  await shot("配对-等那边同意", { only: ["", "-手机"] });
+  await far({ command: "stop_pairing" });
+  await says("没有配对");
+  assert.ok(!(await far({ command: "devices" })).devices.length, "没有同意就不记下");
+
+  await paste((await far({ command: "start_pairing" })).code);
+  guest = await asking();
+  await far({ command: "accept_pairing", device: guest.key, name: "笔记本", mine: true, rights: "approve" });
+  await until("配好了，到了那台的一页", () => page.evaluate(() => /^#\/devices\/[0-9a-f]{64}$/.test(location.hash)));
+  await says("能操作，也能替它批准");
+  const key = await page.evaluate(() => location.hash.split("/").at(-1));
+
+  step("在这一台上显示配对码：对方来了要在这里同意；走开就作废");
+  await page.evaluate(() => { location.hash = "#/devices/add"; });
+  await click("显示配对码");
+  const code = () => page.$eval(".pair-code", (e) => e.innerText);
+  await until("配对码", async () => !!(await page.$(".pair-code")));
+  await shot("配对-配对码", { only: ["", "-深色", "-手机"] });
+  const left = await code();
+  await page.evaluate(() => { location.hash = "#/devices"; });
+  await until("走开就停了", async () => (await host.ask({ command: "pairing" })).data.is === "idle");
+  await assert.rejects(host.far_ask({ command: "join_device", code: left, mine: true }));
+  await click("加一台");
+  await click("显示配对码");
+  await until("新的配对码", async () => !!(await page.$(".pair-code")) && await code() !== left);
+  await host.far_join(await code());
+  await says("以前配对过，你叫它“书房电脑”");
+  const { number } = (await host.ask({ command: "pairing" })).data.guest;
+  await says(number);
+  await shot("配对-要不要同意", { only: ["", "-深色", "-手机"] });
+  await click("同意");
+  await until("到了那台的一页", () => page.evaluate((k) => location.hash === `#/devices/${k}`, key));
+
+  step("“我的设备”：在不在线、改名字、打开它");
+  await says("在线，直连");
+  await page.$eval(".page input[name=name]", (e) => { e.value = "书房"; e.dispatchEvent(new Event("input", { bubbles: true })); });
+  await click("保存", "[data-keep=name]");
+  await until("改了名字", async () => (await page.$eval("h1", (e) => e.innerText)) === "书房");
+  await host.ask({ command: "rename_device", device: key, name: "书房电脑" });
+  await shot("我的设备-一台", { only: ["", "-手机"] });
+  await page.evaluate(() => { location.hash = "#/devices"; });
+  await says("书房电脑");
+  await shot("我的设备", { only: ["", "-深色", "-手机"] });
+  await page.evaluate((k) => { location.hash = `#/devices/${k}`; }, key);
+  await click("打开它的页面");
+  await until("打开了", () => page.url().endsWith(`/there/${key}`));
+  return { me: guest.key, far: key };
 }
 
 /** 不怀好意的那台把能想到的都试一遍。用另外的窗口：故意违反，会有很多报错。 */

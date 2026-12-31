@@ -9,7 +9,7 @@ import { enter, hear } from "/look.js";
 import { time } from "/words.js";
 
 /** 关掉以后回到哪里。 */
-const BACK = "/#/me";
+const BACK = "/#/devices";
 const device = location.pathname.split("/").at(-1);
 const bar = document.getElementById("there");
 const main = document.getElementById("main");

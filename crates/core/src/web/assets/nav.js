@@ -10,7 +10,7 @@ const under = {
   apps: "apps", app: "apps", open: "apps", explain: "apps", data: "apps",
   wish: "wish", sample: "wish",
   timeline: "timeline", fix: "timeline",
-  me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", look: "me", phone: "me", help: "me", about: "me",
+  me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", devices: "me", look: "me", phone: "me", help: "me", about: "me",
 };
 export const partOf = (page) => under[page] ?? "apps";
 

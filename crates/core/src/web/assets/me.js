@@ -3,6 +3,7 @@
 import { onPhone, run } from "/api.js";
 import { fresh } from "/about.js";
 import { h, fill, u } from "/dom.js";
+import { may } from "/guest.js";
 import { icon } from "/icons.js";
 import { look } from "/look.js";
 import { words } from "/looks.js";
@@ -14,6 +15,7 @@ import { total } from "/words.js";
 export async function show(root, { shared }) {
   async function draw() {
     const [models, secrets, rules, storage, place, about] = await Promise.all(["models", "secrets", "rules", "storage", "data_place", "about"].map((c) => run(c)));
+    const devices = may("devices") ? await run("devices") : undefined;
     const n = shared.approvals.length;
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
@@ -37,11 +39,20 @@ export async function show(root, { shared }) {
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
         row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着"),
         row("folder", onPhone() ? "占用空间" : "数据在哪", "#/place", taken(place))),
+      devices && group(row("devices", "我的设备", "#/devices", ...linked(devices))),
       onPhone() && group(row("bell", "在手机上：权限、保持运行", "#/phone", off > 0 ? `${off} 样没打开` : "", off > 0 && "warn")),
       group(row("help", "帮助", "#/help", ""), row("info", "关于", "#/about", fresh(about) ? "有新版本" : "", fresh(about) && "warn")));
   }
   await draw();
   return { title: "我的", changed: draw };
+}
+
+/** 其他设备现在怎样，和要不要提醒。 */
+function linked({ devices, on, identity }) {
+  if (identity !== "fine") return ["要你看一下", "warn"];
+  if (devices.length === 0) return ["还没有加"];
+  if (!on) return ["互联关着"];
+  return [`${devices.filter((d) => d.state?.is === "up").length} 台在线，共 ${devices.length} 台`];
 }
 
 const answers = [

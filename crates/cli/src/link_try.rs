@@ -5,17 +5,13 @@
 //!   另一台：wishledger __try-link to '那一串字'
 //!   只有一台：wishledger __try-link cost          自己连自己，看安全层多花多少
 //!
-//! 只有 `pair` 会写数据目录：配对做好以前，让两个试验用的数据目录互相认得，好打开另一台的页面。
-//!
-//!   wishledger __try-link pair 笔记本=目录一 书房电脑=目录二
-//!   两边各自 wishledger --data-dir 目录 ui，再在一边打开 http://…/there/另一台的设备公钥
-//!   不怀好意的另一台：wishledger __try-link pretend 目录二 文件夹      只会照文件夹里的答
+//! 试不怀好意的另一台：`pretend 配对码 文件夹` 像平常的设备那样配对，之后问什么都照文件夹里的答。
 //!
 //! 模拟两个家用路由器的跑法见 tests/link/README.md。
 
 use std::{
     io::{Read, Write},
-    net::{IpAddr, Ipv4Addr, Shutdown},
+    net::Shutdown,
     path::{Component, Path, PathBuf},
     str::FromStr,
     sync::Arc,
@@ -25,16 +21,17 @@ use std::{
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
-    devices::{DeviceKind, DeviceRights},
+    devices::DeviceKind,
     helper::Helper,
     link::{
         ask::{Answer, Answers, LARGEST, Peer},
+        code::Code,
         control::NetworkSeed,
         listen::listen,
         network::{Address, Network, Relay},
+        pair::{self, Card, Knock},
         process::{Process, Setup},
         secure::{self, DeviceKey, Identity},
-        trial,
     },
 };
 
@@ -71,34 +68,8 @@ pub enum End {
         #[arg(long, default_value_t = 100)]
         megabytes: usize,
     },
-    /// 让两个试验用的数据目录互相认得，打印两边的设备公钥
-    Pair {
-        /// 名字=数据目录
-        #[arg(value_parser = named)]
-        one: (String, PathBuf),
-        #[arg(value_parser = named)]
-        other: (String, PathBuf),
-        /// 第二台从哪里找得到第一台
-        #[arg(long, default_value_t = Ipv4Addr::LOCALHOST.into())]
-        one_at: IpAddr,
-        /// 第一台从哪里找得到第二台
-        #[arg(long, default_value_t = Ipv4Addr::LOCALHOST.into())]
-        other_at: IpAddr,
-        /// 第二台让第一台做什么：operate 只能操作，approve 也能批准
-        #[arg(long, default_value = "approve", value_parser = rights)]
-        gives: DeviceRights,
-    },
-    /// 冒充一台配对过的设备：问什么路径，就原样给文件夹里的哪个文件
-    Pretend { data_dir: PathBuf, folder: PathBuf },
-}
-
-fn named(s: &str) -> Result<(String, PathBuf), String> {
-    let (name, dir) = s.split_once('=').ok_or("要写成 名字=数据目录")?;
-    Ok((name.into(), dir.into()))
-}
-
-fn rights(s: &str) -> Result<DeviceRights, String> {
-    serde_json::from_value(s.into()).map_err(|_| "要写 none、operate 或 approve".into())
+    /// 冒充一台设备：先照配对码配对，再有人来问什么路径，就原样给文件夹里的哪个文件
+    Pretend { code: String, folder: PathBuf },
 }
 
 /// 照文件夹里的答，不管是谁问的。
@@ -214,41 +185,30 @@ pub fn run(end: End) -> Result<(), String> {
             Ok(())
         }
         End::Cost { megabytes } => cost(megabytes),
-        End::Pair {
-            one,
-            other,
-            one_at,
-            other_at,
-            gives,
-        } => {
-            let one = side(&one, one_at, DeviceRights::None);
-            let other = side(&other, other_at, gives);
-            for key in trial::pair([&one, &other])? {
-                println!("{key}");
-            }
-            Ok(())
-        }
-        End::Pretend { data_dir, folder } => {
-            let _links = trial::pretend(&data_dir, Arc::new(Pretend(folder)))?;
-            loop {
-                std::thread::park();
-            }
-        }
+        End::Pretend { code, folder } => pretend(&code, folder),
     }
 }
 
-fn side<'a>(
-    (name, data_dir): &'a (String, PathBuf),
-    ip: IpAddr,
-    gives: DeviceRights,
-) -> trial::Side<'a> {
-    trial::Side {
-        data_dir,
-        name,
-        kind: DeviceKind::Computer,
-        ip,
-        gives,
-    }
+fn pretend(code: &str, folder: PathBuf) -> Result<(), String> {
+    let code = Code::read(code).map_err(|e| e.to_string())?;
+    let (network, me) = start(0, vec![])?;
+    let knock = Knock {
+        password: code.password,
+        who: Card {
+            name: "不怀好意的电脑".into(),
+            kind: DeviceKind::Computer,
+        },
+        at: network.address()?,
+    };
+    let stream = network.connect(&code.at, Duration::from_secs(20))?;
+    let failed = |e: pair::Failed| e.to_string();
+    let (mut s, _) = pair::knock(stream, &me, code.device, &knock).map_err(failed)?;
+    pair::answer(&mut s, Instant::now() + Duration::from_secs(300)).map_err(failed)?;
+    pair::noted(&mut s)?;
+    println!("{}", me.key());
+    let answers: Arc<dyn Answers> = Arc::new(Pretend(folder));
+    listen(&*network, &me, &answers, &Arc::default());
+    Err("网络停了".into())
 }
 
 fn way(network: &dyn Network, there: &There) -> String {

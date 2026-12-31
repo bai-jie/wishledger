@@ -22,7 +22,8 @@ const APPROVE = new Set(`
 /** 给了什么权限都不能从别的设备做。 */
 const NEVER = new Set(`
   install check find_contracts types start_agent agent_request end_agent agent_workdirs
-  rename_device set_device_rights remove_device delete_history unlock_secrets move_secrets
+  rename_device set_device_rights remove_device name_this_device set_linking set_identity
+  start_pairing join_device pairing accept_pairing stop_pairing delete_history unlock_secrets move_secrets
 `.trim().split(/\s+/));
 
 /** 给了那台设备什么：operate 或 approve。就在这一台上打开的没有。 */

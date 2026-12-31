@@ -33,23 +33,29 @@ struct State {
     /// 每条流从连过去的一方发出多少字节以后断开
     cut_after: Option<usize>,
     /// 正开着的，断的时候用
-    open: Vec<UnixStream>,
+    open: Vec<([NetworkKey; 2], UnixStream)>,
 }
 
 /// 网络上的一台。
 pub struct Fake {
     wires: Arc<Wires>,
     key: NetworkKey,
+    port: u16,
     door: Mutex<Receiver<Incoming>>,
 }
 
 impl Wires {
     pub fn join(self: &Arc<Self>, n: u8) -> Arc<Fake> {
-        let (key, (tx, rx)) = (NetworkKey([n; 32]), channel());
+        self.join_as(NetworkKey([n; 32]), 0)
+    }
+    /// 用这个网络公钥；`port` 只记着。
+    pub fn join_as(self: &Arc<Self>, key: NetworkKey, port: u16) -> Arc<Fake> {
+        let (tx, rx) = channel();
         lock(&self.state).doors.insert(key, tx);
         Arc::new(Fake {
             wires: self.clone(),
             key,
+            port,
             door: Mutex::new(rx),
         })
     }
@@ -61,7 +67,7 @@ impl Wires {
     }
     /// 断开现在的全部流。
     pub fn cut(&self) {
-        for s in lock(&self.state).open.drain(..) {
+        for (_, s) in lock(&self.state).open.drain(..) {
             let _ = s.shutdown(Shutdown::Both);
         }
     }
@@ -131,8 +137,10 @@ impl Network for Fake {
             let (from, stream) = (self.key, theirs);
             door.send(Incoming { from, stream })
                 .map_err(|_| "那台设备不在")?;
-            let open = [near.try_clone().unwrap(), far.try_clone().unwrap()];
-            state.open.extend(open);
+            let ends = [self.key, to.key];
+            for s in [&near, &far] {
+                state.open.push((ends, s.try_clone().unwrap()));
+            }
             state.cut_after
         };
         self.wires.carry(&near, &far, cut);
@@ -144,6 +152,23 @@ impl Network for Fake {
     }
     fn moved(&self) {}
     fn route(&self, _: &NetworkKey) -> Option<Route> {
+        None
+    }
+    fn stop(&self) {
+        let mut state = lock(&self.wires.state);
+        state.doors.remove(&self.key);
+        state.open.retain(|(ends, s)| {
+            let ours = ends.contains(&self.key);
+            if ours {
+                let _ = s.shutdown(Shutdown::Both);
+            }
+            !ours
+        });
+    }
+    fn port(&self) -> Option<u16> {
+        (self.port > 0).then_some(self.port)
+    }
+    fn trouble(&self) -> Option<String> {
         None
     }
 }

@@ -35,6 +35,7 @@ pub mod keyring;
 pub mod ledger;
 mod limits;
 pub mod link;
+pub mod linking;
 pub mod llm;
 pub mod locks;
 pub mod looks;

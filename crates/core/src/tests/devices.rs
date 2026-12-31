@@ -64,7 +64,8 @@ const APPROVE: &str = "
     set_record_input check_updates set_daily_updates devices";
 const NEVER: &str = "
     install check find_contracts types start_agent agent_request end_agent agent_workdirs
-    rename_device set_device_rights remove_device delete_history unlock_secrets move_secrets";
+    rename_device set_device_rights remove_device name_this_device set_linking set_identity
+    start_pairing join_device pairing accept_pairing stop_pairing delete_history unlock_secrets move_secrets";
 
 /// 照格式编一个最小的例子：只看能不能做，内容不要紧。
 fn least(s: &Value) -> Value {
@@ -398,6 +399,11 @@ const COVERED: &[(&str, &str, &str)] = &[
         "一个按钮按情况做其中一样，写的是 set_permission",
     ),
     ("contents.js", "check_delete_contents", "点了删除以后"),
+    (
+        "devices.js",
+        "join_device pairing accept_pairing stop_pairing",
+        "加一台那一页整页看 start_pairing",
+    ),
     ("inputs.js", "set_secret", "只在应用设置和待批准的表单里"),
     ("permissions.js", "check_provider", "点了选用以后"),
     ("resources.js", "set_model_price", "在模型配置的表单里"),
@@ -605,7 +611,7 @@ fn a_removed_device_is_out_at_once() {
         let Response::Devices(left) = l.e.run(Command::RemoveDevice { device: PHONE }) else {
             panic!()
         };
-        assert!(left.iter().all(|d| d.key != PHONE) && left.len() == 2);
+        assert!(left.devices.iter().all(|d| d.device.key != PHONE) && left.devices.len() == 2);
         assert_eq!(click.join().unwrap().unwrap_err().code, UnknownDevice);
         // 它引起的那个请求还在等，由这一台决定
         assert_eq!(pending(&l.e)[0].id, p.id);

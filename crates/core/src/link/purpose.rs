@@ -13,6 +13,8 @@ const MAX_HEAD: usize = 4 << 10;
 pub enum Purpose {
     /// 一问一答，见 ask.rs
     Ask,
+    /// 配对，见 pair.rs。还不认得的设备唯一能开的
+    Pair,
 }
 
 /// 连过来的说的第一句。
@@ -56,7 +58,7 @@ impl std::fmt::Display for Refusal {
 }
 
 /// 一段 JSON，前面 4 个字节是它的长度。
-pub(super) fn write_head(to: &mut impl Write, head: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write_head(to: &mut impl Write, head: &impl Serialize) -> io::Result<()> {
     let json = serde_json::to_vec(head)?;
     if json.len() > MAX_HEAD {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "开头太长"));
@@ -67,7 +69,7 @@ pub(super) fn write_head(to: &mut impl Write, head: &impl Serialize) -> io::Resu
 }
 
 /// 看不懂时是 `InvalidData`，断了是 `UnexpectedEof`。
-pub(super) fn read_head<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
+pub(crate) fn read_head<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
     let mut length = [0; 4];
     from.read_exact(&mut length)?;
     let length = u32::from_be_bytes(length) as usize;
