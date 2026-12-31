@@ -93,7 +93,7 @@
 .tile.big { width: 52px; height: 52px; border-radius: 16px; }
 /* 二维码（qr.js）：深色里也是白底黑格，反过来的有的手机扫不出 */
 .qr { display: block; width: min(100%, 288px); aspect-ratio: 1; background: #fff; fill: #000; border-radius: var(--radius-s); shape-rendering: crispEdges; }
-.pair-number { font-size: var(--text-title); letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
+.pair-number { text-wrap: balance; font-size: var(--text-title); letter-spacing: 0.2em; font-variant-numeric: tabular-nums; }
 .pair-code { font-family: var(--mono); font-size: var(--text-s); overflow-wrap: anywhere; word-break: break-all; user-select: all; }
 * { box-sizing: border-box; }
 /* 应用自己画的有自己的行高：在那里面 --lines 没有值，就当没有写这一条。不能写成“不在应用里面的”：那样每个元素都要往上找一遍 */

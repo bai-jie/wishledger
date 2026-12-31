@@ -904,6 +904,15 @@ pub enum Command {
         mine: bool,
         rights: DeviceRights,
     },
+    /// 同意认得别的自己的设备介绍来的一台，用户核对过数字。什么权限都不给
+    AcceptIntroduced {
+        device: DeviceKey,
+        name: String,
+    },
+    /// 不要介绍来的这一台，以后也不再问
+    DeclineIntroduced {
+        device: DeviceKey,
+    },
     /// 停下配对，也就是不同意
     StopPairing {},
     /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
@@ -1058,6 +1067,8 @@ impl Command {
                 | SetIdentity { .. }
                 | JoinDevice { .. }
                 | AcceptPairing { .. }
+                | AcceptIntroduced { .. }
+                | DeclineIntroduced { .. }
                 | AddPort { .. }
                 | ChangePort { .. }
                 | RemovePort { .. }

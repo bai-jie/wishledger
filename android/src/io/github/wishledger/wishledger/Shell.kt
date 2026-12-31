@@ -94,9 +94,9 @@ class Shell(private val at: MainActivity) {
                     none
                 },
             )
-            // 打开另一台设备，在单独的窗口里
+            // 打开另一台设备，在单独的窗口里；`ask` 是那里等着批准的一个
             "device" -> {
-                FarActivity.open(at, args.getString("device"))
+                FarActivity.open(at, args.getString("device"), args.optString("ask"))
                 done(none)
             }
             "restart" -> {

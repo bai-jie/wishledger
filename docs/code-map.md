@@ -69,6 +69,8 @@
 
 - 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头，连着哪些设备在 `link/links.rs`；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
 - 配对、什么时候开着网络、这一台的名字和私钥：`linking/`；“我的设备”页是 `devices.js`，从照片里认配对码是 `picture/child.rs` 的 `read_codes`（网页经 `/api/scan` 交照片），命令行是 `crates/cli/src/devices.rs`；两个真的常驻进程配对的测试在 `crates/cli/tests/devices.rs`。
+- 自己的设备之间签了名的话：签名、核对在 `link/word.rs`，什么时候说、听了算不算数在 `linking/words.rs`；介绍新的一台在 `linking/introduce.rs`，移除了一台告诉别的在 `linking/removal.rs`。
+- 各台一起知道有什么等着批准：`linking/waiting.rs`，网页是 `elsewhere.js`；弹哪些通知在 `crates/desktop/src/notices.rs`。
 - 端口转发：`ports/`（每个文件管什么写在 `ports/mod.rs` 开头，能不能连只在 `ports/list.rs` 的 `given` 和 `ports/place.rs` 里判断），应用的能力是 `builtin/port.rs`；网页是 `ports.js`，命令行是 `crates/cli/src/ports.rs`，附带的应用是 `apps/port-forward/`。做法见 [port-forwarding.md](port-forwarding.md)。
 - 网络进程、中转的进程：`crates/link/`，各文件管什么写在 `lib.rs` 开头。启动、看着、重启它们的是 `link/keeper.rs`。
 - 帮忙连接：开关、名单、流量在 `linking/helping.rs`，网页是 `helping.js`；中转的一侧是 `crates/link/src/server.rs`，挡住猛连的是 `gate.rs`。

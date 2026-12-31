@@ -323,7 +323,7 @@ fn pretend(code: &str, folder: PathBuf) -> Result<(), String> {
     };
     let stream = network.connect(&code.at, Duration::from_secs(20))?;
     let failed = |e: pair::Failed| e.to_string();
-    let (mut s, _) = pair::knock(stream, &me, code.device, &knock).map_err(failed)?;
+    let (mut s, _) = pair::knock(stream, &me, code.device, &knock, &mut false).map_err(failed)?;
     pair::answer(&mut s, Instant::now() + Duration::from_secs(300)).map_err(failed)?;
     pair::noted(&mut s)?;
     println!("{}", me.key());

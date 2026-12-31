@@ -341,6 +341,25 @@ CREATE TABLE IF NOT EXISTS devices(
   rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
 -- 认得的设备在网络上的哪里（`link::network::Address`），和它让这一台做什么；它还没有说过时没有
 CREATE TABLE IF NOT EXISTS device_links(device TEXT PRIMARY KEY, address TEXT NOT NULL, gives TEXT);
+-- 要跟自己的设备说、还没有说到的，见 linking/words.rs：跟 `device` 说 `about` 的 `act`，`number` 是第几句，还没有说过时没有
+CREATE TABLE IF NOT EXISTS device_words(
+  device TEXT NOT NULL, about TEXT NOT NULL, act TEXT NOT NULL, number INTEGER, PRIMARY KEY(device, about)) WITHOUT ROWID;
+-- 跟一台设备说到、听它说到第几句，移除了也留着；`helped`：当面配对以后它帮忙连接过，不能介绍
+CREATE TABLE IF NOT EXISTS device_counts(
+  device TEXT PRIMARY KEY, said INTEGER NOT NULL DEFAULT 0, heard INTEGER NOT NULL DEFAULT 0,
+  helped INTEGER NOT NULL DEFAULT 0);
+-- 别的自己的设备介绍来、等用户同意的，见 linking/introduce.rs；`name` 是它自己报的名字
+CREATE TABLE IF NOT EXISTS device_introductions(
+  device TEXT NOT NULL, by TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, address TEXT NOT NULL,
+  time INTEGER NOT NULL, PRIMARY KEY(device, by)) WITHOUT ROWID;
+-- 认得的设备里由介绍来的：谁介绍的（`name` 是那时叫它什么）、什么时候同意的。没有的都是当面配对的
+CREATE TABLE IF NOT EXISTS device_introducers(
+  device TEXT PRIMARY KEY, by TEXT NOT NULL, name TEXT NOT NULL, time INTEGER NOT NULL);
+-- 用户移除过（removed）、不同意认得（declined）、别的自己的设备说移除了（told）的。`devices` 里移除了的不一定还在。
+-- `by`、`by_name` 是哪台说的，`name` 是那时叫它什么，只有 told 才有
+CREATE TABLE IF NOT EXISTS devices_gone(
+  device TEXT PRIMARY KEY, time INTEGER NOT NULL, how TEXT NOT NULL,
+  by TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '');
 -- 端口转发，见 ports/。别的设备能连到这一台的哪里（host 为空是这台电脑），给了哪几台、什么时候给的、最近一次连过来
 CREATE TABLE IF NOT EXISTS ports(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT, port INTEGER NOT NULL, time INTEGER NOT NULL);

@@ -3,6 +3,7 @@
 import { onPhone, run } from "/api.js";
 import { fresh } from "/about.js";
 import { h, fill, u } from "/dom.js";
+import { count } from "/elsewhere.js";
 import { may } from "/guest.js";
 import { icon } from "/icons.js";
 import { look } from "/look.js";
@@ -15,7 +16,7 @@ export async function show(root, { shared }) {
   async function draw() {
     const [models, secrets, mail, rules, storage, place, about, usage] = await Promise.all([...["models", "secrets", "mail_accounts", "rules", "storage", "data_place", "about"].map((c) => run(c)), run("model_usage", { days: 1 })]);
     const devices = may("devices") ? await run("devices") : undefined;
-    const n = shared.approvals.length;
+    const n = shared.approvals.length + count(shared.elsewhere);
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
     const { calls, costs } = usage.total;

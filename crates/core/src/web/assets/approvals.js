@@ -9,6 +9,7 @@
 import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
+import { mark, section } from "/elsewhere.js";
 import { may, onlyThere } from "/guest.js";
 import { tile } from "/icons.js";
 import { label, settingInput, usable } from "/inputs.js";
@@ -38,7 +39,7 @@ export async function show(root, { id, shared }) {
   // 通知弹出后马上点开时，手里的列表还是旧的
   if (id !== undefined && !shared.approvals.some(here)) {
     const now = await status().catch(() => null);
-    if (now) shared.approvals = now.approvals;
+    if (now) [shared.approvals, shared.elsewhere] = [now.approvals, now.elsewhere ?? []];
   }
   const apps = new Map((await run("apps")).map((a) => [a.app, a]));
   let late = await run("unanswered");
@@ -51,6 +52,9 @@ export async function show(root, { id, shared }) {
     h("p", { class: "hint" }, "当时没有做，那次运行也已经结束。批准就让应用从头再运行一次；内容、版本或规则变了，会重新问你。"),
     lateBox);
   const none = h("div", {});
+  /** 放在最后：来了、没有了，上面的卡片都不动 */
+  const far = h("section", { "aria-labelledby": "elsewhere" });
+  let farSeen;
   const found = () => shared.approvals.some(here) || late.some((x) => here(x.request));
   let lost = id !== undefined && !found();
   const warning = h("div", { role: "status" },
@@ -107,7 +111,11 @@ export async function show(root, { id, shared }) {
       moved = true;
     }
     lateSection.hidden = lateCards.size === 0;
-    fill(none, cards.size === 0 && empty("没有等你批准的请求",
+    const there = mark(shared.elsewhere);
+    if (there !== farSeen) fill(far, section(shared.elsewhere));
+    farSeen = there;
+    far.hidden = shared.elsewhere.length === 0;
+    fill(none, cards.size === 0 && empty(far.hidden ? "没有等你批准的请求" : "这一台没有等你批准的请求",
       h("p", {}, "规则里写了“先问我”的操作，会停在这里等你。"),
       h("a", { href: "#/rules" }, "看规则")));
     if (moved || online !== shared.online) rearm();
@@ -133,7 +141,7 @@ export async function show(root, { id, shared }) {
   const clock = setInterval(() => cards.forEach((c) => c.tick()), 1000);
   fill(root, h("h1", {}, "待批准"),
     h("p", { class: "hint" }, "到时间没答复就算拒绝。"),
-    warning, none, box, lateSection);
+    warning, none, box, lateSection, far);
   draw();
   return {
     title: "待批准",

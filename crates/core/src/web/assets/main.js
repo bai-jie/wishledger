@@ -11,6 +11,7 @@ import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as devices from "/devices.js";
 import * as ports from "/ports.js";
+import * as elsewhere from "/elsewhere.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as give from "/give.js";
@@ -53,6 +54,7 @@ const pages = [
   ["fix", null, fix.one],
   ["timeline", "动态", timeline.show],
   ["approvals", "待批准", approvals.show],
+  ["there", "待批准", elsewhere.show],
   ["rules", "规则", rules.show],
   ["auto", "自动同意", auto.show],
   ["me", "我的", me.show],
@@ -72,14 +74,14 @@ const nav = document.getElementById("nav");
 const main = document.getElementById("main");
 
 /** 页面共用的：最近一次状态。 */
-const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
+const shared = { approvals: [], elsewhere: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "auto", "resources", "mail", "settings", "place", "devices", "ports", "look", "phone", "help", "about"];
+const inMe = ["approvals", "there", "rules", "auto", "resources", "mail", "settings", "place", "devices", "ports", "look", "phone", "help", "about"];
 let current = {};
 let wishes = 0;
 
 function drawNav() {
-  const n = shared.approvals.length;
+  const n = shared.approvals.length + elsewhere.count(shared.elsewhere);
   const { name, id, tab } = current;
   if (draw(nav, { page: { name: small() && name ? moves.under(name, tab) : name, id }, approvals: n, wishes, online: shared.online, apps: shared.apps })) seat();
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
@@ -275,7 +277,8 @@ async function poll() {
     if (meet(s)) show(false);
     const news = s.last_record !== shared.last_record || s.watching !== shared.watching || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
-    const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
+    const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest))
+      || elsewhere.mark(s.elsewhere ?? []) !== elsewhere.mark(shared.elsewhere) || s.introduced !== shared.introduced;
     Object.assign(shared, s);
     hear(s, before);
     behind ||= putOff() || news || other;

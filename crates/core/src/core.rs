@@ -135,6 +135,10 @@ pub struct Limits {
     pub changes_time: Duration,
     /// 最多认得几台别的设备
     pub devices: usize,
+    /// 最多几台由别的设备介绍、等用户同意；一台介绍来的最多占一半
+    pub introductions: usize,
+    /// 最多记几台移除过、不要的
+    pub devices_gone: usize,
 }
 
 impl Default for Limits {
@@ -196,6 +200,8 @@ impl Default for Limits {
             changes_bytes: 4 << 30,
             changes_time: Duration::from_secs(120),
             devices: 50,
+            introductions: 20,
+            devices_gone: 1000,
         }
     }
 }

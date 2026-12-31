@@ -21,6 +21,9 @@ use crate::{
     server::answer_devices,
 };
 
+mod together;
+mod waiting;
+
 const SOON: Duration = Duration::from_secs(30);
 
 pub(crate) fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -69,6 +72,9 @@ impl Net {
     }
     /// 在文件夹 `dir` 里，机器叫 `name`。
     fn at(&self, dir: &str, name: &str) -> One {
+        self.with(dir, name, |_| {})
+    }
+    fn with(&self, dir: &str, name: &str, change: impl FnOnce(&mut SystemOptions)) -> One {
         let home = self.dir(dir);
         let mut options = SystemOptions::new(home.join("data"), &home);
         let ports = Arc::<Mutex<Vec<u16>>>::default();
@@ -85,6 +91,7 @@ impl Net {
             let port = if port == 0 { 4000 } else { port };
             Ok(wires.join_as(NetworkKey(seed.0), port))
         }));
+        change(&mut options);
         let mut one = One {
             system: None,
             options,
@@ -240,7 +247,7 @@ fn knock(net: &Net, code: &Code, n: u8) -> Result<(Secure, Card), Failed> {
         },
         at: network.address().unwrap(),
     };
-    pair::knock(stream, &me, code.device, &knock)
+    pair::knock(stream, &me, code.device, &knock, &mut false)
 }
 
 #[test]
@@ -414,6 +421,30 @@ fn a_broken_stream_does_not_break_the_pairing() {
     assert_eq!(answer.recv_timeout(SOON).unwrap().unwrap().devices.len(), 1);
     until("说完", || is(desk.is_idle()));
     until("连上", || phone.asks(desk.key()).ok());
+}
+
+/// 电脑已经记下来的是谁、手机还没有听到回话就断了：手机自己用同一个码接着来。别的设备这时也用不了它。
+#[test]
+fn an_answer_lost_on_the_way_does_not_need_a_new_code() {
+    let net = Net::new();
+    let (desk, phone) = (net.one("书房"), net.one("手机"));
+    let text = desk.code();
+    net.wires.slow(Duration::from_millis(300));
+    let answer = phone.join(&text);
+    let first = desk.guest();
+    assert!(matches!(phone.now(), PairingNow::Joining {}));
+    net.wires.cut();
+    net.wires.slow(Duration::ZERO);
+    let other = knock(&net, &Code::read(&text).unwrap(), 9).err();
+    assert_eq!(other, Some(Failed::No(No::Used)));
+    let now = until("又回来", || {
+        let g = desk.guest();
+        (g.here && g.number != first.number).then_some(g)
+    });
+    assert_eq!(now.key, first.key);
+    assert!(now.others, "看得到有别的设备来过");
+    desk.accept(&now, "手机", DeviceRights::Operate);
+    assert_eq!(answer.recv_timeout(SOON).unwrap().unwrap().devices.len(), 1);
 }
 
 #[test]

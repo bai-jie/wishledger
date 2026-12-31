@@ -278,7 +278,8 @@ async function beside() {
   await see("2 句");
   await shot("接着改-排着", { only: ["", "-手机"] });
   await page.click('button[aria-label="撤回：不要这句"]');
-  await see("1 句");
+  // 不看“1 句”：前一句正好写完的话，剩下的一句已经开始做了
+  await unseen("不要这句");
   await see("版本 4 改好了", 60000);
   await unseen("写完接着做");
   const four = await using();

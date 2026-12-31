@@ -44,6 +44,7 @@ use crate::{
         ask::Answers,
         links::{Line, Links},
     },
+    linking::Elsewhere,
     locks::Guard,
     mail::{self, forget_sensitive},
     manifest::{
@@ -264,6 +265,15 @@ impl System {
     }
     pub(crate) fn waiting_ids(&self) -> Vec<i64> {
         self.core.waiting_ids()
+    }
+    /// 有几台别的设备介绍来的等用户同意。查不了就当没有，下次再查。
+    pub(crate) fn introduced_count(&self) -> usize {
+        self.core.introduced_count().unwrap_or_default()
+    }
+
+    /// 别的自己的设备上等着批准的。查不了就当没有，下次再查。
+    pub(crate) fn waiting_elsewhere(&self) -> Vec<Elsewhere> {
+        self.core.waiting_elsewhere().unwrap_or_default()
     }
     pub(crate) fn is_closing(&self) -> bool {
         self.core.is_closing()
@@ -1108,6 +1118,14 @@ impl System {
                 rights,
             } => {
                 c.accept_pairing(device, name, mine, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::AcceptIntroduced { device, name } => {
+                c.accept_introduced(device, name)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::DeclineIntroduced { device } => {
+                c.decline_introduced(&device)?;
                 Response::Devices(Box::new(c.devices_info()?))
             }
             Command::HelpOthers { address, port } => {

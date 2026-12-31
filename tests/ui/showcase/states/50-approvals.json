@@ -69,6 +69,14 @@
       { "$like": "unanswered", "request": { "$like": "approval.move", "id": 460, "run_id": 95, "asked": [], "since": "@-2d", "digest": "d8", "app": "photo-names", "askers": ["tidy-downloads", "page-digest"] }, "run_id": 95, "done": ["写 1", "写 2", "写 3"], "done_total": 25, "blocked": "应用没有启用，或已暂停：先启用它" }] } },
     { "id": "approvals-rerunning", "title": "正在重新运行", "page": "#/approvals", "answers": { "unanswered": [{ "$like": "unanswered" }], "rerun": "$pending" }, "steps": [{ "click": "批准，重新运行一次" }] },
     { "id": "approvals-rerun", "title": "重新运行之后", "page": "#/approvals", "answers": { "unanswered": [{ "$like": "unanswered" }], "rerun": { "entry": { "$like": "entry.files" }, "cause": "你让它重新运行一次（请求 480 当时没等到答复）；原来的原因：定时", "operations": [], "logs": null } }, "steps": [{ "click": "批准，重新运行一次" }] },
-    { "id": "approvals-empty", "title": "没有要批准的", "page": "#/approvals" }
+    { "id": "approvals-empty", "title": "没有要批准的", "page": "#/approvals" },
+    { "id": "approvals-devices", "title": "只有别的设备上的", "page": "#/approvals", "answers": { "elsewhere": [
+      {"key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "kind": "computer", "waiting": [{"id": 12, "from": "应用“整理下载文件夹”（tidy-downloads）", "does": "移动文件", "yours": false}, {"id": 15, "from": "agent 会话", "does": "运行命令", "yours": false}]},
+      {"key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "家里那台放在客厅柜子里一直开着的旧笔记本", "kind": "computer", "waiting": [{"id": 3, "from": "应用“网页总结”（page-digest），由应用“每天早上”（every-morning）引起", "does": null, "yours": false}]}
+    ] } },
+    { "id": "approvals-devices-both", "title": "这一台和别的设备上都有", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval.move" }], "elsewhere": [
+      {"key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "kind": "computer", "waiting": [{"id": 12, "from": "应用“整理下载文件夹”（tidy-downloads）", "does": "移动文件", "yours": false}, {"id": 15, "from": "agent 会话", "does": "运行命令", "yours": false}]},
+      {"key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "家里那台放在客厅柜子里一直开着的旧笔记本", "kind": "computer", "waiting": [{"id": 3, "from": "应用“网页总结”（page-digest），由应用“每天早上”（every-morning）引起", "does": null, "yours": false}]}
+    ] } }
   ]
 }

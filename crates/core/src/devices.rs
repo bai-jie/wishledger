@@ -21,7 +21,7 @@ use crate::{
     core::Core,
     ledger::{DbResult, Record, RecordType, field},
     link::pair::Card,
-    ports,
+    linking, ports,
     text::{is_deceptive, same_name},
 };
 
@@ -359,6 +359,8 @@ pub fn need(c: &Command) -> Need {
         | JoinDevice { .. }
         | Pairing {}
         | AcceptPairing { .. }
+        | AcceptIntroduced { .. }
+        | DeclineIntroduced { .. }
         | StopPairing {}
         // 让这一台在公网上开端口，也看得到别的设备什么时候连着
         | HelpOthers { .. }
@@ -500,6 +502,17 @@ fn forget_removed(tx: &Transaction) -> DbResult<()> {
     .map(|_| ())
 }
 
+/// 不再认得一台，收回给它的。断开它要等提交以后，见 [`Core::after_drop`]。
+pub(crate) fn drop_in(tx: &Transaction, now: i64, key: &str) -> DbResult<()> {
+    tx.execute(
+        "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
+        params![key, now, code(DeviceRights::None)],
+    )?;
+    ports::list::forget_device(tx, key)?;
+    forget_removed(tx)?;
+    linking::removed(tx, key)
+}
+
 /// 删除历史之后：不在了的用户命令，也不用再记是哪台做的。
 pub(crate) fn forget(tx: &Transaction) -> DbResult<()> {
     tx.execute(
@@ -598,7 +611,17 @@ impl Core {
     /// 配对好了，用户也确认了。由确认配对的那条用户命令调用，它会记账。已经认得的换成新的；
     /// 以前移除过的，旧的记录又对得上它。
     pub fn add_device(&self, d: NewDevice) -> CommandResult<Device> {
+        self.add(d, false)
+    }
+
+    /// 同意了别的设备介绍来的一台；介绍已经不在了就不行。
+    pub(crate) fn add_introduced(&self, d: NewDevice) -> CommandResult<Device> {
+        self.add(d, true)
+    }
+
+    fn add(&self, d: NewDevice, through: bool) -> CommandResult<Device> {
         let (most, mut less) = (self.limits().devices, false);
+        let helps = self.relay_port()?.is_some();
         let added = self.store.tx(|tx| {
             let all = devices_in(tx)?;
             if all.iter().filter(|x| x.key != d.key).count() >= most {
@@ -609,11 +632,14 @@ impl Core {
                 Ok(n) => n,
                 Err(e) => return Ok(Err(e)),
             };
+            let now = self.now();
+            if let Err(e) = linking::added(tx, self.limits(), now, &d, through, helps, &all)? {
+                return Ok(Err(e));
+            }
             less = all.iter().any(|x| x.key == d.key && x.rights > d.rights);
             if less && d.rights == DeviceRights::None {
                 ports::list::take_back(tx, &d.key.to_string())?;
             }
-            let now = self.now();
             let device = Device {
                 key: d.key,
                 name,
@@ -639,6 +665,7 @@ impl Core {
             )?;
             Ok(Ok(device))
         })??;
+        self.words_changed();
         if less {
             self.streams.cut_from(&added.key);
             self.recheck_ports();
@@ -717,22 +744,39 @@ impl Core {
         Ok(left)
     }
 
-    /// 马上不再认得，和它之间的流也断开。有记录提到它的，留下名字给那些记录用。
+    /// 用户移除了一台。
     pub(crate) fn remove_device(&self, device: &DeviceKey) -> CommandResult<Vec<Device>> {
-        let left = self.change_device(device, |tx, key, _| {
-            tx.execute(
-                "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
-                params![key, self.now(), code(DeviceRights::None)],
-            )?;
-            ports::list::forget_device(tx, key)?;
-            forget_removed(tx)?;
+        self.drop_device(device, true)
+    }
+
+    /// 马上不再认得，和它之间的流也断开。有记录提到它的，留下名字给那些记录用。
+    /// `chosen`：用户不要它了；否则是这一台换了身份，都要重新配对。
+    pub(crate) fn drop_device(
+        &self,
+        device: &DeviceKey,
+        chosen: bool,
+    ) -> CommandResult<Vec<Device>> {
+        let left = self.change_device(device, |tx, key, all| {
+            drop_in(tx, self.now(), key)?;
+            if chosen {
+                let most = self.limits().devices_gone;
+                linking::note_gone(tx, most, self.now(), key, "removed")?;
+                linking::tell_removed(tx, key, all)?;
+            }
             Ok(Ok(()))
         })?;
+        self.after_drop(device)?;
+        Ok(left)
+    }
+
+    /// 账本里已经移除了：断开它，忘掉怎么连它。
+    pub(crate) fn after_drop(&self, device: &DeviceKey) -> CommandResult<()> {
         self.streams.cut(device);
+        self.words_changed();
         self.recheck_ports();
         self.forget_ports(device);
         self.forget_link(device)?;
-        Ok(left)
+        Ok(())
     }
 
     /// 引起一次运行的用户命令是在哪台别的设备上做的。`parent`：那条命令，或它发出的事件。
@@ -744,6 +788,16 @@ impl Core {
             "c.command IN (?1, (SELECT parent_id FROM records WHERE id = ?1 AND type = 'event'))",
             parent,
         )
+    }
+
+    /// 一次运行是从哪台别的设备上点出来的。
+    pub(crate) fn run_from(&self, run: i64) -> DbResult<Option<DeviceKey>> {
+        let parent = self.store.tx(|tx| {
+            tx.prepare_cached("SELECT parent_id FROM records WHERE id = ?1")?
+                .query_row([run], |r| r.get(0))
+                .optional()
+        })?;
+        Ok(self.device_behind(parent.flatten())?.map(|d| d.key))
     }
 
     /// 问过用户的请求，是在哪台别的设备上答复的。没有答复成的不算。

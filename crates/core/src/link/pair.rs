@@ -134,6 +134,8 @@ pub struct Noted {}
 pub enum Failed {
     /// 断了，可以再连一次
     Lost(String),
+    /// 它说的看不懂，再连也一样
+    Unclear,
     /// 连到的不是码上的那一台
     WrongDevice,
     /// 它没有在等着配对，或版本太旧
@@ -146,6 +148,7 @@ impl std::fmt::Display for Failed {
         const AGAIN: &str = "在那台设备上重新显示一个配对码，再试一次";
         match self {
             Self::Lost(why) => write!(f, "和那台设备断开了：{why}"),
+            Self::Unclear => f.write_str("那台设备说的看不懂，两台的版本可能差得太多"),
             Self::WrongDevice => write!(f, "连到的不是显示配对码的那台设备。{AGAIN}"),
             Self::Refused(Refusal::Stranger) => write!(
                 f,
@@ -168,23 +171,26 @@ impl From<io::Error> for Failed {
     fn from(e: io::Error) -> Self {
         Self::Lost(match e.kind() {
             io::ErrorKind::TimedOut => "太久没有动静".into(),
-            io::ErrorKind::InvalidData => "它说的看不懂，两台的版本可能差得太多".into(),
+            io::ErrorKind::InvalidData => return Self::Unclear,
             _ => "连接断了".into(),
         })
     }
 }
 
 /// 扫了码的一台：在连好的流上核对那一台、出示口令。返回等着答复的流，和那一台说它是谁。
+/// `found`：核对过就是那一台，改成真；之后断了，口令可能已经交到了，只有这一台能用它再来。
 pub fn knock(
     stream: UnixStream,
     me: &Identity,
     to: DeviceKey,
     knock: &Knock,
+    found: &mut bool,
 ) -> Result<(Secure, Card), Failed> {
     let mut s = secure::connect(stream, me, to, HANDSHAKE).map_err(|e| match e {
         Unsafe::WrongDevice => Failed::WrongDevice,
-        Unsafe::Failed(why) => Failed::Lost(why),
+        e @ (Unsafe::Cut | Unsafe::Failed(_)) => Failed::Lost(e.to_string()),
     })?;
+    *found = true;
     s.until(Some(Instant::now() + HANDSHAKE));
     let purpose = Purpose::Pair;
     write_head(&mut s.writing, &Opening { purpose })?;

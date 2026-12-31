@@ -15,7 +15,7 @@ use crate::{
     command::Plan,
     contents,
     core::{app_rows, json_column},
-    devices::{DeviceRights, devices_in},
+    devices::{DeviceKind, DeviceRights, devices_in},
     explain::Explanation,
     ledger::{self, COLUMNS, DbResult, from_row, refused},
     link::network::Address,
@@ -188,6 +188,8 @@ impl Before {
         approver::rules_in(tx).map_err(|e| unreadable("rules", e))?;
         devices_in(tx).map_err(|e| unreadable("devices", e))?;
         each::<Address>(tx, "device_links", "address")?;
+        each::<Address>(tx, "device_introductions", "address")?;
+        each::<DeviceKind>(tx, "device_introductions", "kind")?;
         each::<linking::Offer>(tx, "device_helps", "offer")?;
         each::<DeviceRights>(tx, "device_links", "gives")?;
         each::<Package>(tx, "versions", "package")?;

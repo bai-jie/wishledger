@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     On,
     helping::{Offer, TRY},
-    known_links,
+    known_links, waiting, words,
 };
 use crate::{
     core::Core,
@@ -27,7 +27,7 @@ use crate::{
     ports::{serve::serve, wire},
 };
 
-const PATH: &str = "/hello";
+pub(super) const PATH: &str = "/hello";
 const MOST: usize = 8 << 10;
 /// 一台设备最多记几个地址。
 const IPS: usize = 16;
@@ -67,6 +67,8 @@ impl Answers for Front {
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
             PATH | TRY => MOST,
+            waiting::PATH => waiting::MOST,
+            words::PATH => words::MOST,
             wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
@@ -82,11 +84,24 @@ impl Answers for Front {
                 None => Answer::text(503, "正在退出"),
             };
         }
+        if path == waiting::PATH {
+            return match self.core.upgrade() {
+                Some(core) => core.hear_waiting(who, &body),
+                None => Answer::text(503, "正在退出"),
+            };
+        }
+        if path == words::PATH {
+            return match self.core.upgrade() {
+                Some(core) => core.hear_word(who, &body),
+                None => Answer::text(503, "正在退出"),
+            };
+        }
         if path != PATH {
             return self.inner.answer(who, path, body);
         }
         let own = (self.core.upgrade()).and_then(|core| {
             core.heard(who, &body);
+            core.greet_back(who);
             core.hello_to(who).ok().flatten()
         });
         match own {
@@ -153,6 +168,9 @@ impl Core {
         if let Err(e) = noted {
             eprintln!("记不下别的设备：{e}");
         }
+        // 刚连上的：它那里还没有这一台的名单，或已经过期了
+        self.linking.everywhere.again(who);
+        self.linking.words.again(who);
     }
 
     /// 在后台跟那台说一遍，也就知道它在不在线。
@@ -191,6 +209,15 @@ impl Core {
             // 刚才还连着的：可能是这一台换了网络，有的系统上它自己看不出来
             Some(Err(_)) if was => on.network.moved(),
             _ => {}
+        }
+    }
+
+    /// 它来问候，这一台却没有连着它：马上去连，不等下一次。介绍来的两台先后同意，先同意的那台被拒过，
+    /// 不这样的话要过很久才知道对方也同意了。已经在连的，`reach` 不会再连。
+    fn greet_back(&self, who: &DeviceKey) {
+        let line = self.links().and_then(|links| links.to(who));
+        if line.is_some_and(|l| !l.now().up) {
+            self.greet(who, Duration::ZERO);
         }
     }
 

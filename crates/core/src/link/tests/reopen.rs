@@ -1,7 +1,9 @@
 use std::{
+    os::unix::net::UnixStream,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
+        mpsc::channel,
     },
     time::{Duration, Instant},
 };
@@ -9,9 +11,9 @@ use std::{
 use super::{Desk, Room, identity, until};
 use crate::link::{
     ask::Unanswered,
-    fake::Wires,
+    fake::{Fake, Wires},
     links::{Line, Links},
-    network::Network,
+    network::{Address, Incoming, Network, NetworkKey, Route},
     reopen::Patience,
     secure::DeviceKey,
 };
@@ -168,6 +170,70 @@ fn it_can_be_called_off() {
         assert_eq!(slow.join().unwrap().unwrap().body, b"1");
     });
     assert_eq!(t.line.ask("/echo", b"").unwrap().status, 200);
+}
+
+/// 要停的时候又有人来问的网络。
+struct Late {
+    it: Arc<Fake>,
+    /// 都道别完了、还没有停的时候做
+    late: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl Network for Late {
+    fn address(&self) -> Result<Address, String> {
+        self.it.address()
+    }
+    fn connect(&self, to: &Address, within: Duration) -> Result<UnixStream, String> {
+        self.it.connect(to, within)
+    }
+    fn accept(&self) -> Result<Incoming, String> {
+        self.it.accept()
+    }
+    fn moved(&self) {}
+    fn route(&self, _: &NetworkKey) -> Option<Route> {
+        None
+    }
+    fn leave(&self) {
+        let late = self.late.lock().unwrap().take();
+        late.unwrap()();
+    }
+    fn stop(&self) {
+        self.it.stop();
+    }
+    fn port(&self) -> Option<u16> {
+        None
+    }
+    fn trouble(&self) -> Option<String> {
+        None
+    }
+}
+
+/// 道别完了、旧的网络还没有停时才来问的：也知道肯定没有做，换好了自己再问。
+#[test]
+fn a_question_that_comes_too_late_is_asked_again() {
+    // 停在新的一条谈到一半的各个时候
+    for n in 1..6 {
+        let t = Two::new();
+        let (say, answer) = channel();
+        let (line, wires) = (t.line.clone(), t.wires().clone());
+        let late = move || {
+            wires.slow(Duration::from_millis(50));
+            std::thread::spawn(move || say.send(line.ask("/echo", b"x")));
+            std::thread::sleep(Duration::from_millis(50 * n + 25));
+            wires.slow(Duration::ZERO);
+        };
+        let late = Mutex::new(Some(Box::new(late) as Box<dyn FnOnce() + Send>));
+        let start = || {
+            let it = t.wires().join(3);
+            Ok(Arc::new(Late { it, late }) as Arc<dyn Network>)
+        };
+        assert_eq!(t.far.reopen(LONG, &|| true, start), Ok(true));
+        assert_eq!(t.line.ask("/echo", b"").unwrap().status, 200);
+        assert!(t.reopen(&t.far, 3, LONG));
+        let a = answer.recv().unwrap();
+        assert_eq!(a.map(|a| a.body), Ok(b"x".to_vec()), "{n}");
+        assert_eq!(t.did("/echo"), 3);
+    }
 }
 
 /// 一边不停地问，两边轮着换：每一问都有答复，都只做了一次。
