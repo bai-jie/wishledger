@@ -5,6 +5,8 @@
 //! 先传一行 `Spec`，再传回一行行状态。任何一步失败都不执行，没有“退回无沙箱”。
 
 #[cfg(target_os = "linux")]
+pub(crate) mod landlock;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod seccomp;

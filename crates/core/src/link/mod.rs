@@ -1,20 +1,25 @@
 //! 设备互联里核心的一侧。为什么这样分层、做到哪一步，见 docs/devices.md。
 //!
 //! - network.rs：网络的接口，只把字节送到一个网络地址，**当作不可信的**。真的在单独的进程里
-//!   （process.rs 启动它，进程里面是 crates/link，confine.rs 把它关起来），测试用 fake.rs。
+//!   （process.rs 和它说话，进程里面是 crates/link，confine.rs 把它关起来），测试用 fake.rs。
+//! - relay.rs：帮别的设备连接时才有的中转，另一个不可信的进程；certificate.rs 是它的证书。
+//!   两个进程都由 keeper.rs 启动、看着。
 //! - secure.rs：安全层。两边用设备公钥证明自己，内容只有两头看得到；读和写可以同时进行。
 //! - purpose.rs：一条流的开头说明用来做什么，认不出的拒绝。
 //! - ask.rs：一问一答，用途之一；listen.rs 接进来的，核对是谁再交给上层。
 
 pub mod ask;
+pub mod certificate;
 pub mod confine;
 pub mod control;
 #[cfg(test)]
 pub mod fake;
+pub mod keeper;
 pub mod listen;
 pub mod network;
 pub mod process;
 pub mod purpose;
+pub mod relay;
 pub mod secure;
 
 #[cfg(test)]

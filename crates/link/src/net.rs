@@ -1,10 +1,10 @@
 //! 一个 iroh 端点：连出去、接进来，把每条字节流和核心给的一条 socket 接起来。
 
 use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, Ipv6Addr, Shutdown, UdpSocket},
+    collections::{HashMap, HashSet},
+    net::{Ipv4Addr, Ipv6Addr, Shutdown, SocketAddr, UdpSocket},
     os::{fd::OwnedFd, unix::net::UnixStream},
-    pin::{Pin, pin},
+    pin::pin,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, AtomicUsize, Ordering},
@@ -14,30 +14,33 @@ use std::{
 
 use iroh::{
     Endpoint, EndpointAddr, EndpointId, SecretKey, TransportAddr, Watcher,
-    dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData},
     endpoint::{
-        BindOpts, Connection, Incoming, QuicTransportConfig, RecvStream, SendStream, VarInt,
-        presets,
+        BindOpts, Connection, Incoming, IncomingAddr, QuicTransportConfig, RecvStream, SendStream,
+        VarInt, presets,
     },
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::mpsc::UnboundedReceiver,
+    sync::Notify,
     time::{sleep, sleep_until, timeout},
 };
 use wishledger_core::link::{
-    control::{FromNetwork, Start, ToNetwork},
-    network::{Address, NetworkKey, Relay, Route},
+    control::{FromNetwork, Known, Start, ToNetwork},
+    network::{Address, Helping, NetworkKey, Route},
 };
 
-use crate::{ToCore, relay};
+use crate::{
+    gate::Gate,
+    life::{ToCore, Told},
+    outside, relay,
+};
 
 const ALPN: &[u8] = b"wishledger-link/1";
 /// 一条连接上同时开着的流。
 const STREAMS: u32 = 64;
-/// 同时开着的连接，和其中还没有核对完的。
-const LINKS: usize = 64;
-const ARRIVING: usize = 16;
+/// 同时开着的连接，和其中不认得的。
+const LINKS: usize = 128;
+const STRANGE: usize = 32;
 /// 接进来、核心还没有说接不接的流。
 const WAITING: usize = 64;
 /// 陌生人连上来以后，这么久没有做完该做的就断开。
@@ -47,35 +50,12 @@ const QUIET: Duration = Duration::from_secs(60);
 /// 我们说了话，对方这么久一点回音都没有，就当连接断了。
 const SILENT: Duration = Duration::from_secs(5);
 const CHUNK: usize = 64 << 10;
+/// 从外面看的地址，刚问过就不用再问；经中转连着时隔一阵子再问一次，路由器可能换了端口。
+const FRESH: Duration = Duration::from_secs(20);
+const STALE: Duration = Duration::from_secs(60);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-/// 不查任何域名：地址都由核心给。安卓上 iroh 自带的读不到系统设置时，会去问公共的服务器。
-#[derive(Debug)]
-struct NoNames;
-
-type Lookup<T> = Pin<Box<dyn Future<Output = Result<BoxIter<T>, DnsError>> + Send>>;
-
-fn none<T: 'static>() -> Lookup<T> {
-    Box::pin(async { Err(n0_error::e!(DnsError::NoResponse)) })
-}
-
-impl Resolver for NoNames {
-    fn lookup_ipv4(&self, _: String) -> Lookup<Ipv4Addr> {
-        none()
-    }
-    fn lookup_ipv6(&self, _: String) -> Lookup<Ipv6Addr> {
-        none()
-    }
-    fn lookup_txt(&self, _: String) -> Lookup<TxtRecordData> {
-        none()
-    }
-    fn clear_cache(&self) {}
-    fn reset(&self) -> Box<dyn Resolver> {
-        Box::new(Self)
-    }
 }
 
 /// 一条连接，上面有好几条流。
@@ -114,6 +94,12 @@ impl Link {
     }
     fn heard(&self) -> u64 {
         self.connection.stats().udp_rx.datagrams
+    }
+    fn relayed(&self) -> bool {
+        let paths = self.connection.paths();
+        paths
+            .iter()
+            .any(|p| p.is_selected() && p.remote_addr().is_relay())
     }
 
     /// 刚说了话，`before` 是说之前听到过多少。对方收到了一定会有回音；一点都没有，就是它重新启动了、
@@ -160,7 +146,13 @@ struct Stream {
 struct Net {
     endpoint: Endpoint,
     core: Arc<ToCore>,
-    relays: Vec<Relay>,
+    relays: Vec<Helping>,
+    /// 这台自己帮别的设备连接，要在公网上听陌生人说话
+    helps: bool,
+    known: Mutex<(HashSet<NetworkKey>, bool)>,
+    gate: Arc<Gate>,
+    /// 从外面看，这台在哪里；什么时候问的
+    seen: tokio::sync::Mutex<(Option<SocketAddr>, Option<Instant>)>,
     /// 开着的，后来的在后面
     links: Mutex<HashMap<EndpointId, Vec<Arc<Link>>>>,
     /// 同一台同时只连一次，别的等它
@@ -170,11 +162,7 @@ struct Net {
 }
 
 /// 一直跑到核心不说话了为止；返回启动不了的原因。
-pub async fn run(
-    start: Start,
-    mut orders: UnboundedReceiver<(ToNetwork, Option<OwnedFd>)>,
-    core: Arc<ToCore>,
-) -> String {
+pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -> String {
     let endpoint = match bind(&start).await {
         Ok(e) => e,
         Err(why) => return why,
@@ -183,15 +171,20 @@ pub async fn run(
         endpoint,
         core,
         relays: start.relays,
+        helps: !start.outside.is_empty(),
+        known: Mutex::default(),
+        gate: Gate::new(),
+        seen: Default::default(),
         links: Mutex::default(),
         dialing: Mutex::default(),
         arrived: Mutex::default(),
         last: AtomicU64::new(0),
     });
+    net.know(start.known);
     tokio::spawn(net.clone().tell_address());
     tokio::spawn(net.clone().accept());
-    while let Some((order, fd)) = orders.recv().await {
-        match (order, fd) {
+    while let Some((order, fds)) = orders.recv().await {
+        match (order, fds.into_iter().next()) {
             (ToNetwork::Connect { id, to, seconds }, Some(fd)) => {
                 let limit = Duration::from_secs(seconds);
                 tokio::spawn(net.clone().connect(id, to, limit, fd));
@@ -209,7 +202,11 @@ pub async fn run(
             (ToNetwork::Refuse { incoming }, _) => {
                 lock(&net.arrived).remove(&incoming);
             }
-            (ToNetwork::Moved, _) => net.endpoint.network_change().await,
+            (ToNetwork::Moved, _) => {
+                net.endpoint.network_change().await;
+                net.look(Duration::ZERO);
+            }
+            (ToNetwork::Known(known), _) => net.know(known),
             (ToNetwork::Route { id, key }, _) => {
                 let route = net.route(key);
                 net.core.say(&FromNetwork::Route { id, route });
@@ -237,17 +234,22 @@ async fn bind(start: &Start) -> Result<Endpoint, String> {
     for port in [Some(start.port).filter(|p| *p > 0), free(), free(), Some(0)] {
         let Some(port) = port else { continue };
         let optional = BindOpts::default().set_is_required(false);
+        let mut alpns = vec![ALPN.into()];
+        if !start.outside.is_empty() {
+            alpns.push(outside::ALPN.into());
+        }
         let builder = Endpoint::builder(presets::Minimal)
             .secret_key(SecretKey::from_bytes(&start.key.0))
-            .alpns(vec![ALPN.into()])
+            .alpns(alpns)
             .relay_mode(relay::mode(&start.relays))
             .ca_tls_config(relay::certificates(&start.relays))
-            .dns_resolver(DnsResolver::custom(NoNames))
+            .dns_resolver(relay::names(&start.relays))
             .transport_config(transport.clone())
             .clear_ip_transports()
             .bind_addr((Ipv4Addr::UNSPECIFIED, port))
             .and_then(|b| b.bind_addr_with_opts((Ipv6Addr::UNSPECIFIED, port), optional))
             .map_err(|e| e.to_string())?;
+        let builder = (start.outside.iter()).fold(builder, |b, a| b.external_addr(*a));
         match builder.bind().await {
             Ok(e) => return Ok(e),
             Err(e) => why = format!("网络打不开：{e}"),
@@ -269,19 +271,23 @@ impl Net {
         let first =
             async { while all.get().ip_addrs().next().is_none() && all.updated().await.is_ok() {} };
         let _ = timeout(Duration::from_secs(2), first).await;
+        let mut before = vec![];
         loop {
             let a = all.get();
             let relay = a.relay_urls().next();
             let ours = |u| {
-                self.relays
-                    .iter()
-                    .find(|r| relay::url(r).as_ref() == Some(u))
+                let mut all = self.relays.iter().map(|h| &h.relay);
+                all.find(|r| relay::url(r).as_ref() == Some(u))
             };
             let address = Address {
                 key: NetworkKey(*a.id.as_bytes()),
                 ips: a.ip_addrs().copied().take(32).collect(),
                 relay: relay.and_then(ours).cloned(),
             };
+            if address.ips != before {
+                before.clone_from(&address.ips);
+                self.look(FRESH);
+            }
             let port = self
                 .endpoint
                 .bound_sockets()
@@ -294,37 +300,122 @@ impl Net {
         }
     }
 
+    /// 接进来一条连接，先核对对方的网络公钥，再看是做什么用的。
+    ///
+    /// 帮忙连接的那台在公网上，谁都能往这里发：没有证明身份以前能占多少由 gate.rs 管。
     async fn accept(self: Arc<Self>) {
-        let arriving = Arc::new(AtomicUsize::new(0));
         while let Some(incoming) = self.endpoint.accept().await {
-            if arriving.load(Ordering::SeqCst) >= ARRIVING || !self.has_room() {
+            let kicked = Arc::new(Notify::new());
+            let kick = {
+                let kicked = kicked.clone();
+                move || kicked.notify_one()
+            };
+            let (ip, seat) = match incoming.remote_addr() {
+                // 先让它证明真的在那个地址，再往下做：不然有人冒充别人的地址，回答就都打到那个人那里
+                IncomingAddr::Ip(_) if self.helps && !incoming.remote_addr_validated() => {
+                    let _ = incoming.retry();
+                    continue;
+                }
+                IncomingAddr::Ip(a) => (Some(a.ip()), self.gate.enter(a.ip(), kick)),
+                IncomingAddr::Relay { endpoint_id, .. } => {
+                    let key = *endpoint_id.as_bytes();
+                    (None, self.gate.enter_relayed(key, kick))
+                }
+                _ => (None, None),
+            };
+            let Some(seat) = seat else {
                 incoming.refuse();
                 continue;
-            }
-            arriving.fetch_add(1, Ordering::SeqCst);
-            let (net, arriving) = (self.clone(), arriving.clone());
+            };
+            let net = self.clone();
             tokio::spawn(async move {
-                let connection = timeout(PATIENCE, meet(incoming)).await;
-                arriving.fetch_sub(1, Ordering::SeqCst);
-                if let Ok(Some(c)) = connection {
-                    net.keep(c, false);
+                let met = tokio::select! {
+                    met = timeout(PATIENCE, meet(incoming)) => met.ok().flatten(),
+                    () = kicked.notified() => None,
+                };
+                let Some(c) = met else { return };
+                let (known, others) = net.knows(&c.remote_id());
+                if let Some(ip) = ip.filter(|_| known) {
+                    net.gate.proven(ip);
+                }
+                drop(seat);
+                match c.alpn() {
+                    outside::ALPN if known => outside::answer(c).await,
+                    ALPN if (known || others) && net.has_room(known) => {
+                        net.keep(c, false);
+                    }
+                    _ => c.close(VarInt::from_u32(1), b""),
                 }
             });
         }
     }
 
-    /// 满了就断开最久没有流的那条：陌生人连上来占着不用，不能挡住认得的。
-    fn has_room(&self) -> bool {
+    /// 在不在名单里，和不在的能不能连进来。
+    fn knows(&self, key: &EndpointId) -> (bool, bool) {
+        let (keys, others) = &*lock(&self.known);
+        (keys.contains(&NetworkKey(*key.as_bytes())), *others)
+    }
+
+    /// 换名单。以前认得、现在不认得的断开；不再让陌生人进来时，已经进来的也断开。
+    fn know(&self, known: Known) {
+        let Known { keys, others } = known;
+        let new: HashSet<_> = keys.into_iter().collect();
+        let old = std::mem::replace(&mut *lock(&self.known), (new.clone(), others)).0;
+        for (key, all) in &*lock(&self.links) {
+            let key = NetworkKey(*key.as_bytes());
+            if !new.contains(&key) && (!others || old.contains(&key)) {
+                all.iter().for_each(|l| l.close());
+            }
+        }
+    }
+
+    /// 满了就断开最久没有流的那条，先断不认得的：陌生人连上来占着不用，不能挡住认得的。
+    fn has_room(&self, known: bool) -> bool {
         let links = lock(&self.links);
-        if links.values().map(Vec::len).sum::<usize>() < LINKS {
+        let keys = lock(&self.known).0.clone();
+        let strange = |k: &EndpointId| !keys.contains(&NetworkKey(*k.as_bytes()));
+        let count = |only_strange: bool| -> usize {
+            let these = links.iter().filter(|(k, _)| !only_strange || strange(k));
+            these.map(|(_, all)| all.len()).sum()
+        };
+        if count(false) < LINKS && (known || count(true) < STRANGE) {
             return true;
         }
-        let idle = |l: &&Arc<Link>| l.streams.load(Ordering::SeqCst) == 0;
-        let oldest = (links.values().flatten().filter(idle)).min_by_key(|l| *lock(&l.busy));
-        if let Some(l) = oldest {
+        let idle = links
+            .iter()
+            .flat_map(|(k, all)| all.iter().map(move |l| (!strange(k), l)));
+        let oldest = idle
+            .filter(|(k, l)| l.streams.load(Ordering::SeqCst) == 0 && (known || !k))
+            .min_by_key(|(k, l)| (*k, *lock(&l.busy)));
+        if let Some((_, l)) = oldest {
             l.close();
         }
         oldest.is_some()
+    }
+
+    /// 问帮忙连接的那台“从外面看，我的地址是什么”，告诉 iroh。`fresh`：多久以内问过就不用再问。
+    fn look(self: &Arc<Self>, fresh: Duration) {
+        if self.relays.iter().all(|h| h.host.is_none()) {
+            return;
+        }
+        let net = self.clone();
+        tokio::spawn(async move {
+            let mut seen = net.seen.lock().await;
+            if seen.1.is_some_and(|t| t.elapsed() < fresh) {
+                return;
+            }
+            for h in &net.relays {
+                let Some(now) = outside::ask(&net.endpoint, h).await else {
+                    continue;
+                };
+                if let Some(old) = seen.0.replace(now).filter(|old| *old != now) {
+                    net.endpoint.remove_external_addr(&old).await;
+                }
+                net.endpoint.add_external_addr(now).await;
+                break;
+            }
+            seen.1 = Some(Instant::now());
+        });
     }
 
     /// 记下一条连接，对方在上面开的流都告诉核心。
@@ -340,6 +431,8 @@ impl Net {
             .entry(from)
             .or_default()
             .push(link.clone());
+        // 两边都要知道自己现在从外面看在哪里，才能从中转变成直连
+        self.look(FRESH);
         let (net, l) = (self.clone(), link.clone());
         tokio::spawn(async move {
             loop {
@@ -355,6 +448,8 @@ impl Net {
                         // 自己连出去的闲久了就断开；对方连来的由对方断，免得正好它要用
                         if ours && l.quiet() {
                             l.close();
+                        } else if l.relayed() {
+                            net.look(STALE);
                         }
                     }
                 }
@@ -428,7 +523,8 @@ impl Net {
             return Ok(l);
         }
         // 中转只用核心一开始就给了的，别的没有证书可以核对
-        let relay = to.relay.as_ref().filter(|r| self.relays.contains(r));
+        let given = |r: &&_| self.relays.iter().any(|h| h.relay == **r);
+        let relay = to.relay.as_ref().filter(given);
         let ips = to.ips.iter().copied().map(TransportAddr::Ip);
         let relay = relay.and_then(relay::url).map(TransportAddr::Relay);
         let at = EndpointAddr::from_parts(key, ips.chain(relay));

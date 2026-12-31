@@ -1239,6 +1239,8 @@ fn main() -> ExitCode {
         Some(sandbox::HELPER) => sandbox::helper_main(),
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
         Some(link::process::HELPER) => wishledger_link::main(),
+        #[cfg(not(target_os = "android"))]
+        Some(link::relay::HELPER) => wishledger_link::relay_main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }
