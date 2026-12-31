@@ -88,7 +88,7 @@ fn can_change() -> String {
     for c in capability::for_apps() {
         let _ = writeln!(out, "- `{}`：{}", c.name, c.description);
     }
-    out += "\n这里没有的（如发邮件、删除文件、登录网站、打开程序）做不到：直接告诉用户做不到，不要写 `change`。\n\n";
+    out += "\n这里没有的（如发邮件、真的删除文件、登录网站、打开程序）做不到：直接告诉用户做不到，不要写 `change`。\n\n";
     out
 }
 
