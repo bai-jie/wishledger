@@ -74,4 +74,4 @@
 
 - 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来。
 - 图标：`packaging/icon.py`。
-- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；分享出去和别的 app 交来的在 `Files.kt`，拍照和相册在 `Photos.kt`，等页面来取的图片由 `Page.kt` 给；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
+- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；打开着另一台设备的窗口是 `Far.kt`，核心给它的在 `web/there.rs` 的 `Windows`；分享出去和别的 app 交来的在 `Files.kt`，拍照和相册在 `Photos.kt`，等页面来取的图片由 `Page.kt` 给；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。

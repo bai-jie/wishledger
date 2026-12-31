@@ -13,7 +13,6 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.text.BidiFormatter
 import android.text.TextUtils
-import android.text.format.DateUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -45,6 +44,10 @@ import android.widget.Toast
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import org.json.JSONObject
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
@@ -205,7 +208,7 @@ class FarActivity : Activity() {
         val name = "“${BidiFormatter.getInstance().unicodeWrap(d.getString("name"))}”"
         val state = d.getJSONObject("state")
         val why = state.optString("why")
-        val seen = "最后一次在线：${DateUtils.getRelativeTimeSpanString(d.getLong("seen"))}。看看它是不是开着、连着网、运行着 wishledger；睡着了也连不上。会一直再试。"
+        val seen = "最后一次在线：${time(d.getLong("seen"))}。看看它是不是开着、连着网、运行着 wishledger；睡着了也连不上。会一直再试。"
         var lost = ""
         val wait = when (state.getString("is")) {
             "up" -> {
@@ -251,6 +254,18 @@ class FarActivity : Activity() {
         val ms = if (s.isNull("round_trip")) 0 else s.getLong("round_trip")
         val near = if (ms < 100) 10 else 50
         return if (ms < 5) way else "$way，来回 ${(ms + near / 2) / near * near} 毫秒"
+    }
+
+    /** 写法和 words.js 的 `time` 一样，不跟手机的语言走。 */
+    private fun time(ms: Long): String {
+        val t = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+        val today = LocalDate.now()
+        val day = when (t.toLocalDate()) {
+            today -> "今天"
+            today.minusDays(1) -> "昨天"
+            else -> (if (t.year == today.year) "" else "${t.year}年") + "${t.monthValue}月${t.dayOfMonth}日"
+        }
+        return "$day ${DateTimeFormatter.ofPattern("HH:mm").format(t)}"
     }
 
     private fun open() {
