@@ -235,6 +235,13 @@ impl Network for Process {
                 certificate: own.relay.certificate,
             });
         }
+        // 刚打开、还没有连上的也写：不写的话，这一刻记下的配对码只能在局域网里用。有好几台时先写第一台，
+        // 连上了就知道是哪一台。凭配对码临时借用的不写，别人用不了
+        if at.relay.is_none() {
+            let now = self.0.now();
+            let lasting = now.state.relays.iter().find(|h| h.pass.is_none());
+            at.relay = lasting.map(|h| h.relay.clone());
+        }
         Ok(at)
     }
 

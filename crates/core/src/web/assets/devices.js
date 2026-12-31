@@ -288,7 +288,7 @@ async function add(root) {
     const sent = handIn(code);
     busy = joining = true;
     told = undefined;
-    put(h("p", { class: "loading", role: "status" }, "正在找那台设备…"), stopping("取消"));
+    put(finding(), stopping("取消"));
     poll();
     try {
       const { devices } = await run("join_device", { code: text, mine });
@@ -304,6 +304,9 @@ async function add(root) {
     }
   };
   const stopping = (text) => h("div", { class: "buttons" }, action(text, halt));
+
+  const finding = () => [h("p", { class: "loading", role: "status" }, "正在找那台设备…"),
+    h("p", { class: "hint" }, "多半几秒就好，网络慢时要半分钟。那台要一直显示着配对码。")];
 
   /** 认出照片里的，填在框里；配不配对还是点了“配对”才开始。 */
   const read = async (file) => {
@@ -344,7 +347,7 @@ async function add(root) {
     told = now;
     live = undefined;
     if (p.is === "opening") put(h("p", { class: "loading", role: "status" }, "正在打开网络…"), stopping("取消"));
-    if (p.is === "joining") put(h("p", { class: "loading", role: "status" }, "正在找那台设备…"), stopping("取消"));
+    if (p.is === "joining") put(finding(), stopping("取消"));
     if (p.is === "showing") codeOf(p);
     if (p.is === "asking") card(p);
     if (p.is === "waiting") {

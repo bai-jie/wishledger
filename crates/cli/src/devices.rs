@@ -157,7 +157,7 @@ fn pairing(c: &Client, command: Command) -> Result<PairingNow, String> {
 
 /// 贴了另一台的码。等答复时显示核对数字。
 fn join(c: &Client, code: SecretValue, mine: bool) -> Result<Command, String> {
-    eprintln!("正在找那台设备…");
+    eprintln!("正在找那台设备…多半几秒就好，网络慢时要半分钟");
     std::thread::scope(|s| {
         let joining = s.spawn(|| c.run(Command::JoinDevice { code, mine }));
         let mut told = None;
