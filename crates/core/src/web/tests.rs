@@ -163,6 +163,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/rules.js",
         "/settings.js",
         "/about.js",
+        "/download.js",
         "/uninstall.js",
         "/permissions.js",
         "/characters.js",

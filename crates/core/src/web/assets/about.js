@@ -1,28 +1,14 @@
 // 关于：版本、检查更新、许可证。
 
-import { ApiError, onDesktop, onPhone, run, shell, thirdParty } from "/api.js";
+import { run, thirdParty } from "/api.js";
 import { action, block, button, copy, exact, fill, h, message, u } from "/dom.js";
+import { get } from "/download.js";
 import { guest, onlyThere } from "/guest.js";
 import { icon } from "/icons.js";
 import { time } from "/words.js";
 
 /** 有这台设备能装的新版本：最新的那一个。 */
-export const fresh = (a) => a.updates?.newer.find((r) => r.files.length > 0);
-
-/** 桌面版的外壳认得它（那边的 `pages.rs`），网址由外壳自己拼。 */
-const RELEASE = "desktop://localhost/open-release?";
-
-/** 用系统的浏览器打开下载页。 */
-function toPage(r) {
-  const text = "打开下载页";
-  if (onPhone()) {
-    return action(text, async () => {
-      if (!(await shell("browse", { page: r.page })).opened) throw new ApiError("internal", "打不开浏览器");
-    }, { class: "primary" });
-  }
-  if (onDesktop()) return h("a", { class: "button primary", href: `${RELEASE}${r.name}` }, text);
-  return h("a", { class: "button primary", href: r.page, target: "_blank", rel: "noopener noreferrer" }, text);
-}
+export const fresh = (a) => a.updates?.newer.find((r) => r.packages.length > 0);
 
 /** 新版本：能装哪个、改了什么。隔了几版的，每一版改了什么都列出来。 */
 function news(a) {
@@ -32,11 +18,9 @@ function news(a) {
   const all = newer.filter((r) => r.changes.length > 0);
   return h("div", { class: "card about-new" },
     top ? [h("h3", {}, "有新版本"), h("p", {}, exact(top.name)),
-      h("p", {}, "给这台设备的：", top.files.map((f, i) => [i > 0 && "，或 ", exact(f)])),
-      top.files.some((f) => f.endsWith("-test-signed.apk"))
-        && h("p", { class: "error-text" }, "这个包是临时签名的，要先卸载现在的才能装，数据会清空。")]
+      h("p", {}, "给这台设备的：", top.packages.map((p, i) => [i > 0 && "，或 ", exact(p.file)]))]
       : [h("h3", {}, "有新版本，但没有这台设备能装的"), h("p", {}, exact(newer[0].name))],
-    guest() ? h("p", {}, `${onlyThere("更新")}。`) : h("div", { class: "buttons" }, toPage(top ?? newer[0])),
+    guest() ? h("p", {}, `${onlyThere("更新")}。`) : get(top ?? newer[0]),
     all.length > 0 && h("details", {}, h("summary", {}, "改了什么"),
       all.map((r) => h("div", { class: "about-changes" }, h("p", { class: "hint" }, exact(r.name)),
         h("ul", {}, r.changes.map((c) => h("li", {}, u(c))))))));
@@ -66,7 +50,7 @@ function updates(a, redraw) {
   return h("section", {}, title, news(a), h("div", { role: "status" }, said(a.updates)),
     h("div", { class: "buttons" }, action("检查更新", async () => redraw(await run("check_updates")), { needs: "check_updates" }, "正在看…")),
     h("label", { class: "check" }, "每天自动看一次", box), note,
-    h("p", { class: "hint" }, "会连到 ", exact(a.updates.host), "，它看得到你的 IP 地址，不带版本号。不会自己下载或安装。"));
+    h("p", { class: "hint" }, "会连到 ", exact(a.updates.host), "，它看得到你的 IP 地址，不带版本号。不会自己下载或安装，都要你点了才开始。"));
 }
 
 export async function show(root, { id }) {

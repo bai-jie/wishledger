@@ -1,6 +1,6 @@
 """python3 -m unittest discover -s packaging"""
 
-import contextlib, hashlib, io, json, os, pathlib, subprocess, tempfile, unittest, zipfile
+import contextlib, hashlib, io, json, os, pathlib, re, subprocess, tempfile, unittest, zipfile
 from unittest import mock
 
 import dev_release as d
@@ -65,6 +65,47 @@ class Release(unittest.TestCase):
         self.assertNotIn(d.MAC_LATER, text)
         self.assertIn("仍要打开", text)
         self.assertNotIn("换版本要先卸载", text)
+
+
+class Names(unittest.TestCase):
+    """打包时起的文件名，和程序里检查更新、下载时拼的（crates/core/src/version.rs 的 KINDS）是同一套。"""
+
+    ROOT = pathlib.Path(__file__).parent.parent
+
+    def shell(self, path, find, /, **values):
+        """文件里正好有一处 `find`（正则，括号里是文件名），换掉里面的变量。"""
+        found = re.findall(find, (self.ROOT / path).read_text())
+        self.assertEqual(len(found), 1, f"{path} 里 {find}")
+        name = re.sub(r"\$\{?(\w+)\}?", lambda m: values["arg" + m[1] if m[1].isdigit() else m[1]], found[0])
+        self.assertNotIn("$", name)
+        return name
+
+    def test_same_as_in_the_program(self):
+        text = (self.ROOT / "crates/core/src/version.rs").read_text()
+        kinds = re.findall(r'^    kind\("([\w-]+)", \("(\w+)", "(\w+)"\), "([^"]+)", "([^"]+)"\),$', text, re.M)
+        self.assertEqual(len(kinds), text.count("\n    kind("))
+        number, build = "0.1.0", d.name_of(1798528325, SHA)
+        ours = {(k, os, arch): f"{before}{number}-{build}{after}" for k, os, arch, before, after in kinds}
+
+        linux = "crates/desktop/packaging/linux.sh"
+        file = self.shell(linux, r"file=(\S+)", number=number, build=build)
+        tar = self.shell(linux, r"\nname=(\S+)", file=file, arch="amd64")
+        env = {"WISHLEDGER_VERSION": number, "WISHLEDGER_BUILD": build}
+        made = {
+            ("deb", "linux", "x86_64"): self.shell(linux, r'"\$out/([^"]+\.deb)"', file=file, arch="amd64"),
+            ("tar", "linux", "x86_64"): self.shell(linux, r'"\$out/([^"]+\.tar\.gz)"', name=tar),
+            ("mac", "macos", "aarch64"): self.shell(".github/actions/package-macos/action.yml", r'"dist/(\S+\.zip)"', **env),
+        }
+        package = ".github/workflows/package.yml"
+        names = dict(re.findall(r"^          package (\w+) \$(arm|x86)$", (self.ROOT / package).read_text(), re.M))
+        self.assertEqual(names, {"arm64": "arm", "x86_64": "x86"})
+        # 换上固定的签名以后，只去掉 -test-signed
+        self.assertIn("new=${old%-test-signed.apk}.apk", (self.ROOT / ".github/workflows/release.yml").read_text())
+        for name, arch in [("arm64", "aarch64"), ("x86_64", "x86_64")]:
+            apk = self.shell(package, r'"dist/(\S+\.apk)"', arg1=name, **env)
+            made["apk-test", "android", arch] = apk
+            made["apk", "android", arch] = apk.removesuffix(d.TEST_SIGNED) + ".apk"
+        self.assertEqual(ours, made)
 
 
 class GitHub:

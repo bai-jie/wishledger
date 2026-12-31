@@ -125,6 +125,7 @@
 .about-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s4); }
 .about-head > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .about-new { display: grid; gap: var(--s2); padding: var(--s4); overflow-wrap: anywhere; }
+.about-package { display: grid; gap: var(--s2); min-width: 0; }
 .about-changes { margin-top: var(--s2); }
 
 /* 从“我的”点进来的几页，上面有返回 */
