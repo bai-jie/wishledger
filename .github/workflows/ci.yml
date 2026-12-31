@@ -34,8 +34,16 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       # 依赖都编译好了，后面没通过也存下缓存（rust-cache 结束时看这个变量）；不能更早，不然存下的不全，以后也不更新
       - run: cargo test --locked --no-run && echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV"
-      - run: cargo test --locked --no-fail-fast
-      - run: tests/link/run.sh target/debug/wishledger
+      # 模拟网络大半时间在等，和别的测试同时跑；输出最后再写，免得混在一起
+      - name: cargo test, tests/link/run.sh
+        run: |
+          cargo build --locked
+          tests/link/run.sh target/debug/wishledger >"$RUNNER_TEMP/link" 2>&1 & link=$!
+          failed=0
+          cargo test --locked --no-fail-fast || failed=1
+          wait $link || { failed=1; echo "::error::tests/link/run.sh"; }
+          cat "$RUNNER_TEMP/link"
+          exit $failed
       - run: python3 -m unittest discover -s packaging
       # main 上的由 release.yml 另外编译、打包，这里只给 PR 留一份
       - if: github.event_name == 'pull_request'
