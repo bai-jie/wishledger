@@ -98,43 +98,34 @@ pub struct PermissionReview {
 pub(crate) type Secrets = BTreeMap<String, SecretSpec>;
 
 pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
-    match s {
-        Scope::On => String::new(),
+    let list: Vec<String> = match s {
+        Scope::On => return String::new(),
+        Scope::Picked(_) => return format!("：{WHAT}"),
         // 实际位置可能因为 `~` 或符号链接而不是字面上那样
-        Scope::Folders(v) => {
-            let v: Vec<_> = v
-                .iter()
-                .map(|f| {
-                    let real = resolve_scope(f, home).display().to_string();
-                    if real == *f {
-                        real
-                    } else {
-                        format!("{f}（即 {real}）")
-                    }
-                })
-                .collect();
-            format!("：{}", v.join("、"))
-        }
-        Scope::Domains(v) => {
-            let v: Vec<_> = v.iter().map(|d| site_shown(d, Some(secrets))).collect();
-            format!("：{}", v.join("、"))
-        }
-        Scope::Events(v) => format!("：{}", v.join("、")),
-        Scope::Secrets(v) => {
-            let v: Vec<_> = v
-                .iter()
-                .map(|id| match secrets.get(id) {
-                    Some(s) => format!("{}（{id}），只能发给 {}", s.title, s.send_to),
-                    None => format!("{id}（密钥库里没有）"),
-                })
-                .collect();
-            format!("：{}", v.join("、"))
-        }
-        Scope::Mailboxes(v) => {
-            let v: Vec<_> = v.iter().map(|m| Place::shown(m)).collect();
-            format!("：{}", v.join("、"))
-        }
-        Scope::Picked(_) => format!("：{WHAT}"),
+        Scope::Folders(v) => v
+            .iter()
+            .map(|f| {
+                let real = resolve_scope(f, home).display().to_string();
+                if real == *f {
+                    real
+                } else {
+                    format!("{f}（即 {real}）")
+                }
+            })
+            .collect(),
+        Scope::Domains(v) => v.iter().map(|d| site_shown(d, Some(secrets))).collect(),
+        Scope::Events(v) => v.clone(),
+        Scope::Secrets(v) => (v.iter())
+            .map(|id| match secrets.get(id) {
+                Some(s) => format!("{}（{id}），只能发给 {}", s.title, s.send_to),
+                None => format!("{id}（密钥库里没有）"),
+            })
+            .collect(),
+        Scope::Mailboxes(v) => v.iter().map(|m| Place::shown(m)).collect(),
+    };
+    match list.is_empty() {
+        true => "：设置里还没有填".into(),
+        false => format!("：{}", list.join("、")),
     }
 }
 
