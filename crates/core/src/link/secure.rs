@@ -527,6 +527,16 @@ impl Timed<'_> {
     }
 }
 
+/// 对方关了以后，Mac 不让再改时限（`EINVAL`）。这时读写都不会等：读得到已经送到的，再是结尾；写会出错。
+fn set(limit: io::Result<()>) -> io::Result<()> {
+    match limit {
+        Err(e) if cfg!(target_vendor = "apple") && e.kind() == io::ErrorKind::InvalidInput => {
+            Ok(())
+        }
+        r => r,
+    }
+}
+
 fn slow(e: io::Error) -> io::Error {
     match e.kind() {
         io::ErrorKind::WouldBlock => io::ErrorKind::TimedOut.into(),
@@ -537,7 +547,7 @@ fn slow(e: io::Error) -> io::Error {
 impl Read for Timed<'_> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            self.0.set_read_timeout(self.left()?)?;
+            set(self.0.set_read_timeout(self.left()?))?;
             match (&mut &*self.0).read(buf) {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 r => return r.map_err(slow),
@@ -549,7 +559,7 @@ impl Read for Timed<'_> {
 impl Write for Timed<'_> {
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
         loop {
-            self.0.set_write_timeout(self.left()?)?;
+            set(self.0.set_write_timeout(self.left()?))?;
             match (&mut &*self.0).write(buf) {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 r => return r.map_err(slow),
