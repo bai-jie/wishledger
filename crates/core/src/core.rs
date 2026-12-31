@@ -246,7 +246,7 @@ pub struct SystemOptions {
     /// 系统的回收站。默认是 `home` 里的；程序自己的 main 用 `trash::system()`
     pub trash: trash::Bin,
     /// `proc`、`sys` 在哪里。测试里换成假的
-    pub machine: PathBuf,
+    pub system_root: PathBuf,
     pub limits: Limits,
     pub net: NetPolicy,
     pub mail: MailPolicy,
@@ -322,7 +322,7 @@ impl SystemOptions {
         Self {
             data_dir: data_dir.into(),
             trash: trash::Bin::Folders(home.join(".local/share/Trash")),
-            machine: "/".into(),
+            system_root: "/".into(),
             home,
             notifier: Arc::new(|_| false),
             clock: system_clock(),

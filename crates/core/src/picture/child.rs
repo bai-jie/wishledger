@@ -8,7 +8,7 @@ use image::{
 };
 
 use super::{
-    MAX_DECODED, MAX_PIXELS, MEMORY, Missing, ShrinkJob, Shrunk, overlay,
+    CodesJob, MAX_DECODED, MAX_PIXELS, MEMORY, Missing, ShrinkJob, Shrunk, overlay,
     pdf::{self, Kind, Page},
 };
 use crate::{builtin::edit::base64, contract_value::unbase64};
@@ -20,6 +20,61 @@ pub(crate) fn run(job: &ShrinkJob) -> Result<String, String> {
     // 解码的库遇到想不到的内容可能 panic
     let out = std::panic::catch_unwind(|| shrink(job)).unwrap_or(Err(BROKEN.into()))?;
     serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// 照片里的二维码各写着什么，返回 JSON 文字。
+pub(crate) fn codes(job: &CodesJob) -> Result<String, String> {
+    let out = std::panic::catch_unwind(|| read_codes(job)).unwrap_or(Err(BROKEN.into()))?;
+    serde_json::to_string(&out).map_err(|e| e.to_string())
+}
+
+/// 依次缩到长边这么多像素去找：手机照片原样大小时噪点多，反而认不出；离得远的码小，要大一些的。
+const SIDES: [u32; 4] = [1200, 700, 2000, 3200];
+
+fn read_codes(job: &CodesJob) -> Result<Vec<String>, String> {
+    let raw = unbase64(&job.data).ok_or(BROKEN)?;
+    // 转没转正都认得出，只有左右反了的认不出
+    #[cfg(feature = "heic")]
+    let heic = super::is_heic(&raw).then(|| super::heic::open(&raw, SIDES[3]));
+    #[cfg(not(feature = "heic"))]
+    let heic = None::<Result<(DynamicImage, ()), String>>;
+    let (image, turned) = match heic {
+        Some(opened) => (opened?.0, Orientation::NoTransforms),
+        None => decode(&raw, image::guess_format(&raw).map_err(|_| BROKEN)?)?,
+    };
+    let mut image = DynamicImage::ImageRgb8(flat(image)).into_luma8();
+    let mirrored = matches!(
+        turned,
+        Orientation::FlipHorizontal
+            | Orientation::FlipVertical
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270FlipH
+    );
+    if mirrored {
+        image = image::imageops::flip_horizontal(&image);
+    }
+    let whole = image.width().max(image.height());
+    let mut last = 0;
+    for side in SIDES {
+        let side = side.min(whole);
+        if side == last {
+            continue;
+        }
+        last = side;
+        let to = |n: u32| (u64::from(n) * u64::from(side) / u64::from(whole)).max(1) as u32;
+        let small = image::imageops::thumbnail(&image, to(image.width()), to(image.height()));
+        let (w, h) = (small.width() as usize, small.height() as usize);
+        let shade = |x: usize, y: usize| small.get_pixel(x as u32, y as u32).0[0];
+        let mut found = rqrr::PreparedImage::prepare_from_greyscale(w, h, shade);
+        let all: Vec<_> = (found.detect_grids().iter())
+            .filter_map(|g| g.decode().ok())
+            .map(|(_, text)| text)
+            .collect();
+        if !all.is_empty() {
+            return Ok(all);
+        }
+    }
+    Ok(vec![])
 }
 
 fn shrink(job: &ShrinkJob) -> Result<Shrunk, String> {

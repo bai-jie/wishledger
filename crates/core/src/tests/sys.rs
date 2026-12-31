@@ -42,9 +42,9 @@ fn it_tells_how_the_machine_is_doing() {
     let disks = Arc::new(Fake::default());
     let e = Env::with(|o| {
         o.disks = disks.clone();
-        o.machine = o.home.join("机器");
+        o.system_root = o.home.join("机器");
         write(
-            &o.machine,
+            &o.system_root,
             &[
                 (
                     "proc/meminfo",
@@ -102,10 +102,10 @@ fn it_tells_how_the_machine_is_doing() {
 #[test]
 fn what_cannot_be_known_is_left_out() {
     let e = Env::with(|o| {
-        o.machine = o.home.join("机器");
+        o.system_root = o.home.join("机器");
         // 内容看不懂的，也当作没有
         write(
-            &o.machine,
+            &o.system_root,
             &[
                 ("proc/meminfo", "MemTotal: 很多\n"),
                 ("proc/loadavg", "0.1\n"),

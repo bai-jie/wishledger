@@ -24,7 +24,7 @@ pub(crate) mod http;
 mod pack;
 #[cfg(test)]
 mod showcase;
-pub(crate) mod there;
+pub mod there;
 
 use std::{
     borrow::Cow,
@@ -75,6 +75,8 @@ const LICENSES: &str = "/licenses.txt";
 const ACT: &str = "/api/act";
 /// 在这一台上打开别的设备。只给自己的页面，别的设备不能经这一台再去别处
 const THERE: &str = "/api/there";
+/// 从拍的照片里认配对码。只给自己的页面
+const SCAN: &str = "/api/scan";
 /// 命令多久没做完就先回答“还在做”，由页面再来问。
 const WAIT: Duration = Duration::from_millis(1500);
 const MAX_JOBS: usize = 32;
@@ -187,6 +189,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
         "/about.js" => js(file!("about.js")),
+        "/download.js" => js(file!("download.js")),
         "/me.js" => js(file!("me.js")),
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
@@ -454,7 +457,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
 fn most(path: &str) -> usize {
     match path {
         IMPORT | INSPECT => app_file::MAX_FILE,
-        ACT => picking::MAX_BODY,
+        ACT | SCAN => picking::MAX_BODY,
         _ => http::MAX_BODY,
     }
 }
@@ -510,6 +513,12 @@ fn error(e: CommandError) -> Reply {
 struct Sample {
     sample: String,
 }
+/// 一张照片，整个文件，base64。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Photo {
+    data: String,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Job {
@@ -531,10 +540,14 @@ pub struct Page {
 impl Page {
     /// 当成文字给出来；不是文字的（画布的引擎）写成 base64，第二项为真。
     pub fn text(&self) -> (Cow<'static, str>, bool) {
-        match std::str::from_utf8(self.body) {
-            Ok(s) => (s.into(), false),
-            Err(_) => (base64(self.body).into(), true),
-        }
+        as_text(self.body)
+    }
+}
+
+fn as_text(body: &[u8]) -> (Cow<'_, str>, bool) {
+    match std::str::from_utf8(body) {
+        Ok(s) => (s.into(), false),
+        Err(_) => (base64(body).into(), true),
     }
 }
 
@@ -702,6 +715,12 @@ impl Web {
                 Some(t) => t.answer(content),
                 None => error(invalid("这一台没有连着别的设备")),
             },
+            SCAN if from.is_none() => {
+                match body::<Photo>(content).and_then(|p| self.system.read_pairing_photo(&p.data)) {
+                    Ok(code) => reply(json!({"ok": {"code": code}}).to_string().into_bytes()),
+                    Err(e) => error(e),
+                }
+            }
             _ => Reply::text(404, "没有这个接口"),
         }
     }

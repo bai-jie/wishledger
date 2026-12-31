@@ -37,7 +37,7 @@ use crate::{
     checker::CheckJob,
     helper::Helper,
     mail::letter::LetterJob,
-    picture::ShrinkJob,
+    picture::{CodesJob, ShrinkJob},
     text::clip,
     types::{Reply, RequestError},
 };
@@ -179,6 +179,7 @@ enum Work {
     CheckTypes(CheckJob),
     ShrinkPicture(ShrinkJob),
     ReadLetter(LetterJob),
+    ReadCodes(CodesJob),
 }
 
 /// 子进程发来的一行。
@@ -369,6 +370,18 @@ pub(crate) fn read_letter(
     stop: Stop,
 ) -> Result<Value, Stopped> {
     let work = Work::ReadLetter(job);
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
+}
+
+/// 认出一张照片里的二维码，见 picture。
+pub(crate) fn read_codes(
+    helper: Option<&Helper>,
+    job: CodesJob,
+    limits: &SandboxLimits,
+    time: Duration,
+    stop: Stop,
+) -> Result<Value, Stopped> {
+    let work = Work::ReadCodes(job);
     exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
 }
 

@@ -510,10 +510,12 @@ fn upgraded(before: &Dump) -> Dump {
 /// 从 25 升上来应该有的：多几张空表；自动提交过的以前不分是谁请求的，都算应用自己的。
 fn from_25(before: &Dump) -> Dump {
     let mut after = before.clone();
-    for t in OF_DEVICES
-        .into_iter()
-        .chain(["mail_accounts", "mail_watches", "unfinished_copies", "copied_to"])
-    {
+    for t in OF_DEVICES.into_iter().chain([
+        "mail_accounts",
+        "mail_watches",
+        "unfinished_copies",
+        "copied_to",
+    ]) {
         after.insert(t.into(), vec![]);
     }
     let sent = after.get_mut("auto_sends").unwrap();

@@ -38775,11 +38775,34 @@
                           "description": "下载页",
                           "type": "string"
                         },
-                        "files": {
-                          "description": "给这台设备的安装包，可能还没有",
+                        "packages": {
+                          "description": "给这台设备的安装包，可能还没有。看得出是怎么装的就只有那一种",
                           "type": "array",
                           "items": {
-                            "type": "string"
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "description": "哪一种：`deb`、`tar`、`mac`、`apk`，或临时签名的 `apk-test`",
+                                "type": "string"
+                              },
+                              "number": {
+                                "description": "版本号，如 `0.1.0`",
+                                "type": "string"
+                              },
+                              "file": {
+                                "type": "string"
+                              },
+                              "url": {
+                                "description": "直接下载的网址",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "number",
+                              "file",
+                              "url"
+                            ]
                           }
                         },
                         "changes": {
@@ -38793,7 +38816,7 @@
                       "required": [
                         "name",
                         "page",
-                        "files",
+                        "packages",
                         "changes"
                       ]
                     }

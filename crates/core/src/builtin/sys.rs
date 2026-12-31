@@ -201,7 +201,7 @@ impl BuiltinActor for SysActor {
         args: &Value,
         _approved: &Preview,
     ) -> RequestResult {
-        let machine = &cx.core.options.machine;
+        let machine = &cx.core.options.system_root;
         let mut seen = Seen::default();
         // 安卓的最上一层是只读的系统分区，总是满的，说了没有用
         let system = match cfg!(target_os = "android") {

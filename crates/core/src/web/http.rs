@@ -189,6 +189,8 @@ pub enum Policy {
     Around(String),
     /// 框里的，是别的设备的页面：只有这个来源能放它
     Inside(String),
+    /// 也是别的设备的页面，在安卓版里单独一个窗口：谁也不能放它
+    Alone,
 }
 
 impl Policy {
@@ -217,6 +219,9 @@ impl Policy {
                     format!("{v}; sandbox {SANDBOX}").into()
                 }
                 (Self::Inside(_), "X-Frame-Options") => return None,
+                (Self::Alone, "Content-Security-Policy") => {
+                    format!("{v}; sandbox {SANDBOX}").into()
+                }
                 _ => v.into(),
             };
             Some((k, v))

@@ -292,6 +292,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                     "failure",
                     "files",
                     "keep",
+                    "local",
                     "maker",
                     "notifications",
                     "stopped",
@@ -303,7 +304,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
             });
             return ok
                 .then_some(())
-                .ok_or("手机的状态有 maker、failure 和七个是否".into());
+                .ok_or("手机的状态有 maker、failure 和八个是否".into());
         }
         // 没有就是空的
         "phone_wallpaper" => {
