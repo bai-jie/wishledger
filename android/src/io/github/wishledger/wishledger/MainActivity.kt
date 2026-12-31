@@ -36,6 +36,9 @@ class MainActivity : Activity() {
     private var splash: SplashScreenView? = null
     /** 升级数据时盖在网页上的说明。 */
     private var wait: TextView? = null
+    /** 升级完了，等着页面的第一屏。 */
+    private var leaving = false
+    private val expire = Runnable { uncover() }
     private var calm = 0L
     private var early = false
     /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
@@ -85,8 +88,8 @@ class MainActivity : Activity() {
     fun shown() {
         web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
             override fun onComplete(id: Long) {
-                wait?.let((web.parent as FrameLayout)::removeView)
-                wait = null
+                // 还在升级的话，下面只是一页“没有在运行”
+                if (!Core.upgrading) uncover()
                 ready()
             }
         })
@@ -98,9 +101,16 @@ class MainActivity : Activity() {
         upgrading()
     }
 
-    /** 这时页面要什么都没有回答，由我们说明；页面的第一屏好了再收起。 */
+    /** 这时页面要什么都没有回答，由我们说明。不升级了，等页面的第一屏好了再收起，它一直不好也会收起。 */
     private fun upgrading() {
-        if (!Core.upgrading || wait != null) return
+        if (!Core.upgrading) {
+            if (wait != null && !leaving) web.postDelayed(expire, COVERED)
+            leaving = wait != null
+            return
+        }
+        web.removeCallbacks(expire)
+        leaving = false
+        if (wait != null) return
         val (back, dark) = ground ?: Pair(getColor(R.color.back), night())
         wait = TextView(this).apply {
             text = "正在升级数据…\n\n可能要一会儿，请不要关掉。换之前会先备份，中途停了也不会坏。"
@@ -114,6 +124,13 @@ class MainActivity : Activity() {
         }
         (web.parent as FrameLayout).addView(wait)
         ready()
+    }
+
+    private fun uncover() {
+        web.removeCallbacks(expire)
+        leaving = false
+        wait?.let((web.parent as FrameLayout)::removeView)
+        wait = null
     }
 
     private fun ready() {
@@ -257,6 +274,8 @@ class MainActivity : Activity() {
 
     companion object {
         const val PAGE = "page"
+        /** 升级完了，最多再等页面的第一屏多久。 */
+        private const val COVERED = 5_000L
     }
 }
 
