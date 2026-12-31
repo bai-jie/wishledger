@@ -168,14 +168,7 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        let mut now = lock(&self.0.now);
-        now.stopped = true;
-        now.trouble = "网络停了".into();
-        // 等着读它的线程马上醒来
-        if let Some(line) = now.line.take() {
-            let _ = line.to.shutdown(Shutdown::Both);
-        }
-        self.0.changed.notify_all();
+        self.stop();
     }
 }
 
@@ -449,5 +442,29 @@ impl Network for Process {
         let route = answer.recv_timeout(GRACE);
         lock(&self.0.now).asked.remove(&id);
         route.ok()?
+    }
+
+    /// 进程一停，它手里的流都断。
+    fn stop(&self) {
+        let mut now = lock(&self.0.now);
+        now.stopped = true;
+        now.address = None;
+        now.trouble = "网络停了".into();
+        // 等着读它的线程马上醒来
+        if let Some(line) = now.line.take() {
+            let _ = line.to.shutdown(Shutdown::Both);
+        }
+        self.0.changed.notify_all();
+    }
+
+    fn port(&self) -> Option<u16> {
+        let now = lock(&self.0.now);
+        now.address.as_ref().map(|_| now.port)
+    }
+
+    fn trouble(&self) -> Option<String> {
+        let now = lock(&self.0.now);
+        // 刚启动还没有准备好的不算
+        (now.address.is_none() && (now.gave_up || now.line.is_none())).then(|| now.trouble.clone())
     }
 }

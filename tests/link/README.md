@@ -6,12 +6,15 @@
 |---|---|
 | 安全层、一问一答、网络进程崩了或说胡话、关起来以后还能做什么 | `cargo test -p wishledger-core --lib link::` |
 | 真的 iroh，两头在本机：连通、同时收发、崩溃后恢复、经过的字节里没有原文 | `cargo test -p wishledger --test link` |
+| 两个真的常驻进程配对、重启、移除 | `cargo test -p wishledger --test devices` |
 | 模拟的几种网络 | `tests/link/run.sh target/debug/wishledger`，不到一分钟 |
 | 来回要 0.2 秒时，打开另一台的首页要多久 | `tests/link/open.sh target/debug/wishledger`，约 10 秒；第二个参数是那一台的程序，可以给另一个版本 |
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
 
 **升级 iroh 以后，上面几样都要重跑**，再加 arm64（`tests/arm64/`，用法见 [docs/android.md](../../docs/android.md)）和安卓模拟器里的一次：它在关起来的进程里跑，新版本可能多要一样我们没有放行的，编译时看不出来。
+
+不怀好意的那台：`wishledger __try-link pretend 配对码 文件夹`，像平常的设备那样配对，之后不管问什么都照文件夹里的文件答；界面测试的“设备”那一份用它。`pair.py` 让两个正在运行的常驻进程配对，`open.sh` 用它。
 
 ## 模拟的几种网络
 

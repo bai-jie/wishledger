@@ -7,6 +7,7 @@ mod contents;
 mod contracts;
 mod data;
 mod desktop;
+mod devices;
 mod explain;
 mod fix;
 mod link_try;
@@ -196,6 +197,11 @@ enum Sub {
     Rules {
         #[command(subcommand)]
         action: Option<RuleAction>,
+    },
+    /// 我的设备：和另一台配对，看有哪些、各能做什么，移除
+    Devices {
+        #[command(subcommand)]
+        action: Option<devices::DevicesAction>,
     },
     /// 密钥库：查看、添加、修改、删除密钥。应用的设置里写它的名字，看不到值
     Secrets {
@@ -413,6 +419,7 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
         );
     });
     o.can_answer = std::io::stdin().is_terminal();
+    o.machine = wishledger_core::linking::machine();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
     Ok(o)
 }
@@ -1110,6 +1117,11 @@ fn run(args: Args) -> Result<(), String> {
             }
             Command::AddRule { rule }
         }
+        Sub::Devices { action: None } => Command::Devices {},
+        Sub::Devices { action: Some(a) } => match devices::command(&c, a)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Secrets { action: None } => Command::Secrets {},
         Sub::Secrets {
             action:

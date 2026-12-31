@@ -62,4 +62,10 @@ pub trait Network: Send + Sync {
     fn moved(&self);
     /// 没有连着是空的。
     fn route(&self, to: &NetworkKey) -> Option<Route>;
+    /// 不用了：流都断开，`accept` 出错。丢掉它不一定停，别处可能还拿着。
+    fn stop(&self);
+    /// 用着哪个 UDP 端口，记下来下次还用；还不知道、没有端口的没有。
+    fn port(&self) -> Option<u16>;
+    /// 现在为什么用不了。不等它准备好。
+    fn trouble(&self) -> Option<String>;
 }

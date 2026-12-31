@@ -385,6 +385,7 @@ fn with_devices(before: &Dump) -> Dump {
     let mut after = before.clone();
     after.insert("devices".into(), vec![]);
     after.insert("device_commands".into(), vec![]);
+    after.insert("device_links".into(), vec![]);
     after
 }
 

@@ -32,7 +32,7 @@ impl Env {
         let home = root.path().canonicalize().unwrap().join("home");
         std::fs::create_dir(&home).unwrap();
         let options = SystemOptions::new(home.join("data"), &home);
-        let web = Web::start(Arc::new(System::open(options).unwrap()), None).unwrap();
+        let web = Web::start(Arc::new(System::open(options).unwrap())).unwrap();
         Self {
             _root: root,
             host: web.address().to_string(),

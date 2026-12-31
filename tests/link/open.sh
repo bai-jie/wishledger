@@ -33,8 +33,6 @@ ip link add wifi type bridge
 ip link set wifi up
 machine laptop 192.168.1.2
 machine desk 192.168.1.3
-read -r _ device < <("$one" __try-link pair "笔记本=$dir/laptop/data" "书房电脑=$dir/desk/data" \
-  --one-at 192.168.1.2 --other-at 192.168.1.3 | tr '\n' ' ')
 serve desk "$other"
 desk() { "$other" --home "$dir/desk/home" --data-dir "$dir/desk/data" --json "$@"; }
 for app in todo expense; do
@@ -42,5 +40,6 @@ for app in todo expense; do
   desk agree $app "$(desk permissions $app | python3 -c 'import json, sys; print(json.load(sys.stdin)["data"]["one_step"])')" >/dev/null
 done
 serve laptop "$one"
+device=$(python3 -I "$(dirname "$0")/pair.py" "$dir/laptop" "$dir/desk")
 url=$("$one" --home "$dir/laptop/home" --data-dir "$dir/laptop/data" ui --no-open | grep -o 'http://[^ ]*')
 at laptop python3 -I "$(dirname "$0")/open.py" "$url" "$device"

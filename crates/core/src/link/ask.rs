@@ -284,6 +284,12 @@ pub trait Answers: Send + Sync {
     /// 问这个路径，内容最多收多大。
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize;
     fn answer(&self, who: &DeviceKey, path: &str, body: Vec<u8>) -> Answer;
+    /// 正显示着配对码：这时陌生人也能来，凭口令。
+    fn pairs(&self) -> bool {
+        false
+    }
+    /// 有人来配对，从头谈到完；`pairs` 为真时才会有。
+    fn pair(&self, _: Secure) {}
 }
 
 /// 在一条流上一直答，直到对方不问了、断了，或说的看不懂。

@@ -172,6 +172,15 @@ impl Network for Tap {
     fn route(&self, to: &NetworkKey) -> Option<Route> {
         self.network.route(to)
     }
+    fn stop(&self) {
+        self.network.stop();
+    }
+    fn port(&self) -> Option<u16> {
+        self.network.port()
+    }
+    fn trouble(&self) -> Option<String> {
+        self.network.trouble()
+    }
 }
 
 #[test]

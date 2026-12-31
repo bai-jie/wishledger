@@ -130,7 +130,7 @@ fn no_network_or_outside_sockets() {
     let _inside = UnixListener::bind(e.proj("s.sock")).unwrap();
     let data = e.home().join("data/socket");
     // 网页界面：连不上端口，也看不到里面有口令的那个文件
-    let web = wishledger_core::web::Web::start(e.system.clone(), None).unwrap();
+    let web = wishledger_core::web::Web::start(e.system.clone()).unwrap();
     let page = web.open().unwrap().page;
     let ui = web.address().port();
     let script = format!(

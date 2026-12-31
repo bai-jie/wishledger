@@ -36,6 +36,11 @@ impl Links {
         })
     }
 
+    #[cfg(test)]
+    pub fn parts(&self) -> (Arc<dyn Network>, Arc<Identity>) {
+        (self.network.clone(), self.me.clone())
+    }
+
     /// 别的设备来问时由 `answers` 答，在另一个线程里一直听到网络停了。
     pub fn listen(&self, answers: Arc<dyn Answers>) {
         let (network, me) = (self.network.clone(), self.me.clone());
@@ -63,6 +68,11 @@ impl Links {
             now: Mutex::default(),
         };
         lines.insert(device, Arc::new(line));
+    }
+
+    /// 移除了：不再连它。
+    pub fn forget(&self, device: &DeviceKey) {
+        lock(&self.lines).remove(device);
     }
 
     /// 不知道它在哪里时没有。

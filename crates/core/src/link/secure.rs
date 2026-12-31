@@ -41,6 +41,8 @@ pub use crate::devices::DeviceKey;
 
 /// 两边说的是同一种话才往下。以后不兼容的改动换一个。
 const PROTOCOL: &[u8] = b"wishledger/1";
+/// 核对数字用的，和别的用途分开（RFC 8446 的 exporter）。
+const NUMBER: &[u8] = b"EXPORTER-wishledger-pair";
 /// 一次从网络读多少。
 const CHUNK: usize = 64 << 10;
 
@@ -374,6 +376,15 @@ impl Secure {
         self.writing.until = t;
     }
 
+    /// 4 位数字，两头算出来一样，别人不知道也改不了：由这一次连接自己的密钥算出来，每次连都不同。
+    /// 配对时两边都显示，用户看一眼就知道连着的是不是手上那一台。
+    pub fn number(&self) -> String {
+        let tls = lock(&self.reading.shared.tls);
+        let out = tls.export_keying_material([0; 8], NUMBER, None);
+        let n = u64::from_be_bytes(out.expect("已经连好了"));
+        format!("{:04}", n % 10_000)
+    }
+
     /// 没有东西等着读，也没有断。问完留着的流再用之前看一眼。
     pub fn quiet(&self) -> bool {
         use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -383,7 +394,7 @@ impl Secure {
     }
 
     /// 从别处断开它用的。
-    pub(super) fn cut(&self) -> Cut {
+    pub(crate) fn cut(&self) -> Cut {
         Cut(Arc::downgrade(&self.reading.shared))
     }
 
@@ -395,7 +406,7 @@ impl Secure {
 
 /// 从别处断开一条流，两个方向都断：正等着它的马上得到错误，对方看到的是没说完就断了。
 #[derive(Clone)]
-pub(super) struct Cut(Weak<Shared>);
+pub(crate) struct Cut(Weak<Shared>);
 
 impl Cut {
     pub fn cut(&self) {
