@@ -505,9 +505,16 @@ fn removing_cuts_at_once_and_pairing_again_works() {
     }
     desk.run(Command::RemoveDevice { device: p });
     until("断开", || is(desk.sys().streams().open() == 0));
-    // 没有别的设备了，网络也关掉
+    // 那一台知道是不认得它了，不只是连不上
+    until("知道被移除了", || {
+        let state = phone.info().devices.remove(0).state;
+        is(matches!(state, Some(LinkState::Refused { .. })))
+    });
+    // 没有别的设备了，过一会儿网络也关掉
+    let ago = Instant::now().checked_sub(super::FAREWELL).unwrap();
+    desk.core().linking.state().removed = Some(ago);
+    desk.core().linking.changed.notify_all();
     until("关掉网络", || is(!desk.open()));
-    assert!(phone.asks(d).is_err());
     let rows = "SELECT count(*) FROM device_links";
     let n: i64 = (desk.core().store)
         .tx(|tx| tx.query_row(rows, [], |r| r.get(0)))

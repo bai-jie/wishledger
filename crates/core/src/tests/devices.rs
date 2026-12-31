@@ -399,6 +399,11 @@ const COVERED: &[(&str, &str, &str)] = &[
         "一个按钮按情况做其中一样，写的是 set_permission",
     ),
     ("contents.js", "check_delete_contents", "点了删除以后"),
+    (
+        "devices.js",
+        "join_device pairing accept_pairing stop_pairing",
+        "加一台那一页整页看 start_pairing",
+    ),
     ("inputs.js", "set_secret", "只在应用设置和待批准的表单里"),
     ("permissions.js", "check_provider", "点了选用以后"),
     ("resources.js", "set_model_price", "在模型配置的表单里"),

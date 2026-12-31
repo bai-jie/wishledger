@@ -660,7 +660,7 @@ def command(*args, at=OUT):
 # 在容器里运行的
 SCRIPTS = ["e2e.mjs", "link.mjs", "browsers.mjs"]
 # 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
-PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80, "设备": 80}
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80, "设备": 120}
 # 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
 # 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
 ROOM, LOW = 5700, 2000
@@ -920,30 +920,31 @@ class Host:
                 p.wait()
 
     def devices(self):
-        """和另外两台配对，都运行起来。书房电脑是真的，装着待办和“随手发”；
-        坏电脑不怀好意：它的页面是 hostile/ 里的，不管问什么都照着答。返回三台的设备公钥。"""
-        def meet(name, at):
-            (at / "home").mkdir(parents=True)
-            r = subprocess.run([str(BIN), "__try-link", "pair", f"笔记本={DATA}", f"{name}={at / 'data'}"],
-                               stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
-            assert r.returncode == 0, r
-            return r.stdout.split()
-        self.terminate()
-        own, far = meet("书房电脑", FAR)
-        _, bad = meet("坏电脑", BAD)
+        """另外两台，都运行起来。书房电脑是真的，装着待办和“随手发”，还没有配对，由界面测试来配；
+        坏电脑配对好了，但不怀好意：它的页面是 hostile/ 里的，不管问什么都照着答。返回坏电脑的设备公钥。"""
+        self.ask({"command": "name_this_device", "name": "笔记本"})
         kinds = {"/": ("text/html; charset=utf-8", "index.html"), "/evil.js": ("text/javascript; charset=utf-8", "evil.js")}
         pack = json.dumps({path: {"kind": kind, "text": (ROOT / "tests/ui/hostile" / f).read_text()} for path, (kind, f) in kinds.items()}).encode()
-        (BAD / "files").mkdir()
+        (BAD / "files").mkdir(parents=True)
         # 格式见 web/pack.rs
         (BAD / "files/pages").write_bytes(hashlib.sha256(pack).hexdigest().encode() + b"\n" + zlib.compress(pack))
-        self.bad = subprocess.Popen([str(BIN), "__try-link", "pretend", str(BAD / "data"), str(BAD / "files")],
-                                    stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        code = self.ask({"command": "start_pairing"})["data"]["code"]
+        self.bad = subprocess.Popen([str(BIN), "__try-link", "pretend", code, str(BAD / "files")],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        for _ in range(300):
+            p = self.ask({"command": "pairing"})["data"]
+            if p["is"] == "asking":
+                break
+            time.sleep(0.1)
+        bad = p["guest"]["key"]
+        self.ask({"command": "accept_pairing", "device": bad, "name": "坏电脑", "mine": True, "rights": "none"})
+        (FAR / "home").mkdir(parents=True)
         self.far_serve()
+        self.far_ask({"command": "name_this_device", "name": "书房电脑"})
         self.sample("todo", at=FAR)
         self.install("jotter", JOTTER, at=FAR)
         self.enable("jotter", at=FAR)
-        self.serve()
-        return {"own": own, "far": far, "bad": bad}
+        return {"bad": bad}
 
     def far_serve(self):
         self.far = self.start(FAR)
@@ -956,17 +957,25 @@ class Host:
         return self.cli(*args, at=FAR)
 
     def far_ask(self, command):
-        """直接交给书房电脑的常驻进程：没有命令行的。"""
+        return self.ask(command, at=FAR)
+
+    def far_join(self, code):
+        """书房电脑来配对，不等这边同意。"""
+        threading.Thread(target=self.far_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True).start()
+
+    def ask(self, command, at=OUT):
+        """直接交给常驻进程：没有命令行的，和命令行要在终端里问的。"""
         # 路径太长的连不上，所以从目录进去
-        d = os.open(FAR / "data", os.O_RDONLY)
+        d = os.open(at / "data", os.O_RDONLY)
         try:
             with socket.socket(socket.AF_UNIX) as s:
                 s.connect(f"/proc/self/fd/{d}/socket")
-                s.sendall(json.dumps({"home": str(FAR / "home"), "ask": {"command": command}}).encode() + b"\n")
+                s.sendall(json.dumps({"home": str(at / "home"), "ask": {"command": command}}).encode() + b"\n")
                 answer = json.loads(s.makefile().readline())
         finally:
             os.close(d)
         assert "ok" in answer, answer
+        return answer["ok"]
 
     def stop(self):
         for p in [*self.mcps, self.server, self.far, self.bad]:

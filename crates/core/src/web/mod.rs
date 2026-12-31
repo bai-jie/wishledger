@@ -181,6 +181,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/api.js" => js(file!("api.js")),
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
+        "/devices.js" => js(file!("devices.js")),
         "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),

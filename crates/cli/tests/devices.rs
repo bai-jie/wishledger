@@ -98,10 +98,6 @@ impl Daemon {
         let state = self.info().devices[0].state.clone();
         matches!(state, Some(LinkState::Up { .. }))
     }
-    /// 网络进程开着没有。
-    fn links(&self) -> bool {
-        self.info().devices.iter().any(|d| d.state.is_some())
-    }
 }
 
 #[test]
@@ -156,7 +152,7 @@ fn two_real_daemons_pair_and_part() {
     // 移除：马上断开，那边看到不认得了
     let (ok, said) = desk.cli(&["devices", "remove", "笔记本"]);
     assert!(ok, "{said}");
-    assert!(desk.info().devices.is_empty() && !desk.links());
+    assert!(desk.info().devices.is_empty());
     until("发现断了", || (!laptop.is_up()).then_some(()));
     // 用过的码不能再用
     let again = Command::JoinDevice {
