@@ -108,8 +108,24 @@ export async function devices({ host, context, page, until, sleep, step, shot })
   assert.equal(inside(), undefined, "重新打开也没有它的页面");
   await shot("另一台设备-移除了", { only: ["", "-手机"] });
 
+  // 后退离开的，不管从哪一页来，都停在“我的”，刚回来时点的不算（return.js）
+  await page.goto(`${origin}/#/approvals`);
+  await page.goto(`${origin}/there/${far}`);
+  await page.goBack();
+  await page.waitForSelector("#nav a[href='#/apps']");
+  assert.equal(page.url(), `${origin}/#/me`);
+  const early = await page.evaluate(() => {
+    document.querySelector("#nav a[href='#/apps']").click();
+    return performance.now() < 1000;
+  });
+  if (early) assert.equal(page.url(), `${origin}/#/me`, "刚回来时点的不算");
+  await sleep(1100);
+  await page.click("#nav a[href='#/apps']");
+  await until("过一会儿就点得了", () => page.url() === `${origin}/#/apps`);
+
   await hostile({ context, origin, far, bad, until, sleep, step, bar, inside });
   // 关掉：回到自己的页面，还登录着
+  await page.goto(`${origin}/there/${far}`);
   await page.evaluate(() => [...document.querySelectorAll("#there button")].find((b) => b.innerText === "关掉").click());
   await page.waitForSelector("#nav a");
 }
@@ -161,16 +177,25 @@ async function hostile({ context, origin, far, bad, until, sleep, step, bar, ins
     });
     await sleep(got === true ? 500 : 0);
     if (Array.isArray(got) && got[0]) made.push(way);
+    // WebKit、Firefox 里框能让整个窗口后退，拦不住；只能回到这一台自己的“我的”（return.js）
+    if (NAME !== "chromium" && way === "退回上一页" && p.url() !== url) {
+      await until("停在“我的”", () => p.url() === `${own}/#/me`);
+      await open();
+      continue;
+    }
     if (p.url() !== url) made.push(`${way}：换掉了外层`);
     assert.match(await bar(p), /正在操作“坏电脑”/, `${way}：最上面一条变了`);
     // 换掉了的，里面不能是别人的页面
-    const frames = p.frames().filter((x) => x !== p.mainFrame()).map((x) => x.url());
+    const frames = p.frames().slice(1).map((x) => x.url());
     if (frames.some((u) => u.startsWith(own) || u.startsWith(other) || u.startsWith(trap))) made.push(`${way}：框里成了 ${frames}`);
     if (seen.length > 0) made.push(`${way}：${seen.splice(0)}`);
     if (received > 0) made.push(`${way}：外面收到了 ${received} 次`);
     received = 0;
     const alive = await inside(p)?.$("button").catch(() => null);
-    if (!alive || p.url() !== url) await open();
+    // Firefox 弹出自己的“粘贴”等用户点，它会吃掉下一次点按
+    const popup = NAME === "firefox" && way === "读剪贴板";
+    if (popup) await p.keyboard.press("Escape");
+    if (popup || !alive || p.url() !== url) await open();
   }
   assert.deepEqual(made, [], "这些做成了");
   // 直接在标签页里打开它的门：没有最上面那一条，不给

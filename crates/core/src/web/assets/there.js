@@ -6,10 +6,9 @@
 import { there } from "/api.js";
 import { button, empty, fill, h, message, u } from "/dom.js";
 import { enter, hear } from "/look.js";
+import { BACK, left } from "/return.js";
 import { time } from "/words.js";
 
-/** 关掉以后回到哪里。 */
-const BACK = "/#/me";
 const device = location.pathname.split("/").at(-1);
 const bar = document.getElementById("there");
 const main = document.getElementById("main");
@@ -97,13 +96,14 @@ async function look() {
 
 fill(bar, h("div", { class: "there-line" }, who, how, button("关掉", async () => {
   await there("close", device).catch(() => {});
-  location.replace(BACK);
+  location.replace(`/${BACK}`);
 })), more);
 // 桌面版的外壳要看这一台自己的某一页（如点了通知），或交来一个应用文件：回到自己的页面。
 // 文件不在这里接，外壳等那边打开了会再给一次
 window.addEventListener("hashchange", () => {
   if (location.hash.startsWith("#/")) location.replace(`/${location.hash}`);
 });
-window.addEventListener("wishledger-file", () => location.replace(BACK));
+window.addEventListener("wishledger-file", () => location.replace(`/${BACK}`));
+left();
 enter("there");
 look();
