@@ -603,7 +603,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.wfile.write(b)
 
     def stream(self, parts, usage):
-        """边出边发：（思考或回答，文字，发完等几秒；写 None 是等测试放行）。没发完就断开的记下来。"""
+        """边出边发：（思考、回答或工具，内容，发完等几秒；写 None 是等测试放行）。没发完就断开的记下来。"""
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -660,14 +660,18 @@ class Model(http.server.BaseHTTPRequestHandler):
                 parts = [("reasoning", "想", None), ("content", f"第 {len(q['messages']) // 2} 答<b>粗</b>\n\n```js\nlet a", None), ("content", " = 1;\n```\n**完了** [点我](https://evil.invalid/x)", 0)]
                 return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
-                app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
+                # 像真的那样用工具写；说明放在前面，看得出一来就显示
+                def call(i, text, name=None):
+                    return "tool_calls", [{"index": i, **({"id": f"c{i}"} if name else {}), "function": {**({"name": name} if name else {}), "arguments": text}}]
+                told = '{"message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了"}'
                 odd = {1: "<b>line1</b>();\\n", 2: "\\u202eline2();\\n"}
-                lines = (("content", odd.get(i, f"line{i}();\\n"), 0.2) for i in range(300))
+                lines = ((*call(1, odd.get(i, f"line{i}();\\n")), 0.2) for i in range(300))
                 # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度。要看清的几处停下等放行：机器忙时，只停几秒会错过
                 more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", None if i in (29, 59) else 0.1) for i in range(60)]
                 long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), None if n == 2000 else 2) for n in range(0, 8000, 2000)]
                 think = [("reasoning", "用户要<i>提醒</i>\n用 timer\u202e。\n" + "一行\n" * 20 + "再想第 0 ", None), *more, *long]
-                return self.stream([*think, ("content", app[:60], 1.5), ("content", app[60:], 0.2), *lines], {})
+                return self.stream([*think, (*call(0, told[:20], "check"), 0.2), (*call(0, told[20:]), 1.5),
+                                    (*call(1, '{"file_path": "main.ts", "content": "', "write"), 0.2), *lines], {})
             usage = {"prompt_tokens": 100, "completion_tokens": 10}
             # 有的服务不报告花费
             if q["model"] != "fake/smart":
