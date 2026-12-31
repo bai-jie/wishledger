@@ -19,16 +19,20 @@ const LABEL = 40;
 
 /**
  * 从用户点下去开始看着；`tap` 是这一下的名字，`label` 是按钮上的字。`here()`：还在这一页。
- * `home`：`~` 是哪里。
+ * `home`：`~` 是哪里。`repeat`：能不能替用户再做一次。
  * `told(mine, others)`：它引起的、别的，各有几个在等。
  */
-export function watchTap({ tap, label, here, told, home }) {
+export function watchTap({ tap, label, here, told, home, repeat }) {
   /** 弹过的不自己再弹 */
   const shown = new Set();
   let open;
   let mine = [];
   let ended = false;
   let approved = false;
+  /** 填设置的卡过期了，用户要接着填 */
+  let again = false;
+  /** 弹出来的收起来时叫它 */
+  let closed;
   let timer;
 
   function pop(p, apps) {
@@ -49,13 +53,19 @@ export function watchTap({ tap, label, here, told, home }) {
       approved ||= allow;
       d.close();
       look();
+    }, {
+      close: () => d.close(),
+      again: repeat && (() => {
+        again = true;
+        d.close();
+      }),
     });
     const d = h("dialog", { class: "asking", "aria-labelledby": `ask-${p.id}`, "aria-describedby": "asking-who" },
       h("header", { class: "asking-who" }, icon("shield"),
         h("p", { id: "asking-who" }, h("strong", {}, "wishledger 在问你"), h("span", {}, "因为你刚点了“", u([...label.split("\n")[0]].slice(0, LABEL).join("")), "”")),
         button(icon("close"), () => d.close(), { "aria-label": "先不决定" })),
       c.element,
-      h("p", { class: "hint asking-later" }, "关掉不算答复，它会接着等；到时间没答复就算拒绝。"));
+      h("p", { class: "hint asking-later" }, p.optional?.fill?.length > 0 ? "关掉不算答复，它会接着等。到时间没填完也不要紧：填过的还在，密钥除外。" : "关掉不算答复，它会接着等；到时间没答复就算拒绝。"));
     // 还在连着点、连着按回车：等停下来再放开。点到外面也不关
     const still = (e) => {
       if (!locked) return;
@@ -73,11 +83,13 @@ export function watchTap({ tap, label, here, told, home }) {
       disarm();
       document.removeEventListener("visibilitychange", back);
       window.removeEventListener("focus", back);
+      c.leave?.();
       if (open?.d === d) open = undefined;
+      closed?.();
     });
     // 不停在按钮上：正按着回车、空格的，不会按到它
     c.element.focus({ preventScroll: true });
-    open = { d, c, p };
+    open = { d, c };
     rearm();
   }
 
@@ -114,11 +126,15 @@ export function watchTap({ tap, label, here, told, home }) {
     approved: () => approved,
     /** 离开这一页：收起来，不算答复。 */
     leave: () => open?.d.close(),
-    /** 那一下做完了。 */
-    end() {
+    /** 那一下做完了。填设置的卡填到一半过期的，留到用户关掉它。返回他要不要接着填：要就再做一次。 */
+    async end() {
       ended = true;
       clearTimeout(timer);
-      open?.d.close();
+      if (open?.c.unfinished?.()) {
+        open.c.end();
+        await new Promise((ok) => { closed = ok; });
+      } else open?.d.close();
+      return again;
     },
   };
 }

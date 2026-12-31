@@ -45,7 +45,7 @@ function skipped(r) {
 export async function deleteContents(what, title, also) {
   const r = await run("check_delete_contents", { what });
   if (r.records === 0) {
-    await confirm({ title: "没有可以删除的内容", body: [skipped(r) || h("p", {}, "范围里的内容都已经删除了。")], ok: "知道了" });
+    await confirm({ title: "没有可以删除的内容", body: [skipped(r) || h("p", {}, "范围里的内容都已经删除了。")], ok: "知道了", told: true });
     return null;
   }
   const yes = await confirm({

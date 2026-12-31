@@ -43,6 +43,25 @@
       { "$like": "app.expense", "bundled_update": { "version": 2, "changed": false, "remind": true } },
       { "$like": "app.tidy", "bundled_update": { "version": 4, "changed": true, "remind": false } }
     ] } },
+    { "id": "wish-samples", "title": "现成的应用：全部展开", "page": "#/wish", "steps": [{ "click": "还有 12 个" }] },
+    { "id": "wish-samples-bare", "title": "现成的应用：小样没有画出来", "page": "#/wish", "answers": { "sample_looks": { "$error": "offline", "message": "小样没有读出来" } } },
+    { "id": "sample", "title": "装之前看一个现成的", "page": "#/sample/todo", "answers": { "bundled_app": {
+      "app": "todo", "version": 1, "name": "待办", "description": "记下要做的事，排到哪天做，到点提醒你，做完了勾掉", "icon": "checklist", "color": "teal",
+      "permissions": ["remind（定好时刻，到时给你发通知，那时应用不用运行）", "state（读写本应用自己的数据）"],
+      "triggers": ["打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它"], "settings": [], "helper": false } } },
+    { "id": "sample-word", "title": "装之前看一个：要文件夹、用模型、要别的应用来做", "page": "#/sample/word-digest", "answers": { "bundled_app": {
+      "app": "word-digest", "version": 1, "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做", "icon": "news", "color": "blue",
+      "permissions": ["docx.text@1（读出 Word 文件里的文字，由“Word 读取”来做，和它一起启用）", "fs.list（列出目录里的文件）：设置“看哪个文件夹”决定的",
+        "fs.read_raw（读任何类型的文件（如 Word、图片）原样的内容，含子文件夹里的；隐藏文件和私钥读不到）：设置“看哪个文件夹”决定的", "notify（给用户发通知）", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结 Word 文件的内容"],
+      "triggers": ["设置“看哪个文件夹”选的文件夹里出现新文件时（停止变化 10 秒后，一起处理）", "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它"], "settings": ["看哪个文件夹"], "helper": false } } },
+    { "id": "sample-helper", "title": "装之前看一个给别的应用用的", "page": "#/sample/docx-reader", "answers": { "bundled_app": {
+      "app": "docx-reader", "version": 1, "name": "Word 读取", "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网", "icon": "file", "color": "blue",
+      "permissions": [], "triggers": [], "settings": [], "helper": true } } },
+    { "id": "sample-drawn", "title": "装之前看一个用画布的", "page": "#/sample/breakout", "answers": { "bundled_app": {
+      "app": "breakout", "version": 2, "name": "打砖块", "description": "用挡板接住球，把砖块全打掉。过一关、掉一条命、中途离开都自动记下，下次接着玩", "icon": "game", "color": "purple",
+      "permissions": ["state（读写本应用自己的数据）"],
+      "triggers": ["打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它"], "settings": [], "helper": false } } },
+    { "id": "sample-gone", "title": "没有这个现成的应用", "page": "#/sample/nothing", "answers": { "bundled_app": { "$error": "invalid", "message": "附带的应用里没有 nothing" } } },
     { "id": "wish-no-model", "title": "还没有模型", "page": "#/wish", "answers": { "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },
     { "id": "wish-agree", "title": "告诉你会发给谁（对话框）", "page": "#/wish", "answers": { "wish_notice": { "text": "许愿时，你写的需求会发给模型服务 router.example.com，可能产生费用；修改应用时还会发送它的清单、源码和例子。不会发送：设置里填的值、文件、历史记录、其他应用。需求里请不要写密码等隐私。", "to": "router.example.com", "accepted": false, "no_model": false, "records_input": false } }, "steps": [{ "fill": "wish", "text": "每小时提醒我喝水" }, { "click": "许愿" }] },
     { "id": "wish-working", "title": "正在写", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish" }, "wish_progress": { "$like": "now", "ms": 131400,

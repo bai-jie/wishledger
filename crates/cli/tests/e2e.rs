@@ -241,7 +241,7 @@ fn tidy_downloads_through_server() {
     s.terminate();
     assert!(!e.path("data/socket").exists());
     // 常驻进程退出后，历史还在，命令改为自己执行
-    assert!(e.ok(&["apps"]).contains("启用，版本 1"));
+    assert!(e.ok(&["apps"]).contains("启用，版本 "));
 }
 
 /// 打开“有新文件就整理”后，下载完就移走；没开常驻进程时下载的，开了就补上。

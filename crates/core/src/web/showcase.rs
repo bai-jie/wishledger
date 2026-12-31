@@ -25,6 +25,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "home" | "opened" => "home",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" | "update_bundled" => "installed",
+        "bundled_app" => "bundled_app",
         "enable_together" => "enabled_together",
         "permissions" | "set_permission" | "set_optional" => "permissions",
         "contract" => "contract",
@@ -244,6 +245,8 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的
         "third_party" => return Ok(()),
+        // 平时用真的（tests/sample_looks.rs），只有画不出来时才准备
+        "sample_looks" => return Err("只能写 $error".into()),
         "phone_browse" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
         "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart"
@@ -291,12 +294,21 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 a.iter().all(|s| {
                     let mut keys: Vec<_> = s.as_object().into_iter().flat_map(Map::keys).collect();
                     keys.sort();
-                    keys == ["color", "description", "icon", "id", "name", "ui"]
+                    keys == [
+                        "color",
+                        "description",
+                        "helper",
+                        "icon",
+                        "id",
+                        "name",
+                        "shelf",
+                        "usual",
+                    ]
                 })
             });
             return ok
                 .then_some(())
-                .ok_or("每个样例只有 id、name、description、icon、color、ui".into());
+                .ok_or("每个样例的字段见 bundled.rs 的 Sample".into());
         }
         _ => {}
     }

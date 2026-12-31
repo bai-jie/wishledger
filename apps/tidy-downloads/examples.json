@@ -94,7 +94,8 @@
     "steps": [
       {"shows": ["还没有整理过"]},
       {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "a.jpg", "type": "file", "size": 1, "modified_ms": 1000}]}}}, {"capability": "fs.move", "args": {"from": "~/Downloads/a.jpg", "to": "~/Downloads/图片/a.jpg"}, "reply": {"ok": {"to": "/home/x/Downloads/图片/a.jpg", "created_dirs": []}}}, {"capability": "notify", "args": {"title": "整理下载文件夹", "body": "移动了 1 个文件"}, "reply": {"ok": {"delivered": true}}}], "shows": ["移动了 1 个文件", "最近几次", "今天 20:00"], "hides": ["还没有整理过"]},
-      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": []}}}], "shows": ["没有要整理的文件", "移动了 1 个文件"]}
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": []}}}], "shows": ["没有要整理的文件", "移动了 1 个文件"]},
+      {"act": {"name": "run"}, "requests": [{"capability": "fs.list", "args": {"dir": "~/Downloads"}, "reply": {"ok": {"skipped": 0, "hidden": 0, "entries": [{"name": "b.jpg", "type": "file", "size": 1, "modified_ms": 1768478390000}, {"name": "app.dmg.crdownload", "type": "file", "size": 1, "modified_ms": 1768478399000}, {"name": "notes.txt", "type": "file", "size": 1, "modified_ms": 1768478399000}]}}}], "shows": ["2 个文件刚下载，过 1 分钟再整理"]}
     ]
   }
 ]

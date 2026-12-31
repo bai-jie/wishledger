@@ -12,6 +12,7 @@ use wishledger_core::{
     Command, Response,
     app_file::{self, AppFile, FileInfo, FileKind, FromFile, ImportResult, MAX_FILE},
     builtin::time::local,
+    bundled::BundledInfo,
     uninstall::{AppData, AppDataList, AppDataValue},
 };
 
@@ -284,6 +285,26 @@ pub fn info(i: &FileInfo) -> String {
             "已经装着同一个 ID 的应用“{}”：要先卸载它才能装",
             esc(name)
         );
+    }
+    clean(out.trim_end())
+}
+
+/// 附带的一个应用，装之前看。
+pub fn bundled(i: &BundledInfo) -> String {
+    let mut out = format!(
+        "{}，版本 {}：{}\n",
+        show::named(&i.name, &i.app),
+        i.version,
+        esc(&i.description)
+    );
+    for (what, all) in [
+        ("申请的权限", &i.permissions),
+        ("什么时候运行", &i.triggers),
+        ("启用前要填的设置", &i.settings),
+    ] {
+        for line in all {
+            let _ = writeln!(out, "{what}：{}", esc(line));
+        }
     }
     clean(out.trim_end())
 }

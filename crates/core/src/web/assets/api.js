@@ -186,6 +186,15 @@ export async function thirdParty() {
   throw new ApiError("internal", `清单没有读出来（${r.status}）`);
 }
 
+/** 现成的应用的小样：应用 ID → 它画的界面。 */
+export async function sampleLooks() {
+  try {
+    return await (await fetch("/sample-looks.json")).json();
+  } catch {
+    throw new ApiError("offline", "小样没有读出来");
+  }
+}
+
 /** 应用文件里有什么：什么也不改，不运行里面的代码。 */
 export async function inspectApp(file) {
   return (await finish(await post("/api/inspect", file, 120_000))).data;

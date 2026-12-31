@@ -8,7 +8,7 @@
       编号里加 dark 截深色的，加 simple 截不要动、不要透明的，加 large 截大字的，加 scroll 截往下滚了一点的，加 wear=glass 全都换上 look.glass 那套外观（tonal 等同理）；
       并列出脚本错误、横向溢出、不合布局约定的（docs/interaction.md）、没有准备的回复；要 Docker，镜像和 UI_BROWSER 都和 run.py 的一样
   python3 tests/ui/showcase.py --shots 输出目录 --frames [状态…]
-      不截图，量不用显卡时滚动、换页每帧要多久（不写状态就量首页，约一分钟）
+      不截图，量不用显卡时滚动、换页每帧要多久（不写状态就量首页，约一分钟；加 slow=4 把处理器放慢到四分之一，更像手机）
   python3 tests/ui/showcase.py --shots 输出目录 --cost [动作、外观或次数…]
       不截图，量手机上滚动、换页、拖面板这些动作，每一帧主线程、样式、排版、绘制、合成各花多久（一次约一分钟）；
       数字存在 cost.json，输出目录里有 before.json（改之前的那一份）就并排比较。机器空着时才准

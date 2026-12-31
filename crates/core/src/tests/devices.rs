@@ -31,7 +31,7 @@ const STRANGER: DeviceKey = DeviceKey([0xd4; 32]);
 /// 要从严的一种挪到宽的一种，要说得出理由（docs/devices.md）。
 const OPERATE: &str = "
     apps app_view app_picture app_canvas glance app_act trigger chat_progress stop_chat home opened problems
-    permissions contract providers settings versions version_changes package app_data app_data_list app_data_value
+    permissions contract providers settings versions version_changes package bundled_app app_data app_data_list app_data_value
     timeline run undo_run undo_request uninstalled_apps approvals unanswered
     wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
     explanations explain explain_progress explanation_call

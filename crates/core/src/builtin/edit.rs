@@ -502,12 +502,13 @@ impl FsActor {
     pub(super) fn preview_restore(&self, done: &Value) -> RequestResult<Preview> {
         let d = write_data(done)?;
         let file = d.changes.last().ok_or(RequestError::failed("没有内容"))?;
+        let path = self.shown(&file.path);
         let what = if file.lost() {
-            format!("去掉加在 {} 末尾的内容", file.path)
+            format!("去掉加在 {path} 末尾的内容")
         } else if file.before.is_some() {
-            format!("把 {} 恢复成原来的内容", file.path)
+            format!("把 {path} 恢复成原来的内容")
         } else {
-            format!("删除新建的 {}", file.path)
+            format!("删除新建的 {path}")
         };
         let mut p =
             Preview::ok(what, "", Value::Null).resources(vec![Resource::Path(file.path.clone())]);

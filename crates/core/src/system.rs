@@ -24,9 +24,10 @@ use crate::{
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
-        fs::{FsActor, private_place},
+        fs::{FsActor, at_home, private_place},
         remind::{REMIND, drop_reminders, hold_reminders},
     },
+    bundled,
     capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
@@ -366,6 +367,9 @@ impl System {
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
+            Command::BundledApp { app } => Response::BundledApp(Box::new(
+                bundled::info(&app).ok_or(invalid(format!("附带的应用里没有 {app}")))?,
+            )),
             Command::UpdateBundled { app } => Response::Installed(c.update_bundled(&app)?),
             Command::MuteBundled { app } => {
                 c.mute_bundled(&app)?;
@@ -1891,14 +1895,8 @@ impl Core {
             .ok_or(format!("{folder} 的实际路径里有不能用的字符"))
     }
 
-    /// 个人文件夹里的写成 `~/…`。`real` 是实际路径，不是有效的 UTF-8 时返回 None。
     fn shown(&self, real: &Path) -> Option<String> {
-        let home = self.home().canonicalize().unwrap_or(self.home().into());
-        match real.strip_prefix(&home) {
-            Ok(rest) if rest.as_os_str().is_empty() => Some("~".into()),
-            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
-            Err(_) => real.to_str().map(str::to_string),
-        }
+        at_home(real, self.home())
     }
 
     /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
@@ -2194,6 +2192,7 @@ impl Core {
             }
         }
         // 这次运行自动新建、现在已空的目录
+        let mut removed = vec![];
         if !result.done.is_empty()
             && let Some(fs) = &self.fs_actor()
         {
@@ -2204,9 +2203,10 @@ impl Core {
                 .flatten()
                 .filter_map(|d| d.as_str().map(str::to_string))
                 .collect();
-            result.removed_dirs = fs.remove_empty_dirs(&dirs);
+            removed = fs.remove_empty_dirs(&dirs);
+            result.removed_dirs = removed.iter().map(|d| fs.shown(d)).collect();
         }
-        let summary = json!({"removed_dirs": result.removed_dirs});
+        let summary = json!({"removed_dirs": removed});
         let body = json!({"status": "succeeded", "result": null, "details": summary});
         self.append(
             NewRecord::new(RecordType::RunEnd, body)
