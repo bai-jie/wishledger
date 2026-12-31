@@ -181,10 +181,11 @@ impl Two {
         let (me, it) = (identity(), identity());
         meet(&near, it.key(), NAME, DeviceRights::None);
         meet(&far, me.key(), "笔记本", gives);
-        let links = Links::new(here, me.clone());
+        let links = Links::new(here, me.clone(), near.streams().clone());
         links.at(it.key(), there.address().unwrap());
         let guests = Guests(Web::inside(far.clone()));
-        Links::new(there.clone(), it.clone()).listen(answers(guests, &wires));
+        Links::new(there.clone(), it.clone(), far.streams().clone())
+            .listen(answers(guests, &wires));
         Self {
             _root: root,
             wires,
@@ -538,7 +539,7 @@ fn every_device_has_its_own_door() {
                 pack::PATH => Answer::bytes(pack::Pack::answer(b"")),
                 _ => Answer::text(200, &format!("{n}")),
             };
-            Links::new(there, it.clone()).listen(Arc::new(Bad(Box::new(own))));
+            Links::new(there, it.clone(), Arc::default()).listen(Arc::new(Bad(Box::new(own))));
             it.key()
         })
         .collect();

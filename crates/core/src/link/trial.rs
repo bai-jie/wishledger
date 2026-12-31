@@ -21,6 +21,7 @@ use super::{
     network::{Address, NetworkKey, Relay},
     process::{Process, Setup},
     secure::Identity,
+    streams::Streams,
 };
 use crate::{
     devices::{DeviceKey, DeviceKind, DeviceRights, NewDevice},
@@ -160,18 +161,18 @@ pub fn open(system: &System) -> Result<Option<Arc<Links>>, String> {
         d.noted = true;
     }
     write(&data_dir.join(FILE), &trial)?;
-    start(trial).map(Some)
+    start(trial, system.streams().clone()).map(Some)
 }
 
 /// 不开常驻进程，用这个数据目录的身份，别的设备来问时由 `answers` 答。
 pub fn pretend(data_dir: &Path, answers: Arc<dyn Answers>) -> Result<Arc<Links>, String> {
     let trial = read(data_dir)?.ok_or("这个数据目录没有配对过")?;
-    let links = start(trial)?;
+    let links = start(trial, Arc::default())?;
     links.listen(answers);
     Ok(links)
 }
 
-fn start(trial: Trial) -> Result<Arc<Links>, String> {
+fn start(trial: Trial, streams: Arc<Streams>) -> Result<Arc<Links>, String> {
     let me = Arc::new(Identity::load(&trial.private)?);
     let helper = Helper::current().map_err(|e| format!("找不到自己的程序：{e}"))?;
     let setup = Setup {
@@ -179,7 +180,7 @@ fn start(trial: Trial) -> Result<Arc<Links>, String> {
         relays: trial.relays,
         ..Setup::new(helper, trial.network)
     };
-    let links = Links::new(Arc::new(Process::start(setup)), me);
+    let links = Links::new(Arc::new(Process::start(setup)), me, streams);
     for d in trial.devices {
         links.at(d.key, d.at);
     }

@@ -269,6 +269,11 @@ impl System {
         self.core.knows_device(device)
     }
 
+    /// 和别的设备之间开着的流都登记在这里，移除一台时才断得开。
+    pub fn streams(&self) -> &Arc<crate::link::streams::Streams> {
+        &self.core.streams
+    }
+
     /// 记下的这台设备；不认得、移除了的没有。不算它在线。
     pub(crate) fn device(&self, device: &DeviceKey) -> Option<devices::Device> {
         self.core.device(device).ok().flatten()

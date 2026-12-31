@@ -1,5 +1,7 @@
 //! 别的设备：认得哪些、各能做什么，绕不过去；账本里认得出是哪一台。
 
+use std::os::unix::net::UnixStream;
+
 use super::{
     optional::{Say::*, app, env, group, reply, tap},
     ui::{NOTES, ui_package},
@@ -10,6 +12,10 @@ use crate::{
     approver::ASK_USER,
     codegen,
     devices::{Device, DeviceKey, DeviceKind, DeviceRights, Need, NewDevice, OnDevice, need},
+    link::{
+        secure::{self, Identity, Secure},
+        streams::Way,
+    },
     optional::OptionalChoice,
     picking,
     sends::Always,
@@ -26,6 +32,13 @@ const LAPTOP: DeviceKey = DeviceKey([0xb2; 32]);
 const WATCH: DeviceKey = DeviceKey([0xc3; 32]);
 /// 没有配对过。
 const STRANGER: DeviceKey = DeviceKey([0xd4; 32]);
+
+const SOON: Duration = Duration::from_secs(30);
+
+/// 真的有私钥的一台。
+fn identity() -> Arc<Identity> {
+    Arc::new(Identity::generate().unwrap().1)
+}
 
 /// 每个用户命令从别的设备来时要有什么权限。加了命令，先想好它归哪一种，再写进来；
 /// 要从严的一种挪到宽的一种，要说得出理由（docs/devices.md）。
@@ -624,6 +637,48 @@ fn a_removed_device_is_out_at_once() {
     assert_eq!(l.refused(LAPTOP, &Command::Home {}), NotGranted);
     l.set_rights(LAPTOP, DeviceRights::Approve);
     l.does(LAPTOP, &approve).unwrap();
+}
+
+/// 移除、收回权限时，它开着的流马上断开，不等下一问；多给权限、改名字不断。
+#[test]
+fn its_open_streams_end_at_once() {
+    let l = Linked::new();
+    let core = l.e.sys().core();
+    let (here, phone) = (identity(), identity());
+    core.add_device(new(phone.key(), "真的手机", DeviceRights::Operate))
+        .unwrap();
+    // 它连过来一条，这一台也连过去一条
+    let open = || {
+        let (x, y) = UnixStream::pair().unwrap();
+        let (me, to) = (here.clone(), here.key());
+        let far = std::thread::spawn(move || secure::accept(y, &me, SOON).unwrap());
+        let its = secure::connect(x, &phone, to, SOON).unwrap();
+        (its, far.join().unwrap())
+    };
+    let alive = |its: &mut Secure, ours: &mut Secure| {
+        let sent = its.writing.write_all(b"x");
+        let got = ours.reading.read_exact(&mut [0]);
+        sent.is_ok() && got.is_ok()
+    };
+    let (mut a, mut a2) = open();
+    let (mut b, mut b2) = open();
+    l.e.sys().streams().add(&a2, Way::In);
+    l.e.sys().streams().add(&b2, Way::Out);
+    l.set_rights(phone.key(), DeviceRights::Approve);
+    l.e.run(Command::RenameDevice {
+        device: phone.key(),
+        name: "新名字".into(),
+    });
+    assert!(alive(&mut a, &mut a2) && alive(&mut b, &mut b2));
+    l.set_rights(phone.key(), DeviceRights::Operate);
+    assert!(!alive(&mut a, &mut a2) && alive(&mut b, &mut b2));
+    // 移除别的不碍事
+    l.e.run(Command::RemoveDevice { device: PHONE });
+    assert!(alive(&mut b, &mut b2));
+    l.e.run(Command::RemoveDevice {
+        device: phone.key(),
+    });
+    assert!(!alive(&mut b, &mut b2));
 }
 
 // ---------- 名字 ----------

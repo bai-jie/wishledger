@@ -18,6 +18,7 @@ use super::{
     network::{Address, Network},
     purpose::{Opening, Purpose, Refusal, Reply, read_head, write_head},
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
+    streams::{Streams, Way},
 };
 use crate::{app_file, picking, web::http};
 
@@ -140,16 +141,25 @@ fn skip(from: &mut impl Read, length: usize) -> io::Result<()> {
 pub struct Peer {
     network: Arc<dyn Network>,
     me: Arc<Identity>,
+    streams: Arc<Streams>,
     key: DeviceKey,
     at: Mutex<Address>,
     idle: Mutex<Vec<(Secure, Instant)>>,
 }
 
 impl Peer {
-    pub fn new(network: Arc<dyn Network>, me: Arc<Identity>, key: DeviceKey, at: Address) -> Self {
+    /// `streams`：移除它时用来断开。
+    pub fn new(
+        network: Arc<dyn Network>,
+        me: Arc<Identity>,
+        streams: Arc<Streams>,
+        key: DeviceKey,
+        at: Address,
+    ) -> Self {
         Self {
             network,
             me,
+            streams,
             key,
             at: Mutex::new(at),
             idle: Mutex::default(),
@@ -224,7 +234,9 @@ impl Peer {
         if let Err(Unsafe::Failed(_)) = opened {
             opened = once()?;
         }
-        opened.map_err(|e| e.to_string())
+        let s = opened.map_err(|e| e.to_string())?;
+        self.streams.add(&s, Way::Out);
+        Ok(s)
     }
 
     fn kept(&self) -> Option<Secure> {

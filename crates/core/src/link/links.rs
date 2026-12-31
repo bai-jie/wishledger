@@ -15,19 +15,23 @@ use super::{
     network::{Address, Network, NetworkKey, Route},
     purpose::Refusal,
     secure::{DeviceKey, Identity},
+    streams::Streams,
 };
 
 pub struct Links {
     network: Arc<dyn Network>,
     me: Arc<Identity>,
+    streams: Arc<Streams>,
     lines: Mutex<HashMap<DeviceKey, Arc<Line>>>,
 }
 
 impl Links {
-    pub fn new(network: Arc<dyn Network>, me: Arc<Identity>) -> Arc<Self> {
+    /// `streams`：移除一台时用它断开（`System::streams`）。
+    pub fn new(network: Arc<dyn Network>, me: Arc<Identity>, streams: Arc<Streams>) -> Arc<Self> {
         Arc::new(Self {
             network,
             me,
+            streams,
             lines: Mutex::default(),
         })
     }
@@ -35,7 +39,8 @@ impl Links {
     /// 别的设备来问时由 `answers` 答，在另一个线程里一直听到网络停了。
     pub fn listen(&self, answers: Arc<dyn Answers>) {
         let (network, me) = (self.network.clone(), self.me.clone());
-        std::thread::spawn(move || listen(&*network, &me, &answers));
+        let streams = self.streams.clone();
+        std::thread::spawn(move || listen(&*network, &me, &answers, &streams));
     }
 
     /// 那台设备在哪里。换了地址也用它，连着的不断。
@@ -47,7 +52,13 @@ impl Links {
         }
         let line = Line {
             at: Mutex::new(address.key),
-            peer: Peer::new(self.network.clone(), self.me.clone(), device, address),
+            peer: Peer::new(
+                self.network.clone(),
+                self.me.clone(),
+                self.streams.clone(),
+                device,
+                address,
+            ),
             network: self.network.clone(),
             now: Mutex::default(),
         };

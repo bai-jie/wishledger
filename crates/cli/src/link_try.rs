@@ -194,7 +194,7 @@ pub fn run(end: End) -> Result<(), String> {
             let there = serde_json::to_string(&There { device, at }).map_err(|e| e.to_string())?;
             println!("在另一台上运行：\nwishledger __try-link to '{there}'");
             let answers: Arc<dyn Answers> = Arc::new(Echo);
-            listen(&*network, &me, &answers);
+            listen(&*network, &me, &answers, &Arc::default());
             Err("网络停了".into())
         }
         End::To {
@@ -204,7 +204,8 @@ pub fn run(end: End) -> Result<(), String> {
         } => {
             let (network, me) = start(0, there.at.relay.clone().into_iter().collect())?;
             println!("这一台：{:?}", network.address()?.ips);
-            let peer = Peer::new(network.clone(), me, there.device, there.at.clone());
+            let (net, at) = (network.clone(), there.at.clone());
+            let peer = Peer::new(net, me, Arc::default(), there.device, at);
             watch(&*network, &peer, &there, Duration::from_secs(seconds));
             if megabytes > 0 {
                 speed(&peer, megabytes)?;

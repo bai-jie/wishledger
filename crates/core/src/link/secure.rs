@@ -13,7 +13,7 @@ use std::{
     net::Shutdown,
     ops::Range,
     os::unix::net::UnixStream,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::{Duration, Instant},
 };
 
@@ -36,7 +36,7 @@ use rustls::{
     version::TLS13,
 };
 
-use super::lock;
+use super::{lock, streams::Listed};
 pub use crate::devices::DeviceKey;
 
 /// 两边说的是同一种话才往下。以后不兼容的改动换一个。
@@ -348,6 +348,7 @@ fn shake(stream: UnixStream, mut tls: Connection, within: Duration) -> Result<Se
     let shared = Arc::new(Shared {
         tls: Mutex::new(tls),
         socket: stream,
+        listed: OnceLock::new(),
     });
     Ok(Secure {
         peer,
@@ -380,12 +381,36 @@ impl Secure {
         let now = Timespec::default();
         self.reading.left.is_empty() && matches!(poll(&mut fds, Some(&now)), Ok(0))
     }
+
+    /// 从别处断开它用的。
+    pub(super) fn cut(&self) -> Cut {
+        Cut(Arc::downgrade(&self.reading.shared))
+    }
+
+    /// 登记过了，见 streams.rs。
+    pub(super) fn list(&self, listed: Listed) {
+        let _ = self.reading.shared.listed.set(listed);
+    }
+}
+
+/// 从别处断开一条流，两个方向都断：正等着它的马上得到错误，对方看到的是没说完就断了。
+#[derive(Clone)]
+pub(super) struct Cut(Weak<Shared>);
+
+impl Cut {
+    pub fn cut(&self) {
+        if let Some(s) = self.0.upgrade() {
+            let _ = s.socket.shutdown(Shutdown::Both);
+        }
+    }
 }
 
 struct Shared {
     /// 只在加密、解密的一会儿锁着，**绝不拿着它等网络**：一个线程等着读时，另一个照样能写。
     tls: Mutex<Connection>,
     socket: UnixStream,
+    /// 两半都丢掉时才没有，单子上的那一行跟着划掉
+    listed: OnceLock<Listed>,
 }
 
 /// 读的一半。

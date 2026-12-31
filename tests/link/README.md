@@ -11,6 +11,8 @@
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
 
+**升级 iroh 以后，上面几样都要重跑**，再加 arm64（`tests/arm64/`，用法见 [docs/android.md](../../docs/android.md)）和安卓模拟器里的一次：它在关起来的进程里跑，新版本可能多要一样我们没有放行的，编译时看不出来。
+
 ## 模拟的几种网络
 
 每种两头各跑一个真的 `wishledger __try-link`，中间是假的交换机和路由器：
