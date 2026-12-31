@@ -7,6 +7,7 @@
 | 安全层、一问一答、网络进程崩了或说胡话、关起来以后还能做什么 | `cargo test -p wishledger-core --lib link::` |
 | 真的 iroh，两头在本机：连通、同时收发、崩溃后恢复、经过的字节里没有原文 | `cargo test -p wishledger --test link` |
 | 模拟的几种网络 | `tests/link/run.sh target/debug/wishledger`，不到一分钟 |
+| 来回要 0.2 秒时，打开另一台的首页要多久 | `tests/link/open.sh target/debug/wishledger`，约 10 秒；第二个参数是那一台的程序，可以给另一个版本 |
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
 
