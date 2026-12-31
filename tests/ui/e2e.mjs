@@ -2232,6 +2232,8 @@ async function onBehalf() {
   let card = await ask();
   assert.equal((await got()).length, 0, "没批准不能发");
   await says(card, ["每天一句", "今天也要好好吃饭"], "写着由谁请求、要发什么");
+  // 它没有写限定，说不出是不是一样
+  await says(card, ["交给它的", "要发出去的以下面的为准，和它交来的不一定一样", "原始请求，要发出去的全部内容"], "交来的和要发的都写着");
   await (await card.$("input[value=always]")).click();
   await says(card, ["请求它提交的内容不会先给你看，发出去的收不回", "它自己要提交的、别的应用请求的，仍然先问你"], "说清楚只管谁请求来的");
   assert.equal(await card.$("input[name=only-action]"), null, "不是在操作它，分不了");

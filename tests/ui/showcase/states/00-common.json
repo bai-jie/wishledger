@@ -151,6 +151,8 @@
       { "id": "word-digest", "icon": "news", "color": "blue", "shelf": "网页和文件", "usual": false, "helper": false, "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做" },
       { "id": "chat", "icon": "chat", "color": "purple", "shelf": "聊天和游戏", "usual": false, "helper": false, "name": "聊天", "description": "和模型聊天，边答边看；以前聊的都留着，能接着聊" },
       { "id": "breakout", "icon": "game", "color": "purple", "shelf": "聊天和游戏", "usual": false, "helper": false, "name": "打砖块", "description": "用挡板接住球，把砖块全打掉。过一关、掉一条命、中途离开都自动记下，下次接着玩" },
+      { "id": "to-discord", "icon": "chat", "color": "indigo", "shelf": "发消息", "usual": false, "helper": false, "name": "发到 Discord", "description": "别的应用要发消息时，由它发到你选的 Discord 频道" },
+      { "id": "to-feishu", "icon": "people", "color": "teal", "shelf": "发消息", "usual": false, "helper": false, "name": "发到飞书", "description": "别的应用要发消息时，由它发到你选的飞书群" },
       { "id": "docx-reader", "icon": "file", "color": "blue", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "Word 读取", "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网" },
       { "id": "xlsx-reader", "icon": "chart", "color": "green", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "Excel 读取", "description": "读出 Excel 文件（xlsx）里的内容，交给别的应用用。自己不读文件，也不联网" },
       { "id": "pdf-reader", "icon": "file", "color": "red", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "PDF 读取", "description": "读出 PDF 文件里的文字，交给别的应用用。扫描件读不出字。自己不读文件，也不联网" }
