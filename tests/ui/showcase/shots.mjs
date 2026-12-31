@@ -77,7 +77,11 @@ async function worker() {
         // 没有显卡，滚一下就会认为画不过来，把玻璃关掉
         await page.evaluate(() => document.documentElement.removeAttribute("data-tired"));
         await new Promise((r) => setTimeout(r, 200));
-      } else if (!(await page.$("dialog[open], .ui-layer"))) {
+      } else if (!(await page.$("dialog[open], .ui-layer")) && !(await page.evaluate(() => {
+        // 贴着底边的那一块会跟着跑到很下面，拼图里就看不到了：只截这一屏
+        const e = document.querySelector(".bench-side");
+        return e && getComputedStyle(e).position === "fixed";
+      }))) {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });
       }
