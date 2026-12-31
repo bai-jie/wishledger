@@ -3,6 +3,7 @@
 
 import { run } from "/api.js";
 import { action, button, h, refill, turns, u } from "/dom.js";
+import { icon } from "/icons.js";
 import { before } from "/moves.js";
 import { line, page, usage } from "/resources.js";
 import { dayOf } from "/timeline.js";
@@ -27,7 +28,7 @@ const unknown = (x) => x.unknown_cost > 0 && `${x.unknown_cost} 次不知道${x.
 /** 一行；没有地方可去的不能点。 */
 const row = (href, name, about, value) => h("li", {}, h(href ? "a" : "div", { class: "row", href },
   h("span", { class: "row-main" }, h("strong", {}, name), about.filter(Boolean).map((x) => h("p", {}, x))),
-  h("span", { class: "row-value spent" }, value)));
+  h("span", { class: "row-value spent" }, value), href && icon("next")));
 
 function source(x) {
   return row(null, x.kind === "app" ? [u(x.name, "name"), x.uninstalled && [" ", tag(["已卸载", "off"])]] : KINDS[x.kind],
