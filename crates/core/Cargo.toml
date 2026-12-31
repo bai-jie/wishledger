@@ -37,6 +37,8 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 libc = "0.2.192"
 # 编二维码（qr.rs）；没有别的依赖
 qrcodegen = "1.8.0"
+# 从照片里认配对码
+rqrr = { version = "0.11.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process", "system"] }
 # 设备互联的安全层（link/secure.rs）。ureq 已经带着它，加密后端也一样
@@ -73,8 +75,6 @@ cranelift-codegen = { version = "=0.139.1", default-features = false, features =
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "std"] }
 
 [dev-dependencies]
-# 把画出来的二维码真的解一遍
-rqrr = { version = "0.11.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["trace"] }
 tempfile = "3.27.0"
 

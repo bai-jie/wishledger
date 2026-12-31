@@ -102,6 +102,7 @@ async function gesture(end) {
 }
 export const login = async () => {};
 export const run = tracked(answer);
+export const scan = tracked(() => answer("scan"));
 export const runWithFiles = run;
 export const status = async () => ({
   ...("guest" in answers && { guest: await answer("guest") }),

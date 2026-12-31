@@ -2,17 +2,14 @@
 
 use std::{
     fs,
-    io::Write,
-    net::{Ipv4Addr, TcpListener, TcpStream},
-    os::{fd::OwnedFd, unix::fs::PermissionsExt},
+    net::{Ipv4Addr, TcpStream},
+    os::unix::fs::PermissionsExt,
     path::Path,
-    process::{Command, Stdio},
     time::{Duration, Instant},
 };
 
 use crate::link::{
     certificate::CertificateSeed,
-    confine::{For, confine},
     network::NetworkKey,
     relay::{Pass, RelayProcess, Setup, listen},
 };
@@ -98,6 +95,14 @@ fn the_port_and_the_list_survive_a_crash() {
 #[test]
 #[cfg(target_os = "linux")]
 fn the_relay_cannot_reach_out() {
+    use crate::link::confine::{For, confine};
+    use std::{
+        io::Write,
+        net::TcpListener,
+        os::fd::OwnedFd,
+        process::{Command, Stdio},
+    };
+
     const MARK: &str = "WISHLEDGER_TEST_CONFINE_RELAY";
     const NAME: &str = "link::tests::relay::the_relay_cannot_reach_out";
     let run = |what: &str, socket: Stdio| {

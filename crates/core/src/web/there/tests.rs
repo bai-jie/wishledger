@@ -519,7 +519,13 @@ fn the_door_serves_only_the_frame() {
     let r = own.with("/api/there", &borrowed, &json!({"look": t.it}));
     assert_eq!(r.status, 401);
     // 不能经那一台再去别处，也问不到这一台自己的
-    for path in ["/api/there", "/api/login2", "/shell/status", "/"] {
+    for path in [
+        "/api/there",
+        "/api/scan",
+        "/api/login2",
+        "/shell/status",
+        "/",
+    ] {
         assert_eq!(
             page.post(path, &json!({"look": t.it})).status,
             404,
@@ -690,4 +696,132 @@ fn pages_travel_in_one_pack() {
     assert_eq!(&pack::Pack::read(&short, &have).unwrap(), own);
     // 说是手里没有的那一份
     assert!(pack::Pack::read(b"00\n", &have).is_none());
+}
+
+/// 安卓版：外壳说是哪一台的窗口，页面只问得到那一台；拿不到这一台的，移除后马上不能用。
+#[test]
+fn a_window_on_the_phone_reaches_only_its_device() {
+    let t = Two::new(DeviceRights::Approve);
+    let w = Windows::new(t.near.clone());
+    let look =
+        |w: &Windows, key: &DeviceKey| -> Value { serde_json::from_str(&w.look(key)).unwrap() };
+    let limit = Instant::now() + Duration::from_secs(30);
+    while look(&w, &t.it)["ok"]["state"]["is"] != "up" {
+        assert!(Instant::now() < limit, "连不上：{}", look(&w, &t.it));
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let head = |g: &Given, name| {
+        (g.headers.iter().find(|(k, _)| *k == name))
+            .unwrap()
+            .1
+            .clone()
+    };
+    let csp = "Content-Security-Policy";
+    let home = w.file(&t.it, "/");
+    assert_eq!((home.status, home.kind), (200, KINDS[0]));
+    assert_eq!(*home.body, *asset("/").unwrap().1);
+    let own = Policy::Own.headers();
+    let own = &own.iter().find(|(k, _)| *k == csp).unwrap().1;
+    assert_eq!(
+        head(&home, csp),
+        format!("{own}; sandbox {}", http::SANDBOX)
+    );
+    assert_eq!(head(&home, "X-Frame-Options"), "DENY");
+    let worker = w.file(&t.it, http::WORKER);
+    assert!(head(&worker, csp).starts_with("default-src 'none'; script-src 'wasm-unsafe-eval'"));
+    let (engine, base64) = (w.file(&t.it, "/engine.wasm"), true);
+    assert_eq!((engine.kind, engine.text().1), ("application/wasm", base64));
+
+    // 问的是那一台，不是这一台
+    let ask = |path: &str, body: &Value| {
+        let g = w.call(&t.it, path, body.to_string().as_bytes());
+        (
+            g.status,
+            serde_json::from_slice(&g.body).unwrap_or(Value::Null),
+        )
+    };
+    let (_, status) = ask("/api/status", &json!({}));
+    assert_eq!(status["guest"]["rights"], "approve");
+    let add = serde_json::to_value(a_rule()).unwrap();
+    let (_, mut r) = ask("/api/command", &add);
+    while let Some(job) = r["running"].as_u64() {
+        r = ask("/api/job", &json!({"job": job})).1;
+    }
+    assert_eq!(r["ok"]["result"], "rule_added", "{r}");
+    assert_eq!((rules(&t.near), rules(&t.far)), (0, 1));
+    // 外壳的、经它再去第三台的、不在 /api/ 下面的，都没有
+    for path in [
+        "/shell/photo",
+        "/shell/share",
+        "/held/1",
+        "/pages",
+        "api/status",
+        "",
+    ] {
+        assert_eq!(ask(path, &json!({})).0, 404, "{path}");
+    }
+    assert_eq!(ask("/api/there", &json!({"look": t.it})).0, 404);
+    let large = vec![b' '; LARGEST + 1];
+    assert_eq!(w.call(&t.it, "/api/act", &large).status, 413);
+
+    // 没有配对过的，和移除了的
+    let stranger = identity().key();
+    let device = t.it;
+    t.near.execute(Command::RemoveDevice { device }).unwrap();
+    for key in [stranger, t.it] {
+        assert_eq!(look(&w, &key)["error"]["code"], "unknown_device");
+        assert_eq!(
+            (w.file(&key, "/").status, w.file(&key, "/main.js").status),
+            (403, 403)
+        );
+        let r: Value = serde_json::from_slice(&w.call(&key, "/api/status", b"{}").body).unwrap();
+        assert_eq!(r["error"]["code"], "unknown_device");
+    }
+}
+
+/// 它的脚本一直问，也占不满这一台的线程；它答什么都不会成了别的类型、状态。
+#[test]
+fn a_hostile_window_on_the_phone_is_held_back() {
+    let hold = Arc::new(Mutex::new(()));
+    let slow = hold.clone();
+    let t = Two::bad(move |path| {
+        if path == "/api/slow" {
+            drop(lock(&slow));
+        }
+        let mut a = Answer::bytes(vec![0xff, 0xfe]);
+        (a.status, a.kind) = (302, "text/html".into());
+        a
+    });
+    let w = Arc::new(Windows::new(t.near.clone()));
+    // 先连上
+    let limit = Instant::now() + Duration::from_secs(30);
+    let up = || w.call(&t.it, "/api/x", b"{}");
+    while up().status != 502 {
+        assert!(Instant::now() < limit, "连不上");
+        w.look(&t.it);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!((up().text().1, up().kind), (true, KINDS[0]));
+    let held = lock(&hold);
+    let window = w.window(&t.it);
+    let all: Vec<_> = (0..ASKING * 2)
+        .map(|_| {
+            let (w, it) = (w.clone(), t.it);
+            std::thread::spawn(move || w.call(&it, "/api/slow", b"{}").status)
+        })
+        .collect();
+    // 多出来的不等，马上回绝
+    let limit = Instant::now() + Duration::from_secs(30);
+    while all.iter().filter(|a| a.is_finished()).count() < ASKING {
+        assert!(Instant::now() < limit, "多出来的一直在等");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    drop(held);
+    let said: Vec<_> = all.into_iter().map(|a| a.join().unwrap()).collect();
+    assert_eq!(
+        said.iter().filter(|s| **s == 429).count(),
+        ASKING,
+        "{said:?}"
+    );
+    assert_eq!(window.asking.load(Ordering::SeqCst), 0);
 }
