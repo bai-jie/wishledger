@@ -720,6 +720,30 @@ impl One {
     }
 }
 
+/// 刚断过网的那台一时只说得出回环，不能盖掉找得到它的那个。
+#[test]
+fn a_device_that_only_knows_loopback_is_still_looked_for_where_it_was() {
+    let net = Net::new();
+    let one = net.one("书房");
+    let it = one.knows("笔记本", true, 3);
+    let says = |ips: &[&str]| {
+        let hello = one.core().hello_to(&it).unwrap().unwrap();
+        let mut hello: serde_json::Value = serde_json::from_slice(&hello).unwrap();
+        hello["at"] = serde_json::json!({ "key": NetworkKey([3; 32]), "ips": ips, "relay": null });
+        one.core().heard(&it, hello.to_string().as_bytes());
+        let known = one.core().store.tx(super::known_links).unwrap();
+        let ips = known[&it.to_string()].0.ips.iter();
+        ips.map(ToString::to_string).collect::<Vec<_>>()
+    };
+    // 同一台机器上的两个，只有回环
+    assert_eq!(says(&["127.0.0.1:1"]), ["127.0.0.1:1"]);
+    assert_eq!(says(&["192.168.1.2:1"]), ["192.168.1.2:1"]);
+    for no in [&["127.0.0.1:2", "[::1]:2"][..], &[]] {
+        assert_eq!(says(no), ["192.168.1.2:1"]);
+    }
+    assert_eq!(says(&["127.0.0.1:3", "192.168.1.3:3"]).len(), 2);
+}
+
 #[test]
 fn a_helper_that_moves_is_found_again_and_a_removed_one_is_not_used() {
     let net = Net::new();

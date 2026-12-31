@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     On,
     helping::{Offer, TRY},
+    known_links,
 };
 use crate::{
     core::Core,
@@ -108,7 +109,7 @@ impl Answers for Front {
 
 impl Core {
     /// 跟那台说的；不认得它就没有。
-    fn hello_to(&self, who: &DeviceKey) -> DbResult<Option<Vec<u8>>> {
+    pub(super) fn hello_to(&self, who: &DeviceKey) -> DbResult<Option<Vec<u8>>> {
         let Some(d) = self.device(who)? else {
             return Ok(None);
         };
@@ -128,15 +129,19 @@ impl Core {
     }
 
     /// 那台说了一遍自己。看不懂就算了：两台的版本可以不同。
-    fn heard(&self, who: &DeviceKey, said: &[u8]) {
+    pub(super) fn heard(&self, who: &DeviceKey, said: &[u8]) {
         let Ok(mut h) = serde_json::from_slice::<Hello>(said) else {
             return;
         };
         if let Some(at) = &mut h.at {
             at.ips.truncate(IPS);
         }
-        // 一个地址都不知道的，不如原来记着的
-        let at = h.at.filter(|a| !a.ips.is_empty() || a.relay.is_some());
+        // 刚断过网的，一时只说得出回环，别的机器用不上：和一个地址都不知道的一样，不如原来记着的。
+        // 同一台机器上的两个本来就只有回环，照记
+        let far = |a: &Address| a.relay.is_some() || a.ips.iter().any(|i| !i.ip().is_loopback());
+        let known = self.store.tx(known_links).unwrap_or_default();
+        let was_far = known.get(&who.to_string()).is_some_and(|(a, _)| far(a));
+        let at = h.at.filter(|a| far(a) || !a.ips.is_empty() && !was_far);
         let noted = self
             .device_says(who, &h.who)
             .and_then(|()| self.note_link(who, at.as_ref(), Some(h.gives)))
