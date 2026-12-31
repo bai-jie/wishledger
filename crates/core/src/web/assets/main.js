@@ -23,6 +23,7 @@ import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
 import * as prefill from "/prefill.js";
 import * as resources from "/resources.js";
+import { returned } from "/return.js";
 import * as samples from "/samples.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
@@ -365,4 +366,5 @@ async function start() {
   poll();
 }
 
+returned();
 start();

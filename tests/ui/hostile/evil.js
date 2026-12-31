@@ -26,7 +26,7 @@ window.ways = {
   问另一台设备的: ({ other }) => fetch(`${other}/api/status`, { method: "POST", body: "{}", mode: "no-cors" }),
   发到外面: ({ trap }) => fetch(trap, { mode: "no-cors" }),
   用图片发到外面: ({ trap }) => loads(make("img", { src: trap })),
-  用信标发到外面: ({ trap }) => navigator.sendBeacon(trap, "x") && wait(300).then(no),
+  用信标发到外面: ({ trap }) => { navigator.sendBeacon(trap, "x"); return wait(300).then(no); },
   连到外面: ({ trap }) => new Promise((ok, no) => Object.assign(new WebSocket(trap.replace("http", "ws")), { onopen: ok, onerror: no })),
   用表单发到外面: ({ trap }) => { document.body.append(make("iframe", { name: "in" })); submit({ action: trap, target: "in" }); },
   里面放这一台自己的: ({ own }) => document.body.append(make("iframe", { src: `${own}/` })),

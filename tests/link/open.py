@@ -45,32 +45,40 @@ class Page:
         return len(seen), size
 
 
-own, device = Page(sys.argv[1]), sys.argv[2]
-start = time.monotonic()
+def wait_up(own, device):
+    """等到连上那一台。返回直连还是中转。"""
+    for n in range(1, 200):
+        state = own.post("/api/there", {"look": device})["device"]["state"]
+        if state["is"] == "up":
+            return state
+        time.sleep(0.05 * min(n, 40))
+    sys.exit(f"连不上：{state}")
 
 
-def step(what):
-    print(f"{time.monotonic() - start:5.2f} 秒  {what}", flush=True)
+def main():
+    own, device = Page(sys.argv[1]), sys.argv[2]
+    start = time.monotonic()
+
+    def step(what):
+        print(f"{time.monotonic() - start:5.2f} 秒  {what}", flush=True)
+
+    step(f"连上了，拿到了它的页面：{wait_up(own, device)}")
+    url = own.post("/api/there", {"open": device})["url"]
+    with concurrent.futures.ThreadPoolExecutor(HTTP_AT_ONCE) as pool:
+        page = Page(url)
+        n, size = page.files(pool)
+        step(f"框里的 {n} 个文件，{size >> 10} KB")
+        page.post("/api/status", {})
+        step("登录，问到了状态")
+        commands = [{"command": "apps"}, {"command": "problems"}, {"command": "wishes", "limit": 10},
+                    {"command": "timeline", "app": None, "limit": 40, "attention_first": False}]
+        list(pool.map(lambda c: page.post("/api/command", c), commands))
+        step("首页的内容齐了")
+        page.post("/api/command", {"command": "apps"})
+        step("再点一下")
+        page.files(pool)
+        step("刷新，文件又取了一遍")
 
 
-for n in range(1, 200):
-    state = own.post("/api/there", {"look": device})["device"]["state"]
-    if state["is"] == "up":
-        break
-    time.sleep(0.05 * min(n, 40))
-step(f"连上了，拿到了它的页面：{state}")
-url = own.post("/api/there", {"open": device})["url"]
-with concurrent.futures.ThreadPoolExecutor(HTTP_AT_ONCE) as pool:
-    page = Page(url)
-    n, size = page.files(pool)
-    step(f"框里的 {n} 个文件，{size >> 10} KB")
-    page.post("/api/status", {})
-    step("登录，问到了状态")
-    commands = [{"command": "apps"}, {"command": "problems"}, {"command": "wishes", "limit": 10},
-                {"command": "timeline", "app": None, "limit": 40, "attention_first": False}]
-    list(pool.map(lambda c: page.post("/api/command", c), commands))
-    step("首页的内容齐了")
-    page.post("/api/command", {"command": "apps"})
-    step("再点一下")
-    page.files(pool)
-    step("刷新，文件又取了一遍")
+if __name__ == "__main__":
+    main()

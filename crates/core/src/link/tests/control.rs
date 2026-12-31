@@ -23,17 +23,20 @@ fn connect(id: u64) -> ToNetwork {
 #[test]
 fn each_socket_follows_its_line() {
     let (core, network) = UnixStream::pair().unwrap();
-    // 每行带一条，读到哪一条就从它写一个字，看是不是同一条
-    let mut ours = vec![];
-    for id in 0..40 {
-        let (a, b) = UnixStream::pair().unwrap();
-        if id % 3 == 0 {
-            send(&core, &ToNetwork::Moved, &[]).unwrap();
+    // 每行带一条，读到哪一条就从它写一个字，看是不是同一条。
+    // 在另一个线程里发：Mac 的一对 socket 只存得下 8 KB，没有人读就一直等
+    let sending = std::thread::spawn(move || {
+        let mut ours = vec![];
+        for id in 0..40 {
+            let (a, b) = UnixStream::pair().unwrap();
+            if id % 3 == 0 {
+                send(&core, &ToNetwork::Moved, &[]).unwrap();
+            }
+            send(&core, &connect(id), &[b.as_fd()]).unwrap();
+            ours.push(a);
         }
-        send(&core, &connect(id), &[b.as_fd()]).unwrap();
-        ours.push(a);
-    }
-    drop(core);
+        ours
+    });
     let mut orders = Orders::<ToNetwork>::new(network);
     let mut next = 0;
     while let Some((order, mut fds)) = orders.read().unwrap() {
@@ -48,7 +51,7 @@ fn each_socket_follows_its_line() {
         next += 1;
     }
     assert_eq!(next, 40);
-    for (i, mut a) in ours.into_iter().enumerate() {
+    for (i, mut a) in sending.join().unwrap().into_iter().enumerate() {
         let mut all = vec![];
         // 交过去的那一头用完就关了，这里读得到结尾
         a.read_to_end(&mut all).unwrap();
@@ -60,9 +63,12 @@ fn each_socket_follows_its_line() {
 fn broken_lines_are_errors() {
     let read = |bytes: &[u8]| {
         let (mut a, b) = UnixStream::pair().unwrap();
-        a.write_all(bytes).unwrap();
-        drop(a);
-        Orders::<ToNetwork>::new(b).read()
+        let bytes = bytes.to_vec();
+        // 太长的不会读完，那时写的一头出错
+        let writing = std::thread::spawn(move || drop(a.write_all(&bytes)));
+        let read = Orders::<ToNetwork>::new(b).read();
+        writing.join().unwrap();
+        read
     };
     let mut no_fd = serde_json::to_vec(&connect(1)).unwrap();
     no_fd.push(b'\n');
