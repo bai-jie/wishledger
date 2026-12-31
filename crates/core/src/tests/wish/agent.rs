@@ -371,10 +371,15 @@ fn every_limit_ends_the_loop() {
     }
     let start = std::time::Instant::now();
     let e = w.wish(None).error.unwrap();
-    // 正等着模型时到了，说的是模型没有答完
-    assert!(e.contains("时间上限") || e.contains("没有答完"), "{e}");
+    assert!(e.contains("时间上限"), "{e}");
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(w.s.asked().len() <= 2);
+    // 正等着模型时到了，也说是到了时限
+    let w = world(AGENT, |o| o.limits.wish_time = Duration::from_millis(700));
+    w.s.delay.store(3000, Ordering::SeqCst);
+    w.says(&[("read", json!({"file_path": "main.ts"}))]);
+    let e = w.wish(None).error.unwrap();
+    assert!(e.contains("时间上限"), "{e}");
 
     // 收回的总量：一个文件不能太长，写得太多就结束
     let w = world(AGENT, |_| {});

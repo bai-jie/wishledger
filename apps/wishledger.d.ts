@@ -925,7 +925,7 @@ type Glance = {
 /** 不带说明的小图，看个大概。 */
 type Mini = {
   kind: MiniKind;
-  /** 从旧到新 */
+  /** 从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1 */
   values: number[];
 };
 

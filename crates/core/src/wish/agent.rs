@@ -253,6 +253,10 @@ impl Core {
             fresh = dialog.messages.len();
             let left = until.saturating_duration_since(Instant::now());
             let asked = self.ask_round(w, &model, &dialog, left.min(limits.wish_call_time), &stop);
+            // 正等着模型时到了时限，要说是到了时限，不说是模型没有答完
+            if let (Err(_), Some(q)) = (&asked, halt(&l)) {
+                return Err(q);
+            }
             let a = match asked? {
                 Ok(a) => a,
                 Err(Lacks) if n == 1 => {

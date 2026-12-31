@@ -20646,7 +20646,7 @@
                                 ]
                               },
                               "values": {
-                                "description": "从旧到新",
+                                "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                                 "type": "array",
                                 "items": {
                                   "type": "number",
@@ -21171,7 +21171,7 @@
                             ]
                           },
                           "values": {
-                            "description": "从旧到新",
+                            "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                             "type": "array",
                             "items": {
                               "type": "number",
@@ -21493,7 +21493,7 @@
                                   ]
                                 },
                                 "values": {
-                                  "description": "从旧到新",
+                                  "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                                   "type": "array",
                                   "items": {
                                     "type": "number",
@@ -23055,7 +23055,7 @@
                     ]
                   },
                   "values": {
-                    "description": "从旧到新",
+                    "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                     "type": "array",
                     "items": {
                       "type": "number",
@@ -38574,7 +38574,7 @@
                           ]
                         },
                         "values": {
-                          "description": "从旧到新",
+                          "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                           "type": "array",
                           "items": {
                             "type": "number",
@@ -39234,7 +39234,7 @@
                         ]
                       },
                       "values": {
-                        "description": "从旧到新",
+                        "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                         "type": "array",
                         "items": {
                           "type": "number",
@@ -39905,7 +39905,7 @@
                             ]
                           },
                           "values": {
-                            "description": "从旧到新",
+                            "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                             "type": "array",
                             "items": {
                               "type": "number",
@@ -55107,7 +55107,7 @@
                           "type": "number",
                           "format": "double"
                         },
-                        "description": "从旧到新"
+                        "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1"
                       }
                     },
                     "required": [
@@ -55631,7 +55631,7 @@
                       "type": "number",
                       "format": "double"
                     },
-                    "description": "从旧到新"
+                    "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1"
                   }
                 },
                 "required": [
@@ -55949,7 +55949,7 @@
                           ]
                         },
                         "values": {
-                          "description": "从旧到新",
+                          "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                           "type": "array",
                           "items": {
                             "type": "number",
