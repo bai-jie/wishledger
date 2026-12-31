@@ -170,7 +170,9 @@ fn ms(d: Duration) -> String {
 /// 每 0.1 秒问一次，有变化就说。
 fn watch(network: &dyn Network, peer: &Peer, there: &There, time: Duration) {
     let start = Instant::now();
-    let (mut last, mut times, mut failed) = (String::new(), vec![], None);
+    let (mut last, mut times) = (String::new(), vec![]);
+    // 从哪一次开始问不到的
+    let mut failed: Option<Instant> = None;
     while start.elapsed() < time {
         let t = Instant::now();
         let r = peer.ask("/echo", b"wishledger-plain-text-marker");
@@ -179,7 +181,7 @@ fn watch(network: &dyn Network, peer: &Peer, there: &There, time: Duration) {
             Ok(_) => {
                 times.push(t.elapsed());
                 if let Some(since) = failed.take() {
-                    let gone = t.duration_since(since).as_secs_f64();
+                    let gone = since.elapsed().as_secs_f64();
                     println!("{at} 又连上了，断了 {gone:.1} 秒");
                 }
                 let now = way(network, there);

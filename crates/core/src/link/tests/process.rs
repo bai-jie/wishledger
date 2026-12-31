@@ -137,9 +137,12 @@ while read -r _; do :; done"#
             count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     });
+    let taken = || taken.load(std::sync::atomic::Ordering::SeqCst);
     until("说完", || dir.path().join("said").exists());
+    until("接下几条", || taken() >= 32);
+    // 之后也不会再接
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(taken.load(std::sync::atomic::Ordering::SeqCst), 32);
+    assert_eq!(taken(), 32);
     assert_eq!(starts(dir.path()).len(), 1);
 }
 
