@@ -696,6 +696,7 @@ async function mails() {
   const [code, next] = ["abcdefghijklmnop", "ponmlkjihgfedcba"];
   step("邮箱：授权码不对时说清楚，对了才存");
   await go("#/me");
+  await page.waitForSelector('#main a[href="#/mail"]');
   await page.click('#main a[href="#/mail"]');
   await see("还没有加过邮箱");
   assert.equal(await page.$eval('#nav [aria-current="page"]', (e) => e.getAttribute("href")), "#/me");
