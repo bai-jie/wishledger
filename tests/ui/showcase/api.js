@@ -115,6 +115,8 @@ export const there = tracked(async (what) => {
   if (what === "open") return { url: `/?state=${await answer("there_open")}#/apps` };
   return { device: await answer("there_look"), look: (await answer("look")).now };
 });
+/** 展示页里没有另一台可去。 */
+export const openDevice = async () => {};
 /** 第三方的许可证清单；没有准备的就是自己编译的。 */
 export const thirdParty = tracked(async () => ("third_party" in answers ? answers.third_party.join("\n") : undefined));
 /** 小样就用真的；要看画不出来时才准备回复。 */

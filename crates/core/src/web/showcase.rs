@@ -441,3 +441,30 @@ fn showcase_copies_are_current() {
         );
     }
 }
+
+/// 展示页用自己的 `api.js`。少了一个名字，用到它的模块就载入不了，所有的状态都打不开。
+#[test]
+fn showcase_has_the_whole_api() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let exports = |path: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(dir.join(path)).unwrap();
+        (text.lines().filter_map(|l| l.strip_prefix("export ")))
+            .map(|l| {
+                let l = l.strip_prefix("async ").unwrap_or(l);
+                let name = l.split_once(' ').expect("后面是名字").1;
+                name.split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap()
+                    .into()
+            })
+            .collect()
+    };
+    let have = exports("../../tests/ui/showcase/api.js");
+    let want = exports("src/web/assets/api.js");
+    assert!(want.len() > 10);
+    let lacking: Vec<_> = want.iter().filter(|n| !have.contains(n)).collect();
+    assert!(
+        lacking.is_empty(),
+        "tests/ui/showcase/api.js 里没有：{lacking:?}"
+    );
+}
