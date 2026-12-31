@@ -9,6 +9,7 @@
 import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
+import { may, onlyThere } from "/guest.js";
 import { tile } from "/icons.js";
 import { label, settingInput, usable } from "/inputs.js";
 import { contract, optionalItems, terms, whole } from "/permissions.js";
@@ -153,6 +154,9 @@ const remaining = (p) => {
   return `还剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/** 从别的设备来看、不能替它批准的：看得到要做什么，按钮换成这句话。 */
+const notHere = () => h("p", { class: "warning" }, `${onlyThere("批准")}，也可以在那里拒绝。`);
+
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
 /**
@@ -220,10 +224,12 @@ export function card(p, apps, home, rearm, answered, popped) {
 
   const body = contents(p, apps, from, home);
   const foot = h("div", { class: "card-foot" },
-    p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
-    ways?.element,
-    h("div", { class: "buttons decide" }, buttons),
-    !p.optional && h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
+    may("answer") ? [
+      p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
+      ways?.element,
+      h("div", { class: "buttons decide" }, buttons),
+      !p.optional && h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
+    ] : notHere(),
     details(p, apps));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
@@ -324,6 +330,7 @@ function fillingCard(p, apps, rearm, answered, popped) {
   const update = () => over || buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || sending; });
 
   function draw() {
+    if (!may("fill_optional")) return fill(inside, h("p", {}, "填好以后，还要看它要什么权限，再决定给不给。"));
     const sends = o().items.some((e) => e.of.permission === "net.send");
     if (editing) {
       inputs = o().fill.map((f) => {
@@ -359,7 +366,7 @@ function fillingCard(p, apps, rearm, answered, popped) {
       h("h2", { id: title }, tag(["应用", "plain"]), " ", called(p.app, apps), "要先填好设置，才能用“", u(o().title), "”"),
       h("span", { class: "meta" }, time(p.since), left), app && warnOf(app.name, p.app, apps))),
     h("form", { class: "card-body", onsubmit: (e) => e.preventDefault() }, inside),
-    h("div", { class: "card-foot" }, buttons), outcome);
+    h("div", { class: "card-foot" }, may("fill_optional") ? buttons : notHere()), outcome);
 
   function finish(text, more) {
     over = true;
@@ -398,7 +405,7 @@ function fillingCard(p, apps, rearm, answered, popped) {
   editing = o().fill.some((f) => !f.value);
   draw();
   tick();
-  if (o().fill.some((f) => f.spec.type === "secret")) {
+  if (may("fill_optional") && o().fill.some((f) => f.spec.type === "secret")) {
     run("secrets").then((all) => {
       secrets = all;
       // 已经在填的不动它
@@ -689,9 +696,11 @@ function lateCard(x, apps, home, rearm) {
     x.done_total > 0 && h("div", { class: "warning" },
       `那次运行已经做了 ${x.done_total} 件事，重新运行会从头再来，可能再做一遍：`,
       list([...x.done.map((t) => u(t)), ...(x.done_total > x.done.length ? ["…"] : [])], "plain")),
-    x.blocked ? h("p", { class: "warning" }, "现在不能重新运行：", u(x.blocked), "。")
-      : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
-    h("div", { class: "buttons decide" }, buttons),
+    may("rerun") ? [
+      x.blocked ? h("p", { class: "warning" }, "现在不能重新运行：", u(x.blocked), "。")
+        : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
+      h("div", { class: "buttons decide" }, buttons),
+    ] : notHere(),
     details(p, apps, x.run_id && ["那次运行", [x.app !== p.app && ["应用", called(x.app, apps), "，"], u(x.cause)]]));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": `ask-${p.id}` },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), h("span", {}, "留到 ", time(x.until)))),

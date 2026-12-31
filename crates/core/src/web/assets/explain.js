@@ -6,6 +6,7 @@ import { action, block, button, empty, exact, fill, h, inlineOrBlock, list as ul
 import { deleteContents } from "/contents.js";
 import { doing, follow, set } from "/progress.js";
 import { failedRun } from "/fix.js";
+import { may } from "/guest.js";
 import { risks, tightened } from "/permissions.js";
 import { permissionParts, tag, time, total } from "/words.js";
 import { carry, sent } from "/wish.js";
@@ -140,7 +141,7 @@ export async function show(root, { id: app, reload }) {
     fill(whom, can && (good ? notice : h("p", { class: "hint" }, "你问的话也发给上面写的模型服务，可能产生费用。")));
     fill(rest, can && good && !working && start("overview", "重新解释"),
       can && info.from !== null && start("changes", changes.shown ? "重新比较" : `只说和版本 ${info.from} 比改了哪里`),
-      info.explanations.length > 0 && action("删除这些解释…", async () => {
+      info.explanations.length > 0 && may("delete_contents") && action("删除这些解释…", async () => {
         if (await deleteContents({ explanations: { app, version: info.version } }, "删除对这个版本的解释？", "问过的问题也一起删。应用不受影响。")) await draw(true);
       }, { class: "danger-outline" }, "正在看有哪些内容…"));
     restBox.hidden = !rest.firstChild;

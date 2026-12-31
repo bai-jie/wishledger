@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, empty, fill, h, list as ul, named, thenGo, toast, u } from "/dom.js";
+import { guest } from "/guest.js";
 import { IN_RECORDS, dataPage, exporting } from "/saved.js";
 import { sharePage } from "/share.js";
 import { size } from "/contents.js";
@@ -63,7 +64,7 @@ async function uninstall(info, forget, doing) {
         h("p", { class: "hint" }, "做事时的参数、回复、日志、许愿时说过的话，也包括它保存过的数据。只留下什么时候做了哪种事。",
           c.contents.undoable > 0 && h("strong", {}, `有 ${c.contents.undoable} 项操作现在还能撤销，删了就不能了。`),
           c.contents.skipped_total > 0 && `有 ${c.contents.skipped_total} 处现在不能删，会留着。`)),
-      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先导出备份，就能装回来。"),
+      h("p", {}, h("strong", {}, "不能恢复。"), "只是暂时不用的话，停用就行；以后可能还要的话，先", guest() && "到那台设备上", "导出备份，就能装回来。"),
       h("div", {}, file.button), file.said,
     ],
     ok: "卸载", danger: true,
@@ -108,13 +109,13 @@ export function leaving(info, data, forget, redraw) {
     rows: [
       data.items > 0 && h("a", { class: "fold", href: dataPage(info.app) }, "它保存的数据", h("span", { class: "row-value" }, amount(data))),
       file.button,
-      data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline" }, ""),
+      data.items > 0 && action("清除它保存的数据…", () => clear(info, forget, redraw), { class: "danger-outline", needs: "clear_app_data" }, ""),
       action("卸载…", () => {
         fill(doing, "正在看会删掉什么…");
         return uninstall(info, forget, doing);
-      }, { class: "danger-outline", "data-uninstall": true }, doing),
+      }, { class: "danger-outline", "data-uninstall": true, needs: "uninstall" }, doing),
     ],
     notes: [file.said, h("p", { class: "hint" }, data.items === 0 && "它没有保存数据。",
-      "备份带着设置和数据，以后能装回来。给别人用就", h("a", { href: sharePage(info.app) }, "分享"), "，不带这些。")],
+      !guest() && ["备份带着设置和数据，以后能装回来。给别人用就", h("a", { href: sharePage(info.app) }, "分享"), "，不带这些。"])],
   };
 }

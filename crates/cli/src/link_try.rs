@@ -5,11 +5,18 @@
 //!   另一台：wishledger __try-link to '那一串字'
 //!   只有一台：wishledger __try-link cost          自己连自己，看安全层多花多少
 //!
+//! 只有 `pair` 会写数据目录：配对做好以前，让两个试验用的数据目录互相认得，好打开另一台的页面。
+//!
+//!   wishledger __try-link pair 笔记本=目录一 书房电脑=目录二
+//!   两边各自 wishledger --data-dir 目录 ui，再在一边打开 http://…/there/另一台的设备公钥
+//!   不怀好意的另一台：wishledger __try-link pretend 目录二 文件夹      只会照文件夹里的答
+//!
 //! 模拟两个家用路由器的跑法见 tests/link/README.md。
 
 use std::{
     io::{Read, Write},
-    net::Shutdown,
+    net::{IpAddr, Ipv4Addr, Shutdown},
+    path::{Component, Path, PathBuf},
     str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
@@ -18,6 +25,7 @@ use std::{
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
+    devices::{DeviceKind, DeviceRights},
     helper::Helper,
     link::{
         ask::{Answer, Answers, LARGEST, Peer},
@@ -26,6 +34,7 @@ use wishledger_core::{
         network::{Address, Network, Relay},
         process::{Process, Setup},
         secure::{self, DeviceKey, Identity},
+        trial,
     },
 };
 
@@ -62,6 +71,63 @@ pub enum End {
         #[arg(long, default_value_t = 100)]
         megabytes: usize,
     },
+    /// 让两个试验用的数据目录互相认得，打印两边的设备公钥
+    Pair {
+        /// 名字=数据目录
+        #[arg(value_parser = named)]
+        one: (String, PathBuf),
+        #[arg(value_parser = named)]
+        other: (String, PathBuf),
+        /// 第二台从哪里找得到第一台
+        #[arg(long, default_value_t = Ipv4Addr::LOCALHOST.into())]
+        one_at: IpAddr,
+        /// 第一台从哪里找得到第二台
+        #[arg(long, default_value_t = Ipv4Addr::LOCALHOST.into())]
+        other_at: IpAddr,
+        /// 第二台让第一台做什么：operate 只能操作，approve 也能批准
+        #[arg(long, default_value = "approve", value_parser = rights)]
+        gives: DeviceRights,
+    },
+    /// 冒充一台配对过的设备：问什么路径，就原样给文件夹里的哪个文件
+    Pretend { data_dir: PathBuf, folder: PathBuf },
+}
+
+fn named(s: &str) -> Result<(String, PathBuf), String> {
+    let (name, dir) = s.split_once('=').ok_or("要写成 名字=数据目录")?;
+    Ok((name.into(), dir.into()))
+}
+
+fn rights(s: &str) -> Result<DeviceRights, String> {
+    serde_json::from_value(s.into()).map_err(|_| "要写 none、operate 或 approve".into())
+}
+
+/// 照文件夹里的答，不管是谁问的。
+struct Pretend(PathBuf);
+
+impl Answers for Pretend {
+    fn knows(&self, _: &DeviceKey) -> bool {
+        true
+    }
+    fn accepts(&self, _: &DeviceKey, _: &str) -> usize {
+        1 << 20
+    }
+    fn answer(&self, _: &DeviceKey, path: &str, _: Vec<u8>) -> Answer {
+        let inside = Path::new(path.trim_start_matches('/'));
+        if !inside
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Answer::text(404, "没有");
+        }
+        match std::fs::read(self.0.join(inside)) {
+            Ok(body) if path.starts_with("/api/") => Answer {
+                kind: "application/json".into(),
+                ..Answer::bytes(body)
+            },
+            Ok(body) => Answer::bytes(body),
+            Err(_) => Answer::text(404, "没有"),
+        }
+    }
 }
 
 /// 等着的那一头在哪、是谁。
@@ -98,12 +164,9 @@ impl Answers for Echo {
     }
     fn answer(&self, _: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
         match path {
-            "/echo" => Answer { status: 200, body },
+            "/echo" => Answer::bytes(body),
             "/take" => Answer::text(200, &body.len().to_string()),
-            "/give" => Answer {
-                status: 200,
-                body: vec![0x5a; PART],
-            },
+            "/give" => Answer::bytes(vec![0x5a; PART]),
             _ => Answer::text(404, "没有"),
         }
     }
@@ -131,7 +194,7 @@ pub fn run(end: End) -> Result<(), String> {
             let there = serde_json::to_string(&There { device, at }).map_err(|e| e.to_string())?;
             println!("在另一台上运行：\nwishledger __try-link to '{there}'");
             let answers: Arc<dyn Answers> = Arc::new(Echo);
-            listen(&*network, &me, &answers);
+            listen(&*network, &me, &answers, &Arc::default());
             Err("网络停了".into())
         }
         End::To {
@@ -141,7 +204,8 @@ pub fn run(end: End) -> Result<(), String> {
         } => {
             let (network, me) = start(0, there.at.relay.clone().into_iter().collect())?;
             println!("这一台：{:?}", network.address()?.ips);
-            let peer = Peer::new(network.clone(), me, there.device, there.at.clone());
+            let (net, at) = (network.clone(), there.at.clone());
+            let peer = Peer::new(net, me, Arc::default(), there.device, at);
             watch(&*network, &peer, &there, Duration::from_secs(seconds));
             if megabytes > 0 {
                 speed(&peer, megabytes)?;
@@ -150,6 +214,40 @@ pub fn run(end: End) -> Result<(), String> {
             Ok(())
         }
         End::Cost { megabytes } => cost(megabytes),
+        End::Pair {
+            one,
+            other,
+            one_at,
+            other_at,
+            gives,
+        } => {
+            let one = side(&one, one_at, DeviceRights::None);
+            let other = side(&other, other_at, gives);
+            for key in trial::pair([&one, &other])? {
+                println!("{key}");
+            }
+            Ok(())
+        }
+        End::Pretend { data_dir, folder } => {
+            let _links = trial::pretend(&data_dir, Arc::new(Pretend(folder)))?;
+            loop {
+                std::thread::park();
+            }
+        }
+    }
+}
+
+fn side<'a>(
+    (name, data_dir): &'a (String, PathBuf),
+    ip: IpAddr,
+    gives: DeviceRights,
+) -> trial::Side<'a> {
+    trial::Side {
+        data_dir,
+        name,
+        kind: DeviceKind::Computer,
+        ip,
+        gives,
     }
 }
 

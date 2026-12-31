@@ -10,6 +10,7 @@
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
 
 use std::{
+    borrow::Cow,
     io::{BufRead, Write},
     sync::{
         Arc,
@@ -62,7 +63,7 @@ enum Say<'a> {
         #[serde(skip_serializing_if = "str::is_empty")]
         kind: &'a str,
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        headers: Vec<(&'a str, &'a str)>,
+        headers: Vec<(&'a str, Cow<'a, str>)>,
         body: &'a str,
         /// `body` 是 base64
         #[serde(skip_serializing_if = "std::ops::Not::not")]

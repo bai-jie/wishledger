@@ -60,10 +60,16 @@ impl Side {
     fn echo(&self) {
         let (network, me) = (self.network.clone(), self.me.clone());
         let answers: Arc<dyn Answers> = Arc::new(Echo);
-        std::thread::spawn(move || listen(&*network, &me, &answers));
+        std::thread::spawn(move || listen(&*network, &me, &answers, &Arc::default()));
     }
     fn peer(&self, network: Arc<dyn Network>, to: &Side) -> Peer {
-        Peer::new(network, self.me.clone(), to.me.key(), to.at())
+        Peer::new(
+            network,
+            self.me.clone(),
+            Arc::default(),
+            to.me.key(),
+            to.at(),
+        )
     }
 }
 
@@ -77,7 +83,7 @@ impl Answers for Echo {
         LARGEST
     }
     fn answer(&self, _: &DeviceKey, _: &str, body: Vec<u8>) -> Answer {
-        Answer { status: 200, body }
+        Answer::bytes(body)
     }
 }
 

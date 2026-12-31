@@ -67,7 +67,7 @@ const list = (items, redraw, app) => h("ul", { class: "rows" }, really(items).ma
       await undo();
       toast(done);
       await redraw();
-    }, { class: "link", "aria-label": `${text}：${name}` }));
+    }, { class: "link", "aria-label": `${text}：${name}`, needs: "set_permission" }));
 }));
 
 const part = (title, items, redraw, { before, after } = {}) => items.length > 0

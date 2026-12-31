@@ -23,9 +23,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     command::{Command, CommandError, CommandErrorCode, Response},
+    link::{links::Links, trial},
     news::News,
     system::System,
-    web::{Opening, Web},
+    web::{Opening, Web, guest::Guests},
 };
 
 // `crates/desktop/src/notices.rs` 从 `server` 拿这两个，命令行也编译它
@@ -104,14 +105,28 @@ impl Drop for Listening {
 }
 
 /// 网页界面，第一次打开时才开始监听。
-pub type Ui = OnceLock<Arc<Web>>;
+#[derive(Default)]
+pub struct Ui {
+    web: OnceLock<Arc<Web>>,
+    /// 连着别的设备时才有
+    links: Option<Arc<Links>>,
+}
 
 pub fn open_ui(system: &Arc<System>, ui: &Ui) -> io::Result<Opening> {
-    if ui.get().is_none() {
+    if ui.web.get().is_none() {
         // 同时打开两次时多出来的那个没有人知道地址，不碍事
-        let _ = ui.set(Web::start(system.clone())?);
+        let _ = ui.web.set(Web::start(system.clone(), ui.links.clone())?);
     }
-    ui.get().expect("刚设置").open()
+    ui.web.get().expect("刚设置").open()
+}
+
+/// 连上别的设备，它们来问的也开始答。没有用到就什么也不做；出错不影响别的。
+pub fn link(system: &Arc<System>) -> Option<Arc<Links>> {
+    let links = trial::open(system)
+        .map_err(|e| eprintln!("连不了别的设备：{e}"))
+        .ok()??;
+    links.listen(Arc::new(Guests(Web::inside(system.clone()))));
+    Some(links)
 }
 
 /// 在后台接受命令。持有数据目录的进程才能调用。
@@ -173,7 +188,10 @@ impl Watcher {
 
 /// 一直运行到 `stop` 变为 true。`ready` 在可以接受命令时调用一次。
 pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) -> io::Result<()> {
-    let ui = Arc::new(Ui::new());
+    let ui = Arc::new(Ui {
+        links: link(&system),
+        ..Ui::default()
+    });
     let listening = listen(system.clone(), ui.clone())?;
     ready(&ui);
     let watcher = watch_files(&system);

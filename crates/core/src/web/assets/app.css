@@ -185,6 +185,8 @@ button:is(.primary, .approve, .danger)[aria-busy]::after { border-color: var(--p
 @keyframes spin { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { button[aria-busy]::after { animation: none; border-style: dotted; border-right-color: var(--muted); } }
 .buttons { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+/* 里面的都不能做（guest.js）：不留空行 */
+.buttons:not(:has(> :not([hidden]))) { display: none; }
 .action { display: inline-flex; flex-wrap: wrap; gap: var(--s1) var(--s2); align-items: center; }
 .action-note:empty { display: none; }
 /* 一排按钮的说明放在整排下面，不挤按钮；页面上本来就空着的地方够放一行，下面的不挪动。出错的话长，照常占地方 */
@@ -206,6 +208,8 @@ select {
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
 }
 textarea { resize: vertical; max-width: none; }
+/* 只能看的：没有底色，看得出填不了 */
+:is(input:not([type=checkbox], [type=radio]), textarea):disabled { background: none; color: var(--muted); cursor: default; }
 ::placeholder { color: var(--muted); opacity: 1; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .secret { display: grid; gap: var(--s2); }

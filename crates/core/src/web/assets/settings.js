@@ -3,15 +3,16 @@
 import { onPhone, run } from "/api.js";
 import { deleting, keeping } from "/contents.js";
 import { action, confirm, download, escape, exact, field, fill, h, toast, u, verbatim } from "/dom.js";
+import { guest, may } from "/guest.js";
 import { icon } from "/icons.js";
 import { create } from "/phone.js";
 
 export function show(root, { id }) {
   if (id === "erase") return sub(root, "删除内容，留下记录", async () => [
     h("p", { class: "lead" }, "删掉参数、回复、日志、说过的话等，仍然知道什么时候、哪个应用做了哪种事、花了多少。只想删一次的，在“动态”或许愿里点开它。"),
-    h("form", { onsubmit: (e) => e.preventDefault() }, await deleting(AGES))]);
+    h("form", { needs: "delete_contents", onsubmit: (e) => e.preventDefault() }, await deleting(AGES))]);
   if (id === "history") return sub(root, "连记录一起删除", async () => removing());
-  if (id === "command" && !onPhone()) return sub(root, "外部命令", commands);
+  if (id === "command" && !onPhone() && may("llm_config")) return sub(root, "外部命令", commands);
   return overview(root);
 }
 
@@ -20,14 +21,15 @@ async function overview(root) {
     h("span", { class: "row-main" }, h("strong", { class: bad ? "bad" : undefined }, name), h("p", {}, about)), icon("next")));
   fill(root, h("h1", {}, "记录"),
     h("section", {}, h("h2", {}, "内容保留多久"), await keeping()),
-    exporting(),
+    // 那台设备的页面里存不了文件
+    !guest() && exporting(),
     // 手机上没有别的程序可以执行
-    !onPhone() && h("section", {}, h("h2", {}, "外部命令"),
+    !onPhone() && may("llm_config") && h("section", {}, h("h2", {}, "外部命令"),
       h("ul", { class: "rows whole" }, to("本机的程序", await handedTo(), "command"))),
-    h("section", {}, h("h2", {}, "删除"),
+    h("section", { needs: "delete_contents" }, h("h2", {}, "删除"),
       h("ul", { class: "rows" },
         to("删除内容，留下记录", "仍然知道什么时候、哪个应用做了哪种事", "erase", true),
-        to("连记录一起删除", "删了就查不到做过什么", "history", true))));
+        may("delete_history") && to("连记录一起删除", "删了就查不到做过什么", "history", true))));
   return { title: "记录" };
 }
 
@@ -162,6 +164,6 @@ function removing() {
     fill(outcome, `删除了 ${r.records} 条记录。`);
   };
   return [h("p", { class: "lead" }, "平时不需要：历史一直保留在本机。删了就查不到做过什么了，也不能恢复。"),
-    h("form", { onsubmit: (e) => e.preventDefault() }, field("删除多久以前的", days),
+    h("form", { needs: "delete_history", onsubmit: (e) => e.preventDefault() }, field("删除多久以前的", days),
       h("div", { class: "buttons" }, action("删除…", remove, { class: "danger-outline" })), outcome)];
 }

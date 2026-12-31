@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use super::bytes32;
 
 bytes32! {
-    /// 网络公钥：网络靠它找到对方，可以换。不代表设备，代表设备的是 `secure::DeviceKey`。
+    /// 网络公钥：网络靠它找到对方，可以换。不代表设备，代表设备的是 `devices::DeviceKey`。
     NetworkKey
 }
 bytes32! {

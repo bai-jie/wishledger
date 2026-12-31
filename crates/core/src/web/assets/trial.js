@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, block, button, field, fill, h, inlineOrBlock, message, toast, u } from "/dom.js";
+import { may } from "/guest.js";
 import { doing, follow, set } from "/progress.js";
 import { askCloud, effort, place } from "/resources.js";
 import { exactMoney, tag, time } from "/words.js";
@@ -14,6 +15,7 @@ const params = (p) => [p?.effort ?? "", p?.temperature ?? "", p?.top_p ?? "", Ob
 
 /** 时间线里一次问模型下面的入口，点了才展开。 */
 export function trying(o) {
+  if (!may("trial_info")) return null;
   const body = h("div", { class: "trial", hidden: true });
   const open = action(o.trials > 0 ? `换个模型试试（试过 ${o.trials} 次）` : "换个模型试试", async () => {
     if (!body.hidden) {

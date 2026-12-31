@@ -4,6 +4,7 @@
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { ease } from "/effects.js";
+import { may } from "/guest.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -240,7 +241,7 @@ export async function show(root, { shared }) {
   /** 附带的有新版：只有一行，不算要你处理的。 */
   function newer() {
     const all = data.apps.filter((a) => a.bundled_update?.remind);
-    if (all.length === 0) return null;
+    if (all.length === 0 || !may("mute_bundled")) return null;
     const [one] = all;
     const quiet = async () => {
       try {

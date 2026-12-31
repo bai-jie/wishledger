@@ -35,7 +35,7 @@ export function settingInput(s, changed) {
     input.value = chosen;
     touched = true;
     changed();
-  }, { "aria-label": `选择${s.spec.title}` });
+  }, { "aria-label": `选择${s.spec.title}`, needs: "folders" });
   return { node: h("div", { class: "folder" }, input, pick), value: () => input.value.trimStart(), touched: () => touched, dirty: () => touched,
     stored: (v) => {
       s.value = v;

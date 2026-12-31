@@ -77,6 +77,8 @@ const tracked = (f) => async (...args) => {
 export const onPhone = () => "phone_status" in answers;
 /** 准备了 `desktop_window` 的状态，就是在桌面版里看。 */
 export const onDesktop = () => "desktop_window" in answers;
+/** 准备了 `guest` 的状态，就是从别的设备打开的。 */
+export const away = () => "guest" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
 /** 现画的一张照片，当作拍的、选的。 */
 const drawnPhoto = async (name) => {
@@ -102,8 +104,15 @@ export const login = async () => {};
 export const run = tracked(answer);
 export const runWithFiles = run;
 export const status = async () => ({
+  ...("guest" in answers && { guest: await answer("guest") }),
   approvals: await answer("approvals"), last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
   look: (await answer("look")).now, home_folder: "/home/me",
+});
+/** 打开别的设备：外面那一页问的。框里放 `there_open` 写的那个状态。 */
+export const there = tracked(async (what) => {
+  if (what === "close") return {};
+  if (what === "open") return { url: `/?state=${await answer("there_open")}#/apps` };
+  return { device: await answer("there_look"), look: (await answer("look")).now };
 });
 /** 第三方的许可证清单；没有准备的就是自己编译的。 */
 export const thirdParty = tracked(async () => ("third_party" in answers ? answers.third_party.join("\n") : undefined));
@@ -113,8 +122,9 @@ export const importApp = () => run("import_app");
 export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });
 
-/** 画布都画出来了，或停下了。 */
-const drawn = () => [...document.querySelectorAll(".ui-canvas")].every((e) => e.querySelector("canvas[data-drawn], .ui-canvas-stopped"));
+/** 画布都画出来了，或停下了；框里的那一页也画完了。 */
+const drawn = () => [...document.querySelectorAll(".ui-canvas")].every((e) => e.querySelector("canvas[data-drawn], .ui-canvas-stopped"))
+  && [...document.querySelectorAll("iframe")].every((e) => e.contentWindow.showcase?.done);
 /** 等到没有在问的，页面也画完了。 */
 async function settled() {
   for (let quiet = 0; quiet < 3;) {

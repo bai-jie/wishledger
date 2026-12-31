@@ -14,6 +14,7 @@ use super::{
     network::Network,
     purpose::{Opening, Purpose, Refusal, Reply, read_head, write_head},
     secure::{self, Identity, Secure},
+    streams::{Streams, Way},
 };
 
 /// 同时在核对的。
@@ -22,10 +23,10 @@ const UNPROVEN: usize = 16;
 const PROVEN: usize = 64;
 
 /// 占一个位子，丢掉就让出来。
-struct Seat(Arc<AtomicUsize>);
+pub(crate) struct Seat(Arc<AtomicUsize>);
 
 impl Seat {
-    fn take(all: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
+    pub(crate) fn take(all: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
         let one_more = |n| (n < most).then_some(n + 1);
         all.try_update(Ordering::SeqCst, Ordering::SeqCst, one_more)
             .ok()
@@ -39,17 +40,24 @@ impl Drop for Seat {
     }
 }
 
-/// 一直接，直到网络停了。
-pub fn listen(network: &dyn Network, me: &Arc<Identity>, answers: &Arc<dyn Answers>) {
+/// 一直接，直到网络停了。`streams`：移除一台时用它断开。
+pub fn listen(
+    network: &dyn Network,
+    me: &Arc<Identity>,
+    answers: &Arc<dyn Answers>,
+    streams: &Arc<Streams>,
+) {
     let (unproven, proven) = <(Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
     while let Ok(incoming) = network.accept() {
         // 满了就断开，对方看到的是没有连上
         let Some(seat) = Seat::take(&unproven, UNPROVEN) else {
             continue;
         };
-        let (me, answers, proven) = (me.clone(), answers.clone(), proven.clone());
+        let (me, answers) = (me.clone(), answers.clone());
+        let (streams, proven) = (streams.clone(), proven.clone());
         std::thread::spawn(move || {
-            let Some((s, purpose, _seat)) = meet(incoming.stream, &me, &*answers, &proven) else {
+            let met = meet(incoming.stream, &me, &*answers, &streams, &proven);
+            let Some((s, purpose, _seat)) = met else {
                 return;
             };
             drop(seat);
@@ -66,25 +74,32 @@ fn meet(
     stream: UnixStream,
     me: &Identity,
     answers: &dyn Answers,
+    streams: &Arc<Streams>,
     proven: &Arc<AtomicUsize>,
 ) -> Option<(Secure, Purpose, Seat)> {
     let mut s = secure::accept(stream, me, HANDSHAKE).ok()?;
     s.until(Some(Instant::now() + HANDSHAKE));
-    let mut refuse = |why| {
-        let _ = write_head(&mut s.writing, &Reply::Refused(why));
-        None
-    };
-    if !answers.knows(&s.peer) {
-        return refuse(Refusal::Stranger);
-    }
-    let Some(seat) = Seat::take(proven, PROVEN) else {
-        return refuse(Refusal::Busy);
-    };
+    // 先听它要做什么，再看认不认得：来配对的都还不认得
     let purpose = match read_head(&mut s.reading) {
-        Ok(Opening { purpose }) => purpose,
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return refuse(Refusal::Purpose),
+        Ok(Opening { purpose }) => Some(purpose),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => None,
         Err(_) => return None,
     };
-    write_head(&mut s.writing, &Reply::Go).ok()?;
+    // 先登记再查，见 streams.rs
+    streams.add(&s, Way::In);
+    let go = match purpose {
+        // 认不出的用途也只说不认得：陌生人不用知道我们会什么
+        _ if !answers.knows(&s.peer) => Err(Refusal::Stranger),
+        None => Err(Refusal::Purpose),
+        Some(purpose) => match Seat::take(proven, PROVEN) {
+            Some(seat) => Ok((purpose, seat)),
+            None => Err(Refusal::Busy),
+        },
+    };
+    let reply = go
+        .as_ref()
+        .map_or_else(|why| Reply::Refused(*why), |_| Reply::Go);
+    write_head(&mut s.writing, &reply).ok()?;
+    let (purpose, seat) = go.ok()?;
     Some((s, purpose, seat))
 }

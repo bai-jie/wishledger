@@ -1,12 +1,13 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
-import { run } from "/api.js";
+import { ApiError, run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, opening, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size } from "/contents.js";
 import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
+import { may } from "/guest.js";
 import { names as quoted, offered } from "/permissions.js";
 import { samples } from "/samples.js";
 import { importing } from "/saved.js";
@@ -32,6 +33,9 @@ const states = (w) => {
 
 export const show = (root, page) => (page.id ? one(root, page) : start(root, page));
 
+/** 内容会发给谁还没有同意过，现在看着的人又不能替那台设备同意（guest.js）。 */
+const mustAskThere = (notice) => !notice.accepted && !may("accept_wish_notice");
+
 /**
  * 还没同意过就先说明内容会发给谁。返回是否可以继续。
  * `shown`：页面上写的是发给谁；打开以后换过，就算以前同意过新的也再问一次。
@@ -39,12 +43,13 @@ export const show = (root, page) => (page.id ? one(root, page) : start(root, pag
 export async function agree(shown) {
   const n = await run("wish_notice");
   if (n.accepted && (shown === undefined || n.to === shown)) return true;
+  if (mustAskThere(n)) throw new ApiError("not_granted", "内容会发给模型，要先在那台设备上许一次愿、同意一次");
   const yes = await confirm({
     title: "你写的内容会发给模型",
     body: [h("p", {}, u(n.text)), h("p", { class: "hint" }, "同意后不再问；换了模型服务会重新问。")],
     ok: "同意并继续",
   });
-  if (yes) await run("accept_wish_notice", { to: n.to });
+  if (yes && !n.accepted) await run("accept_wish_notice", { to: n.to });
   return yes;
 }
 
@@ -114,6 +119,8 @@ async function start(root, { query, shared }) {
   fill(root, h("h1", {}, "许愿"), notice.no_model ? empty("先设置一个模型",
     h("p", {}, "应用是由模型写的。填好一个模型的接口地址和密钥，试一句能用，就能开始许愿。"),
     h("a", { class: "button primary", href: "#/resources" }, "去添加模型")) :
+    mustAskThere(notice) ? empty("先在那台设备上同意一次", h("p", {}, u(notice.text)),
+      h("p", {}, "在那里许一次愿，它会问你。同意以后，从这里也能许愿。")) :
     h("form", { class: "wish-form", onsubmit: (e) => e.preventDefault() },
       h("div", { class: "wish-box" }, text, h("div", { class: "wish-tools" }, apps.length > 0 && target, action("许愿", async () => {
         if (!text.value.trim()) {
@@ -271,7 +278,7 @@ function extras(w, review, remove) {
     r && review?.version === r.version && h("a", { class: "fold", href: explain(r.app) }, "让模型用大白话解释它"),
     r && source({ app: r.app }, r.version),
     calls(w),
-    w.status !== "working" && !w.erased && remove,
+    w.status !== "working" && !w.erased && may("delete_contents") && remove,
   ].filter(Boolean);
   return all.length > 0 && h("section", { "aria-labelledby": "wish-more" }, h("h2", { id: "wish-more" }, "更多"), h("div", { class: "folds" }, all));
 }

@@ -5,17 +5,28 @@
 //! - secure.rs：安全层。两边用设备公钥证明自己，内容只有两头看得到；读和写可以同时进行。
 //! - purpose.rs：一条流的开头说明用来做什么，认不出的拒绝。
 //! - ask.rs：一问一答，用途之一；listen.rs 接进来的，核对是谁再交给上层。
+//! - links.rs：连着哪几台，各断了没有；trial.rs 是配对做好以前用的隐藏开关。
+//! - streams.rs：每台设备开着的流，移除它时一起断开。
+//!
+//! 打开另一台的页面在 web/there.rs，被打开的一台在 web/guest.rs。
+//!
+//! 不能破的两条：
+//! - 核心**从不收网络进程给的 fd**：流的两头都由核心造好，只交一头过去。
+//! - 结果是 [`ask::Unanswered::Unknown`] 的**绝不自动再发**：那边可能已经做了。
 
 pub mod ask;
 pub mod confine;
 pub mod control;
 #[cfg(test)]
 pub mod fake;
+pub mod links;
 pub mod listen;
 pub mod network;
 pub mod process;
 pub mod purpose;
 pub mod secure;
+pub mod streams;
+pub mod trial;
 
 #[cfg(test)]
 mod tests;

@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import http from "node:http";
 import readline from "node:readline";
 import { NAME, launch } from "./browsers.mjs";
+import { devices } from "./link.mjs";
 
 const FAST = !!process.env.UI_FAST;
 const KEY = "sk-ui-test-0123456789";
@@ -48,7 +49,8 @@ function watch(p) {
     }
   });
   p.on("request", (r) => {
-    if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
+    // 别的设备的页面在 localhost 上
+    if (!/^(http:\/\/(127\.0\.0\.1|localhost):|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
   });
 }
 watch(page);
@@ -5434,6 +5436,7 @@ const PARTS = {
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, asking, quitting],
   基本: [basics, folders, tightening],
+  设备: [() => devices({ host, context, page, until, sleep, step, shot })],
 };
 
 let code = 0;
