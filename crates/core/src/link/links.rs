@@ -6,6 +6,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use super::{
@@ -17,6 +18,10 @@ use super::{
     secure::{DeviceKey, Identity},
     streams::Streams,
 };
+
+/// 原以为连着、其实要重新连时，最多等多久。这期间页面上还写着连着，点了也在等，所以不等满；
+/// 没连上就算断开，接着由 [`Line::reach`] 去试，那里等得久。
+const AGAIN: Duration = Duration::from_secs(8);
 
 pub struct Links {
     network: Arc<dyn Network>,
@@ -119,7 +124,7 @@ impl Line {
             let why = now.trouble.unwrap_or_else(|| "还没有连上".into());
             return Err(Unanswered::NotDone(why));
         }
-        self.note(self.peer.ask(path, body))
+        self.note(self.peer.ask_within(path, body, AGAIN))
     }
 
     /// 断着就试着连一次，拿这一问去试：要问做几遍都一样的。连着、或已经有人在试，就什么也不做。

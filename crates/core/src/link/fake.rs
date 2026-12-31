@@ -42,6 +42,8 @@ pub struct Fake {
     key: NetworkKey,
     port: u16,
     door: Mutex<Receiver<Incoming>>,
+    /// 上一次连出去最多肯等多久
+    pub waits: Mutex<Option<Duration>>,
 }
 
 impl Wires {
@@ -57,6 +59,7 @@ impl Wires {
             key,
             port,
             door: Mutex::new(rx),
+            waits: Mutex::default(),
         })
     }
     pub fn slow(&self, delay: Duration) {
@@ -128,7 +131,8 @@ impl Network for Fake {
             relay: None,
         })
     }
-    fn connect(&self, to: &Address, _: Duration) -> Result<UnixStream, String> {
+    fn connect(&self, to: &Address, within: Duration) -> Result<UnixStream, String> {
+        *lock(&self.waits) = Some(within);
         let (ours, near) = UnixStream::pair().unwrap();
         let (far, theirs) = UnixStream::pair().unwrap();
         let cut = {
