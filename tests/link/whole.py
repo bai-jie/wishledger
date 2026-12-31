@@ -7,14 +7,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent))
 from open import Page, wait_up
 
 own, device, relayed = Page(sys.argv[1]), sys.argv[2], sys.argv[3] == "true"
-for _ in range(60):
+start = time.monotonic()
+while time.monotonic() - start < 90:
     state = wait_up(own, device)
     if state["relayed"] == relayed:
         break
     time.sleep(0.5)
 else:
     sys.exit(f"不是要的那种连法：{state}")
-print(f"连上了：{state}")
+print(f"{time.monotonic() - start:.1f} 秒后连上了：{state}")
 
 there = Page(own.post("/api/there", {"open": device})["url"])
 assert b"<html" in there.ask("GET", "/")[0], "不是它的页面"

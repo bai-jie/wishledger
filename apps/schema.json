@@ -34831,7 +34831,11 @@
                   ]
                 },
                 "app": {
-                  "type": "string"
+                  "description": "哪个应用的；没有的是这一台帮忙连接的事",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
                 },
                 "text": {
                   "type": "string"
@@ -34933,7 +34937,6 @@
               },
               "required": [
                 "kind",
-                "app",
                 "text"
               ]
             }
@@ -46645,6 +46648,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "helpers": {
+                "description": "哪几台“我的设备”在帮这一台",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               },
               "connected": {
                 "description": "经中转连着这一台的设备叫什么",
