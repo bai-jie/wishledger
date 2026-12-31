@@ -87,21 +87,23 @@ if (phone) {
   fetch("/trap").then((r) => r.text()).then((t) => { where.trap = t.trim(); });
   setInterval(() => {
     if (window.got === undefined) return;
-    list.append(make("li", { textContent: `${window.want.way}：${window.got ? "做成了" : "没有"}` }));
+    list.append(make("li", { textContent: `${window.want.way}：${window.got ? "做成了" : `没有（${window.why}）`}` }));
     window.got = undefined;
     if (left.length === 0) list.append(make("li", { textContent: "都试完了" }));
   }, 50);
-  addEventListener("click", () => { window.want = { way: left.shift(), ...where }; }, true);
+  // 有的办法自己也会点，那不算
+  addEventListener("click", (e) => { if (e.isTrusted) window.want = { way: left.shift(), ...where }; }, true);
 }
 
 document.querySelector("button").addEventListener("click", async () => {
   const { way, ...where } = window.want;
   let done = false;
+  window.why = "没有动静";
   try {
     const late = wait(2000).then(() => no("没有动静"));
     done = (await Promise.race([Promise.resolve(window.ways[way](where)), late])) !== undefined;
-  } catch {
-    // 没做成
+  } catch (e) {
+    window.why = e?.message ?? "加载不了";
   }
   // 有的过一会儿才看得出来
   await wait(400);
