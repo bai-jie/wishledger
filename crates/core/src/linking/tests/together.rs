@@ -413,6 +413,21 @@ fn a_device_that_was_off_hears_later() {
     assert_eq!(x.key, laptop.key());
 }
 
+/// 先同意的那台被拒过；另一台一同意，它马上就连上，不等下一次定时的问候。
+#[test]
+fn the_first_to_agree_connects_as_soon_as_the_other_does() {
+    let net = Net::new();
+    let [desk, phone, laptop] = three(&net);
+    let all = [&desk, &phone, &laptop];
+    let (a, b) = (meets(&all, &phone), meets(&all, &laptop));
+    agree(&phone, &a);
+    let state = || phone.sys().link_to(&laptop.key()).unwrap().now();
+    until("被拒了", || is(state().refused));
+    // 从这里起手机上没有人看，也不过时间
+    agree(&laptop, &b);
+    until("连上了", || is(state().up));
+}
+
 fn remove_word(from: &One, to: &One, about: DeviceKey, number: i64) -> Word {
     Word {
         act: Act::Remove {},

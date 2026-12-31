@@ -101,6 +101,7 @@ impl Answers for Front {
         }
         let own = (self.core.upgrade()).and_then(|core| {
             core.heard(who, &body);
+            core.greet_back(who);
             core.hello_to(who).ok().flatten()
         });
         match own {
@@ -208,6 +209,15 @@ impl Core {
             // 刚才还连着的：可能是这一台换了网络，有的系统上它自己看不出来
             Some(Err(_)) if was => on.network.moved(),
             _ => {}
+        }
+    }
+
+    /// 它来问候，这一台却没有连着它：马上去连，不等下一次。介绍来的两台先后同意，先同意的那台被拒过，
+    /// 不这样的话要过很久才知道对方也同意了。已经在连的，`reach` 不会再连。
+    fn greet_back(&self, who: &DeviceKey) {
+        let line = self.links().and_then(|links| links.to(who));
+        if line.is_some_and(|l| !l.now().up) {
+            self.greet(who, Duration::ZERO);
         }
     }
 
