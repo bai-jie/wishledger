@@ -7,7 +7,7 @@
 use std::{
     borrow::Cow,
     io::{self, Read, Write},
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     time::{Duration, Instant},
 };
 
@@ -42,6 +42,8 @@ const KEEP: Duration = Duration::from_secs(10);
 const KEEP_ANSWERING: Duration = Duration::from_secs(20);
 /// 最多留几条。
 const IDLE: usize = 8;
+/// 同时新开几条，别的等着。要比对方 `listen.rs` 的 `UNPROVEN` 少得多：超过了它直接断开，看起来像断线了。
+const OPENING: usize = 6;
 
 /// 这么多内容最多收发多久：隔着网络，比本机宽得多，但每秒不到 50 KB 就算太慢。
 fn time_for(bytes: usize) -> Duration {
@@ -145,6 +147,18 @@ pub struct Peer {
     key: DeviceKey,
     at: Mutex<Address>,
     idle: Mutex<Vec<(Secure, Instant)>>,
+    opening: Mutex<usize>,
+    opened: Condvar,
+}
+
+/// 轮到新开一条；丢掉就让给下一个。
+struct Turn<'a>(&'a Peer);
+
+impl Drop for Turn<'_> {
+    fn drop(&mut self) {
+        *lock(&self.0.opening) -= 1;
+        self.0.opened.notify_one();
+    }
 }
 
 impl Peer {
@@ -163,6 +177,8 @@ impl Peer {
             key,
             at: Mutex::new(at),
             idle: Mutex::default(),
+            opening: Mutex::default(),
+            opened: Condvar::new(),
         }
     }
 
@@ -187,10 +203,14 @@ impl Peer {
             return Err(NotDone("内容太大".into()));
         }
         // 留着的已经断了就换一条：还什么都没有发，不算重发
-        let (mut s, new) = match self.kept() {
-            Some(s) => (s, false),
-            None => (self.open(connect).map_err(NotDone)?, true),
+        let (mut s, turn) = match self.kept() {
+            Some(s) => (s, None),
+            None => {
+                let turn = self.turn(connect).map_err(NotDone)?;
+                (self.open(connect).map_err(NotDone)?, Some(turn))
+            }
         };
+        let new = turn.is_some();
         let start = Instant::now();
         s.until(Some(start + time_for(body.len())));
         let sent = (|| {
@@ -198,6 +218,8 @@ impl Peer {
                 let purpose = Purpose::Ask;
                 write_head(&mut s.writing, &Opening { purpose })?;
             }
+            // 对方看了开头就让出位子
+            drop(turn);
             let length = body.len();
             let path = path.into();
             write_head(&mut s.writing, &Question { path, length })?;
@@ -230,6 +252,20 @@ impl Peer {
             kind: head.kind.into(),
             body,
         })
+    }
+
+    /// 等轮到新开一条，最多等 `within`。
+    fn turn(&self, within: Duration) -> Result<Turn<'_>, String> {
+        let full = |n: &mut usize| *n >= OPENING;
+        let r = self
+            .opened
+            .wait_timeout_while(lock(&self.opening), within, full);
+        let (mut n, _) = r.unwrap_or_else(|e| e.into_inner());
+        if *n >= OPENING {
+            return Err("正在连的太多，没有轮到".into());
+        }
+        *n += 1;
+        Ok(Turn(self))
     }
 
     /// 连过去，两边核对。

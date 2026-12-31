@@ -166,6 +166,24 @@ fn asks_and_answers_on_streams_that_are_kept() {
     assert_eq!(r.done().len(), 4);
 }
 
+/// 一下子问很多：对方同时核对的有限，多的排队，不会被它断开。
+#[test]
+fn many_at_once_all_get_through() {
+    let r = Room::new();
+    let held = r.desk.hold.lock().unwrap();
+    let all: Vec<_> = (0..48)
+        .map(|_| {
+            let peer = r.peer.clone();
+            std::thread::spawn(move || peer.ask("/slow", b"x"))
+        })
+        .collect();
+    until("都开始做", || r.done().len() == 48);
+    drop(held);
+    for a in all {
+        assert_eq!(a.join().unwrap().unwrap().body, b"x");
+    }
+}
+
 #[test]
 fn nothing_readable_passes_the_network() {
     let mark = b"wishledger-plain-text-marker".repeat(3);
@@ -317,8 +335,10 @@ fn both_halves_end_together() {
         (end, end)
     );
     assert!(far_out.write_all(b"x").is_err());
-    // 那一头也写不出去了
-    until("写不出去", || writing.write_all(&[0; 9000]).is_err());
+    // 那一头也写不出去了。Mac 上只有读的一半知道断了，写的一半不报错
+    if cfg!(not(target_vendor = "apple")) {
+        until("写不出去", || writing.write_all(&[0; 9000]).is_err());
+    }
     assert_eq!(streams.open(), 1);
     drop(far_out);
     assert_eq!(streams.open(), 0);
@@ -399,10 +419,11 @@ fn tells_not_done_from_unknown() {
     let e = r.peer.ask("/big", &vec![1; 8 << 20]).unwrap_err();
     let unsure = cfg!(target_vendor = "apple") && matches!(e, Unanswered::Unknown(_));
     assert!(matches!(e, Unanswered::NotDone(_)) || unsure, "{e:?}");
-    // 小的在这一边看是发完了，其实断在路上：只能说不知道
+    // 小的在这一边看是发完了，其实断在路上：只能说不知道。Mac 上存不下这么多，这一边知道没有发完
     r.wires.cut_after(Some(40 << 10));
     let e = r.peer.ask("/echo", &vec![1; 60 << 10]).unwrap_err();
-    assert!(matches!(e, Unanswered::Unknown(_)), "{e:?}");
+    let unsent = cfg!(target_vendor = "apple") && matches!(e, Unanswered::NotDone(_));
+    assert!(matches!(e, Unanswered::Unknown(_)) || unsent, "{e:?}");
     assert!(r.done().is_empty());
     r.wires.cut_after(None);
     // 对方做了，答复回不来：不知道做了没有，而且只做了一次
