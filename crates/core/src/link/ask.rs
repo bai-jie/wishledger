@@ -189,9 +189,12 @@ impl Peer {
 
     /// 另开一条流，做一问一答以外的事。对方答应了才返回。
     pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
+        // 和一问一答的一起排：对方只看总数
+        let turn = self.turn(CONNECT).map_err(Unanswered::NotDone)?;
         let mut s = self.open(CONNECT).map_err(Unanswered::NotDone)?;
         s.until(Some(Instant::now() + HANDSHAKE));
         let sent = write_head(&mut s.writing, &Opening { purpose });
+        drop(turn);
         match read_head(&mut s.reading) {
             Ok(Reply::Go) => Ok(s),
             Ok(Reply::Refused(why)) => Err(Unanswered::Refused(why)),

@@ -29,7 +29,7 @@ use super::{
     fake::{Fake, Wires},
     listen::listen,
     network::Network,
-    purpose::{Refusal, Reply, read_head, write_head},
+    purpose::{Purpose, Refusal, Reply, read_head, write_head},
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
     streams::{Streams, Way},
 };
@@ -181,6 +181,27 @@ fn many_at_once_all_get_through() {
     drop(held);
     for a in all {
         assert_eq!(a.join().unwrap().unwrap().body, b"x");
+    }
+}
+
+/// 转发端口的和一问一答的一起来，也不会挤到被断开。
+#[test]
+fn forwarding_and_asking_take_turns_together() {
+    let r = Room::new();
+    let all: Vec<_> = (0..64)
+        .map(|i| {
+            let peer = r.peer.clone();
+            std::thread::spawn(move || {
+                if i % 2 == 0 {
+                    return peer.ask("/echo", b"x").map(drop);
+                }
+                let port = "a".into();
+                peer.start(Purpose::Forward { port }).map(drop)
+            })
+        })
+        .collect();
+    for a in all {
+        a.join().unwrap().unwrap();
     }
 }
 

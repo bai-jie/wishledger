@@ -49,7 +49,7 @@ use crate::{
 const PER_PORT: usize = 64;
 /// 同时打开几个。
 const MOST: usize = 50;
-/// 同时在建的流：太多了那边会当成陌生人在挤，不接。
+/// 一个端口同时有几条在等那边连好。一台设备一共同时新开几条，由 `link/ask.rs` 管。
 const DIALING: usize = 8;
 /// 这么久没有连接就自己关掉。
 const IDLE: Duration = Duration::from_secs(8 * 3600);
