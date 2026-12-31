@@ -153,9 +153,14 @@ impl Helping {
         now && (!pairing || s.borrowed.as_ref().is_some_and(|b| b.until.is_none()))
     }
 
-    /// 正在重新打开，不用再催。
-    pub(super) fn reopened(&self) {
-        self.state().changed = None;
+    /// 要重新打开网络，是什么时候知道的。
+    pub(super) fn changed_at(&self) -> Option<Instant> {
+        self.state().changed
+    }
+
+    /// 为 `since` 时知道的重新打开过了。打开的时候又知道了新的，还要再来一次。
+    pub(super) fn reopened(&self, since: Option<Instant>) {
+        self.state().changed.take_if(|t| Some(*t) == since);
     }
 
     /// 等着重新打开。
@@ -164,7 +169,7 @@ impl Helping {
         self.state().changed.is_some()
     }
 
-    fn reopen(&self, soon: bool) {
+    pub(super) fn reopen(&self, soon: bool) {
         let now = Instant::now();
         let at = if soon { now.checked_sub(SETTLE) } else { None };
         self.state().changed = Some(at.unwrap_or(now));

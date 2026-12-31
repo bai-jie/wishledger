@@ -48,6 +48,8 @@ pub enum ToNetwork {
     Refuse { incoming: u64 },
     /// 换了网络，或刚从睡眠中醒来
     Moved,
+    /// 要停了：交给你的都送到对方，跟连着的说一声，再答 `Left`
+    Leave,
     /// 现在怎么连着它
     Route { id: u64, key: NetworkKey },
     /// 换成这份名单
@@ -142,6 +144,8 @@ pub enum FromNetwork {
         id: u64,
         route: Option<Route>,
     },
+    /// `Leave` 做完了
+    Left,
     /// 启动不了，说完就退出
     Broken(String),
 }

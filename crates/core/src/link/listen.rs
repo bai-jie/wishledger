@@ -64,6 +64,7 @@ pub fn listen(
         };
         let (me, answers) = (me.clone(), answers.clone());
         let (streams, seats) = (streams.clone(), seats.clone());
+        let guest = streams.doors.guest();
         std::thread::spawn(move || {
             let met = meet(incoming.stream, &me, &*answers, &streams, &seats);
             let Some((s, purpose, _seat)) = met else {
@@ -72,8 +73,11 @@ pub fn listen(
             drop(seat);
             // 断了、说的看不懂，都是不再答；对方自己会发现
             match purpose {
-                Purpose::Ask => drop(answer_all(s, &*answers)),
-                Purpose::Pair => answers.pair(s),
+                Purpose::Ask => drop(answer_all(s, &*answers, &guest)),
+                Purpose::Pair => {
+                    drop(guest);
+                    answers.pair(s);
+                }
             }
         });
     }

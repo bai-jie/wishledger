@@ -70,8 +70,16 @@ pub(crate) fn write_head(to: &mut impl Write, head: &impl Serialize) -> io::Resu
 
 /// 看不懂时是 `InvalidData`，断了是 `UnexpectedEof`。
 pub(crate) fn read_head<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<T> {
+    read_head_or_end(from)?.ok_or(io::ErrorKind::UnexpectedEof.into())
+}
+
+/// 对方一个字都没有说就好好说完了，是空的。
+pub(super) fn read_head_or_end<T: DeserializeOwned>(from: &mut impl Read) -> io::Result<Option<T>> {
     let mut length = [0; 4];
-    from.read_exact(&mut length)?;
+    if from.read(&mut length[..1])? == 0 {
+        return Ok(None);
+    }
+    from.read_exact(&mut length[1..])?;
     let length = u32::from_be_bytes(length) as usize;
     if length > MAX_HEAD {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "开头太长"));
@@ -79,5 +87,7 @@ pub(crate) fn read_head<T: DeserializeOwned>(from: &mut impl Read) -> io::Result
     let mut json = vec![0; length];
     from.read_exact(&mut json)?;
     // 不用 `?`：JSON 缺了一半会被说成断了
-    serde_json::from_slice(&json).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+    let head = serde_json::from_slice(&json);
+    head.map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
