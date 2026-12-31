@@ -80,8 +80,9 @@
 .sample > .tag { position: absolute; top: var(--s2); right: var(--s2); box-shadow: 0 0 0 1px var(--line); }
 .sample-about { display: grid; gap: var(--s1); padding: var(--s3); }
 .sample-about > .hint { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-/* 看不到的不排版：来回翻页才不卡 */
-.sample-look { --shrunk: .5; position: relative; display: grid; place-items: center; height: calc(var(--font) * 9); overflow: hidden; background: var(--hue-soft); content-visibility: auto; }
+.sample-look { --shrunk: .5; position: relative; display: grid; place-items: center; height: calc(var(--font) * 9); overflow: hidden; background: var(--hue-soft); }
+/* 还没轮到的，看不到就不排版 */
+.sample-look:not(.ready) { content-visibility: auto; }
 .sample-look.large { --shrunk: .85; height: calc(var(--font) * 24); border-radius: var(--radius); }
 .sample-frame { position: absolute; inset: var(--s3) var(--s3) 0; overflow: hidden; border-radius: var(--s3) var(--s3) 0 0; background: var(--bg); box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 7%, transparent), 0 6px 20px -8px var(--shade); }
 .large > .sample-frame { inset: var(--s6) max(var(--s4), 50% - 190px) 0; border-radius: var(--s6) var(--s6) 0 0; }

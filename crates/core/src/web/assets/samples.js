@@ -47,14 +47,27 @@ let looks;
 /** 画过的，再要时照着复制一份：来回翻页不会先空着。 */
 const made = new Map();
 const kept = new WeakMap();
+/** Safari 没有 requestIdleCallback。 */
+const idle = (f) => (window.requestIdleCallback ?? setTimeout)(f);
 /** 快要看得到时才画，一次画一个，不耽误滚动。 */
 const near = new IntersectionObserver((all) => {
   for (const { target, isIntersecting } of all) {
     if (!isIntersecting) continue;
     near.unobserve(target);
-    (window.requestIdleCallback ?? setTimeout)(() => paint(target, kept.get(target)));
+    idle(() => paint(target, kept.get(target)));
   }
-}, { rootMargin: "300px" });
+}, { rootMargin: "1500px" });
+
+const waiting = [];
+/** 放进来时看不到的先不排版（shell.css），空闲了再一个个排好：换页不卡，往下滚也不卡。 */
+function settle(box) {
+  if (waiting.push(box) > 1) return;
+  idle(function next() {
+    waiting[0].classList.add("ready");
+    waiting.shift();
+    if (waiting.length > 0) idle(next);
+  });
+}
 
 async function paint(box, s) {
   try {
@@ -70,6 +83,7 @@ async function paint(box, s) {
     const frame = h("span", { class: "sample-frame" }, drawing);
     made.set(s.id, frame);
     fill(box, frame);
+    settle(box);
   } catch (e) {
     // 只剩图标，下次再试
     looks = undefined;
@@ -81,7 +95,8 @@ async function paint(box, s) {
 export function small(s, cls = "") {
   const have = made.get(s.id);
   const box = h("span", { class: `sample-look ${cls} ${hue(s.color)}`, "aria-hidden": "true", inert: true }, have ? have.cloneNode(true) : tile(s, "big"));
-  if (!have && !s.helper) {
+  if (have) settle(box);
+  else if (!s.helper) {
     kept.set(box, s);
     near.observe(box);
   }
