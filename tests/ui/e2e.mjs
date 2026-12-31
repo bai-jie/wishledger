@@ -3855,7 +3855,10 @@ async function codes() {
     await blank.close();
     const margin = Array(4).fill("0".repeat(size + 8));
     const rows = Array.from({ length: size }, (_, y) => `0000${cells.slice(y * size, (y + 1) * size)}0000`);
-    assert.deepEqual(seen, [...margin, ...rows, ...margin]);
+    // 四个角是圆的，取到的可能是外面
+    const square = (all) => all.map((l, y) => (y === 0 || y === all.length - 1 ? `0${l.slice(1, -1)}0` : l));
+    const wrong = [...margin, ...rows, ...margin].flatMap((l, y) => (square(seen)[y] === l ? [] : [`${y}：${seen[y]}，应当是 ${l}`]));
+    assert.deepEqual(wrong, []);
   };
   const first = await made();
   await same(".app-ui .qr", first[0]);
