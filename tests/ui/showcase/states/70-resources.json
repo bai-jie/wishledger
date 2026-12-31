@@ -55,7 +55,7 @@
         { "$like": "called", "id": 4, "kind": "look", "app": null, "name": null, "time": "@-26h", "place": "look" },
         { "$like": "called", "id": 3, "time": "@-27h", "place": null, "deleted": true },
         { "$like": "called", "id": 2, "time": "@-50h", "place": null, "unlinked": true },
-        { "$like": "called", "id": 1, "kind": "try", "app": null, "name": null, "time": "@-51h", "place": null, "cost": null }], "next": { "steady": 1, "id": 1 } } }, "steps": [{ "click": "再看更早的，还有 61 次" }] },
+        { "$like": "called", "id": 1, "kind": "try", "app": null, "name": null, "time": "@-51h", "place": null, "cost": null }], "next": { "steady": 1, "id": 1 } } }, "steps": [{ "click": "7 天" }, { "click": "再看更早的，还有 61 次" }] },
     { "id": "costs-many-day", "title": "花费：谁都用过，刚打开", "page": "#/resources/costs", "like": "costs-many", "steps": [] },
     { "id": "costs-long", "title": "花费：很长的名称、模型和单位", "page": "#/resources/costs", "answers": {
       "model_usage": { "$like": "used.all", "used_by": [{ "$like": "used", "name": "把一个文件夹里最近改过的笔记总结成几句话再通知我的那个应用（第二版）", "calls": 123456, "failed": 1200, "costs": [{ "$like": "cost", "amount": 1234.567, "estimated": true }, { "$like": "cost", "amount": 98765.4, "unit": "某某平台的积分（活动赠送的）" }, { "$like": "cost", "amount": 0.0002, "unit": "人民币" }], "input_tokens": 123456789, "output_tokens": 9876543 }] },
