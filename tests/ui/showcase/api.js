@@ -40,6 +40,9 @@ function wear(now) {
 async function answer(command, args = {}) {
   await ready;
   if (command === "app_act") ({ tap } = args);
+  // 量用时的脚本自己回答的（cost.mjs）
+  const own = window.showcase.answer?.(command, args);
+  if (own !== undefined) return own;
   // 先找写明了参数的，如 "run 101"
   const values = Object.values(args).filter((v) => ["string", "number"].includes(typeof v));
   const key = values.map((v) => `${command} ${v}`).find((k) => k in answers) ?? command;
@@ -84,6 +87,7 @@ export const held = tracked(({ name }) => drawnPhoto(name));
 /** 外壳说的话：展示页里只有步骤里的 `gesture`。 */
 let hear = () => {};
 export const hears = (f) => { hear = f; };
+window.showcase.hear = (e) => hear(e);
 /** 像手指从左边划过来那样；`end` 是 go（松手返回）或 cancel（放回去）。 */
 async function gesture(end) {
   hear({ back: "start", left: true });

@@ -316,14 +316,16 @@ async function typingWhileFetching() {
   await page.evaluate(() => window.putBack());
 }
 
-/** 让一种命令的回答等到 `letGo` 才回来。 */
-const hold = (command) => page.evaluate((c) => {
+/** 让一种命令的回答等到 `letGo` 才回来；`once`：只有第一次的。 */
+const hold = (command, once = false) => page.evaluate((c, once) => {
   const real = window.fetch;
   const open = new Promise((ok) => { window.letGo = ok; });
   window.asking = window.fetched = false;
+  let n = 0;
   window.fetch = async (path, o) => {
+    const mine = o?.body?.includes(`"${c}"`) && (n++ === 0 || !once);
     const r = await real(path, o);
-    if (o?.body?.includes(`"${c}"`)) {
+    if (mine) {
       window.asking = true;
       await open;
       window.fetched = true;
@@ -331,7 +333,7 @@ const hold = (command) => page.evaluate((c) => {
     return r;
   };
   window.putBack = () => { window.fetch = real; };
-}, command);
+}, command, once);
 const asked = () => until("正在等回答", () => page.evaluate(() => window.asking));
 async function letGo() {
   await page.evaluate(() => window.letGo());
@@ -1033,7 +1035,8 @@ async function home() {
   if (NAME === "chromium") {
     await phoneMoves();
     await phoneBack();
-  } else ["手机上的换页和弹出", "安卓版的返回", "返回时上一页的颜色"].forEach(skip);
+    await phoneWork();
+  } else ["手机上的换页和弹出", "安卓版的返回", "返回时上一页的颜色", "手机上一帧做多少事"].forEach(skip);
 
   // 首页的到此为止
 }
@@ -2438,10 +2441,14 @@ async function phoneMoves() {
       await sleep(40);
     }
     await sleep(200);
+    assert.equal(await layer(), "transform", "拖着时自己是一层，不每一帧连着后面的重画");
     await p.touchscreen.touchEnd();
   };
+  const layer = () => p.$eval("dialog[open]", (e) => getComputedStyle(e).willChange);
+  assert.equal(await layer(), "auto");
   await drag(20);
   await until("弹回原处", async () => (await box()).top === top);
+  await until("放下就不占着一层", async () => (await layer()) === "auto");
   assert.equal(await say(), "等着");
   await drag(bottom - top - 5);
   await until("拖下去就是取消", async () => (await say()) === false);
@@ -2461,6 +2468,37 @@ async function phoneMoves() {
   assert.equal(Math.round((await box()).bottom), 500);
   await p.touchscreen.tap(195, 20);
   await at("点外面就关", () => !document.querySelector(".ui-sheet"));
+  // 手机忙时，一整下快甩只送来一个事件：走过的、有多快都不能丢
+  await p.evaluate(async () => {
+    const { flick, pull, slide } = await import("/touch.js");
+    const [box, line, swipe] = ["", "ui-line", "ui-swipe"].map((className) => Object.assign(document.createElement("div"), { className }));
+    swipe.style.width = "80px";
+    line.append(swipe);
+    box.append(line);
+    document.body.append(box);
+    box.setPointerCapture = () => {}; // 假的手指没有编号
+    window.swift = [];
+    pull(box, () => box, () => window.swift.push("收走"));
+    slide(box, () => box, (_, width) => window.swift.push(width > 0 ? "滑开" : "合上"));
+    flick(box, () => window.swift.push("划掉"));
+    /** 每一步：做什么、第几毫秒、走了多远、屏幕上几根手指。 */
+    const act = (kind, ...steps) => {
+      for (const [type, timeStamp, x, y, fingers = 1] of steps) {
+        const e = new Event(kind + type, { bubbles: true, cancelable: true });
+        const at = { clientX: 100 + x, clientY: 100 + y };
+        const own = { timeStamp, touches: Array(fingers).fill(at), isPrimary: true, button: 0, ...at };
+        for (const [k, value] of Object.entries(own)) Object.defineProperty(e, k, { value });
+        line.dispatchEvent(e);
+      }
+    };
+    act("touch", ["start", 1000, 0, 0], ["move", 1060, 0, 60], ["end", 1065, 0, 60, 0]);
+    act("touch", ["start", 2000, 0, 0], ["move", 2060, -60, 0], ["end", 2065, -60, 0, 0]);
+    // 拖着时又放下一根手指：照旧跟着第一根，不停在半路
+    act("touch", ["start", 3000, 0, 0], ["move", 3060, 0, 60], ["start", 3070, 0, 60, 2], ["move", 3080, 0, 80, 2], ["end", 3085, 0, 80, 1]);
+    act("pointer", ["down", 4000, 0, 0], ["move", 4060, 60, 0], ["up", 4065, 60, 0]);
+  });
+  await until("一下快甩也算", () => p.evaluate(() => window.swift.length === 4));
+  assert.deepEqual(await p.evaluate(() => window.swift), ["收走", "滑开", "收走", "划掉"]);
   await p.close();
 }
 
@@ -2469,12 +2507,13 @@ async function phoneShell(at = "", more = {}) {
   const p = await context.newPage();
   p.on("pageerror", (e) => errors.push(`页面出错（安卓）：${e.message}\n${e.stack}`));
   await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
-  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。`held`、`received`、`photo-back` 是它替页面拿着的，只给一次；`more` 里写它怎么答；`down`：核心没有在运行。 */
-  const shell = { on: false, left: 0, held: new Map(), ...more };
+  /** 外壳听到的：返回现在归不归页面，请它回过几次桌面。`held`、`received`、`photo-back` 是它替页面拿着的，只给一次；`more` 里写它怎么答；`down`：核心没有在运行；`wait`：核心等它好了才回答。 */
+  const shell = { on: false, left: 0, held: new Map(), wait: undefined, ...more };
   await p.exposeFunction("toShell", async (said) => {
     const { id, path, body } = JSON.parse(said);
     if (!path.startsWith("/shell/")) {
       if (shell.down) return JSON.stringify({ id, status: 503, body: "{}" });
+      await shell.wait;
       const r = await page.evaluate(async (path, body) => {
         const headers = { "Content-Type": "application/json", "X-Wishledger-Token": localStorage.getItem("wishledger-token") };
         const r = await fetch(path, { method: "POST", headers, body });
@@ -2763,19 +2802,63 @@ async function phoneBack() {
   await back(APPS, ME);
   await backLooks(p, { says, to, tap, on });
   // 每一页的返回手势都一样：拖到一半时缩到同样大
-  const sizes = [];
+  const drag = async (progress) => {
+    await says({ back: "start", left: true });
+    await says({ back: "move", progress, left: true });
+  };
+  const size = () => p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).a);
+  const half = 1 - (1 - 0.5 ** 2.5) * 0.1;
   for (const h of ["#/help", "#/approvals", "#/settings", "#/rules"]) {
     await to(h);
     await on(APPS, ME, h);
-    await says({ back: "start", left: true });
-    await says({ back: "move", progress: 0.5, left: true });
-    await sleep(100);
-    sizes.push(await p.evaluate(() => new DOMMatrix(getComputedStyle(document.documentElement, "::view-transition-old(root)").transform).toString()));
+    await drag(0.5);
+    // 画准备好时手指已经走了一段，它追上来
+    await until(`${h} 跟上手指`, async () => Math.abs(await size() - half) < 0.0005);
     await says({ back: "cancel" });
     await until("弹回去", () => p.evaluate(() => !document.querySelector("#main.held")));
     await back(APPS, ME);
   }
-  assert.deepEqual([sizes[0] === "matrix(1, 0, 0, 1, 0, 0)", new Set(sizes).size], [false, 1], sizes.join("\n"));
+  // 上一次还在移走就又划一次：接着做，两次都算
+  await tap("apps");
+  await on(APPS);
+  for (const h of ["#/explain/expense", "#/help"]) {
+    const mine = h === "#/help" ? [APPS, ME, h] : [APPS, "#/app/expense", h];
+    for (const x of mine.slice(1)) {
+      await to(x);
+      await on(...mine.slice(0, mine.indexOf(x) + 1));
+    }
+    for (let i = 0; i < 2; i++) {
+      await drag(0.3);
+      await says({ back: "move", progress: 0.6, left: true });
+      await says({ back: "go" });
+      await sleep(60);
+    }
+    await on(APPS);
+  }
+  await tap("me");
+  await on(APPS, ME);
+  // 内容还没来就往回拖：手指放下以前不换掉它
+  let come;
+  shell.wait = new Promise((done) => { come = done; });
+  await to("#/rules");
+  await until("还在等", () => p.evaluate(() => !!document.querySelector("#main .waiting") && !document.documentElement.dataset.go));
+  await drag(0.4);
+  await until("露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+  shell.wait = undefined;
+  come();
+  await sleep(400);
+  assert.ok(await p.evaluate(() => !!document.querySelector("#behind") && !!document.querySelector("#main .waiting")), "还拖着");
+  await says({ back: "cancel" });
+  await on(APPS, ME, "#/rules");
+  // 拖着的时候弹出了要答的：返回只关掉它，页面放回来
+  await drag(0.4);
+  await until("又露出来了", () => p.evaluate(() => !!document.querySelector("#behind")));
+  await p.evaluate(async () => { const { confirm } = await import("/dom.js"); confirm({ title: "试一下", body: "看看", ok: "好" }); });
+  await says({ back: "go" });
+  await until("对话框关了", () => p.evaluate(() => !document.querySelector("dialog[open]")));
+  await on(APPS, ME, "#/rules");
+  assert.equal(await p.$eval("#main", (e) => getComputedStyle(e).opacity), "1");
+  await back(APPS, ME);
   await says({ open: "javascript:alert(1)" });
   await back(APPS);
   assert.equal(shell.left, 0);
@@ -2792,21 +2875,141 @@ async function phoneBack() {
   await cold.p.close();
 }
 
+/**
+ * 手机上按下、滚动、展开、往回拖时，浏览器要做多少事：只数重算了样式的元素和重新排版，和机器快慢无关。
+ * 一条管着整页的样式、一个往里传的变量，就会从几个变成几千个，手机上便掉帧。
+ */
+async function phoneWork() {
+  step("手机上一帧做多少事");
+  const { p } = await phoneShell("#/me");
+  await p.setViewport({ width: 390, height: 500, isMobile: true, hasTouch: true });
+  const cdp = await p.createCDPSession();
+  const { frameTree: { frame: { id } } } = await cdp.send("Page.getFrameTree");
+  const says = (x) => p.evaluate((x) => window.shellSays(x), x);
+  const still = () => until("停下来", () => p.evaluate(() => !document.documentElement.dataset.go && !document.querySelector(".waiting, #behind, #main > [inert]")));
+  /** 做 `f` 时，每次重算了几个元素的样式，重新排版、重画了几次。 */
+  const work = async (f) => {
+    const events = [];
+    const more = ({ value }) => events.push(...value.filter((e) => (e.args.beginData ?? e.args.data)?.frame === id));
+    cdp.on("Tracing.dataCollected", more);
+    await cdp.send("Tracing.start", { transferMode: "ReportEvents", traceConfig: { includedCategories: ["devtools.timeline"], excludedCategories: ["*"] } });
+    await f();
+    const done = new Promise((r) => { cdp.once("Tracing.tracingComplete", r); });
+    await cdp.send("Tracing.end");
+    await done;
+    cdp.off("Tracing.dataCollected", more);
+    const styled = events.filter((e) => e.name === "UpdateLayoutTree").map((e) => e.args.elementCount ?? 0);
+    return { most: Math.max(0, ...styled), all: styled.reduce((a, b) => a + b, 0), layouts: events.filter((e) => e.name === "Layout").length, paints: events.filter((e) => e.name === "Paint").length };
+  };
+  const count = () => p.evaluate(() => document.querySelectorAll("body *").length);
+  const row = "#main > .page-me a.row";
+  await p.waitForSelector(row);
+  await still();
+  const seen = [];
+  // 正好有别的变化、页面自己重画的那一次不算
+  await until("按下一行再滚动，只重算几个元素，不重新排版", async () => {
+    await p.evaluate(() => window.scrollTo(0, 0));
+    await sleep(1000);
+    const [x, y] = await p.$$eval(row, (all) => { const r = all[2].getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+    const r = await work(async () => {
+      await p.touchscreen.touchStart(x, y);
+      await sleep(150);
+      for (let i = 1; i <= 12; i++) {
+        await p.touchscreen.touchMove(x, y - i * 12);
+        await sleep(20);
+      }
+      await p.touchscreen.touchEnd();
+      await sleep(500);
+    });
+    assert.ok(await p.evaluate(() => scrollY) > 50, "滚动了");
+    seen.push(r);
+    return r.layouts === 0 && r.most <= 15;
+  }).catch((e) => { throw new Error(`${e.message} ${JSON.stringify(seen)}`); });
+  // 屏幕矮一些，“我的”才有在外面的
+  await p.setViewport({ width: 390, height: 300, isMobile: true, hasTouch: true });
+  const all = await count();
+  await p.evaluate(() => {
+    window.scrollTo(0, 60);
+    window.was = [...document.querySelectorAll("#main *")].map((e) => [e, e.getBoundingClientRect().top]).filter(([, y]) => y > 0 && y < innerHeight);
+    location.hash = "#/help";
+  });
+  await until("到了帮助", () => p.evaluate(() => !!document.querySelector("#main > .page-help")));
+  await still();
+  let shown;
+  const pull = await work(async () => {
+    await says({ back: "start", left: true });
+    for (let i = 1; i <= 10; i++) {
+      await says({ back: "move", progress: i / 20, left: true });
+      await sleep(20);
+    }
+    await sleep(200);
+    shown = await p.evaluate(() => ({
+      moved: window.was.filter(([e, y]) => !e.closest("#behind") || Math.abs(e.getBoundingClientRect().top - y) > 1).map(([e]) => `${e.tagName}.${e.className}`),
+      far: document.querySelectorAll("#behind [data-unseen]").length > 0,
+    }));
+    await says({ back: "cancel" });
+    await still();
+  });
+  assert.deepEqual(shown, { moved: [], far: true }, "露出来的和离开时在同一个地方，屏幕外面的只留着位置");
+  // 露出来的那一页要算一遍，放回去时这一页再算一遍，不会更多
+  assert.ok(pull.all <= all * 3, `往回拖又放下，两页一共 ${all} 个元素：${JSON.stringify(pull)}`);
+  // 滚动多半从按在一张卡片上开始：按下、松开的样子都不能每一帧重画
+  await p.setViewport({ width: 390, height: 600, isMobile: true, hasTouch: true });
+  await p.evaluate(() => { location.hash = "#/apps"; });
+  const card = "#main > .page-apps .app-card";
+  await p.waitForSelector(card);
+  await still();
+  for (const feel of ["shrink", "morph", "glow"]) {
+    await p.evaluate((feel) => { document.body.dataset.feel = feel; }, feel);
+    const paints = [];
+    await until(`按一下卡片（${feel}），不每一帧重画`, async () => {
+      await p.evaluate(() => window.scrollTo(0, 0));
+      await sleep(600);
+      const [x, y] = await p.$eval(card, (e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+      const r = await work(async () => {
+        await p.touchscreen.touchStart(x, y);
+        await sleep(200);
+        // 挪开再放，不算点
+        await p.touchscreen.touchMove(x, y - 40);
+        await p.touchscreen.touchEnd();
+        await sleep(500);
+      });
+      paints.push(r.paints);
+      return r.paints > 0 && r.paints <= 20;
+    }).catch((e) => { throw new Error(`${e.message} 重画了几次：${paints}`); });
+  }
+  // 缩小的只是样子：按在边上、慢慢松手也算点了
+  await p.evaluate(() => { document.body.dataset.feel = "shrink"; window.scrollTo(0, 0); });
+  await sleep(600);
+  const side = await p.$eval(card, (e) => { const r = e.getBoundingClientRect(); return [r.x + 1, r.y + r.height / 2]; });
+  await p.touchscreen.touchStart(...side);
+  await sleep(200);
+  await p.touchscreen.touchEnd();
+  await until("按在卡片边上也打开", () => p.evaluate(() => location.hash !== "#/apps"));
+  await p.close();
+}
+
 /** 应用界面里会运行应用的部件；分页、展开、弹出只在网页里变，什么时候都能点 */
 const ACTS = ".app-ui :is(input, select, textarea, button:not([aria-haspopup], [role=tab], .ui-fold, .ui-more, .link):not([inert] *))";
 
 /** 装上附带的样例，看它打开时的样子，启用后打开。 */
 async function sample(id, name, picture) {
+  // 只有刚出现的一秒点不了：一出现就在页面里记下，不靠这边赶得及
+  await page.evaluate(() => {
+    window.first = undefined;
+    new MutationObserver((_, me) => {
+      const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
+      const parts = [".abilities", ".app-ui"].map((sel) => document.querySelector(`#main ${sel}`));
+      if (!b || !parts.every(Boolean)) return;
+      me.disconnect();
+      const first = { off: b.disabled, last: parts.every((e) => e.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) };
+      b.click();
+      window.first = [first, b.isConnected && b.disabled];
+    }).observe(document.querySelector("#main"), { childList: true, subtree: true });
+  });
   await install(name);
   await see("打开时的样子", 60000);
-  const [first, second] = await page.evaluate(async () => {
-    const b = [...document.querySelectorAll(".steps button")].find((e) => e.innerText === "同意并启用");
-    const under = (sel) => !!(document.querySelector(sel).compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-    const first = { off: b.disabled, last: under(".abilities") && under(".app-ui") };
-    b.click();
-    return [first, b.isConnected && b.disabled];
-  });
-  assert.deepEqual([first, second], [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
+  assert.deepEqual(await page.evaluate(() => window.first), [{ off: true, last: true }, true], "刚出现时点不了，在权限和界面之后");
   assert.ok((await text()).includes("没列出来的一律不行") && !(await text()).includes("开始预演"));
   assert.ok(await page.$$eval(ACTS, (all) => all.every((e) => e.disabled)), "启用前不能点");
   if (picture) await shot(picture, { only: ["", "-手机"] });
@@ -4007,6 +4210,14 @@ async function doubleClicks() {
     await until(`在第 ${i + 1} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${i + 1} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
   }
   assert.equal(await noted(), null);
+  // 按在宽按钮的边上、慢慢松手也算：它按下时会缩小一点，松手时鼠标下面已经不是它的样子了
+  for (const [n, x] of [[6, next.x + 2], [7, next.x + next.width - 2]]) {
+    await page.mouse.move(x, next.y + next.height / 2);
+    await page.mouse.down();
+    await sleep(200);
+    await page.mouse.up();
+    await until(`在第 ${n} 页`, async () => (await page.$eval(".app-ui", (e) => e.innerText)).includes(`在第 ${n} 页`) && !(await (await find("下一页", ".app-ui")).evaluate((e) => e.disabled)));
+  }
   await press(0, 5000, 1);
   await count(0);
 }
@@ -4790,12 +5001,17 @@ async function looks() {
   const usual = { mode: "system", font: "0.9375rem", radius: "20px" };
   const mono = { mode: "system", radius: "4px" };
 
-  // 只是预览：换页还在，批准页不套用，核心里没有变
+  // 只是预览：换页还在，批准页不套用，核心里没有变。先点的那份回答晚到，以后点的为准
   await go("#/look");
   await like("默认的", usual);
+  await hold("preview_look", true);
+  await click("霓虹", ".look-presets", false);
+  await asked();
   await click("黑白", ".look-presets", false);
   await bar("正在预览");
   await like("预览黑白的", mono);
+  await letGo();
+  await like("还是黑白的", mono);
   await shot("外观-预览");
   await go("#/apps");
   await like("首页也是", mono);
@@ -4804,8 +5020,14 @@ async function looks() {
   await bar("正在预览");
   assert.ok((await core()).is_default);
   await go("#/look");
+  // 又点了一份，还没算好就说不看了：不再冒出来
+  await hold("preview_look");
+  await click("霓虹", ".look-presets", false);
+  await asked();
   await click("不看了", "#look-bar");
   await noBar();
+  await letGo();
+  assert.ok(!(await page.$("#look-bar")), "说了不看，就不再冒出来");
   await like("回到默认的", usual);
 
   // 换上，保留
@@ -4814,8 +5036,29 @@ async function looks() {
   await bar("换上了，看得清吗？");
   assert.ok((await core()).now.trying);
   await shot("外观-试用", { only: ["", "-手机"] });
+  // “保留”的回答还没到就看起了另一份：晚到的不能把它冲掉
+  await hold("keep_look");
   await click("保留", "#look-bar");
+  await asked();
+  await click("霓虹", ".look-presets", false);
+  await bar("正在预览");
+  await letGo();
+  await bar("正在预览");
+  await like("还在看霓虹", { mode: "dark" });
+  // 这时固定一个应用，也不打断；等回答时不看了，就不再冒出来
+  const [{ app }] = JSON.parse(await cli("--json", "apps")).data;
+  const pin = (on) => page.evaluate(async (app, on) => { const { pin } = await import("/look.js"); pin(app, on); }, app, on);
+  await pin(true);
+  await until("固定了", async () => (await core()).now.look.pinned.includes(app));
+  await bar("正在预览");
+  await hold("pin_apps");
+  await pin(false);
+  await asked();
+  await click("不看了", "#look-bar");
   await noBar();
+  await letGo();
+  assert.ok(!(await page.$("#look-bar")), "说了不看，就不再冒出来");
+  await like("保留的那份", mono);
   let info = await core();
   assert.ok(!info.now.trying && !info.is_default && info.saved[0].current);
   await page.reload();

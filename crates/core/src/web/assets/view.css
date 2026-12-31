@@ -23,7 +23,7 @@
 .app-ui-note { font-size: var(--tiny); color: color-mix(in srgb, var(--muted) 80%, var(--ink)); text-align: center; padding: var(--s2) var(--s4) 0; }
 /* 打开着的应用占满整页，没有框。顶上那条一直在，由系统画，写着是哪个应用；应用画不到它那里（overflow: clip）。
    所以那行说明只留给读屏的；启用前看的那一份在系统的页面里，仍然有框和说明 */
-.page-open > :has(> .app-ui) { flex: 1; display: flex; flex-direction: column; }
+.page-open > div:has(> .app-ui) { flex: 1; display: flex; flex-direction: column; }
 .page-open .app-ui { border-radius: 0; box-shadow: none; flex: 1; grid-template-rows: auto 1fr; }
 .page-open .app-ui-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .app-ui-body, .app-ui-over { grid-column: 1; grid-row: 2; min-width: 0; }
@@ -38,8 +38,8 @@
 .ui-column > *, .ui-card > *, .ui-grid > *, .ui-row > * { min-width: 0; }
 .ui-row { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s2); align-items: center; }
 .ui-row > .ui-text:first-child { flex: 1 1 auto; }
-.ui-row > :is(.ui-card, .ui-column, .ui-stat) { flex: 1 1 200px; align-self: stretch; }
-.ui-row > :is(.ui-form, .ui-chart, .ui-table, .ui-group, .ui-calendar, .ui-qr) { flex: 1 1 280px; }
+.ui-row > .ui-card, .ui-row > .ui-column, .ui-row > .ui-stat { flex: 1 1 200px; align-self: stretch; }
+.ui-row > .ui-form, .ui-row > .ui-chart, .ui-row > .ui-table, .ui-row > .ui-group, .ui-row > .ui-calendar, .ui-row > .ui-qr { flex: 1 1 280px; }
 .ui-grid { display: grid; gap: calc(var(--gap) * .8); grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(var(--text) * 9.3)), 1fr)); }
 .ui-grid.wide { grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: var(--gap); align-items: start; }
 
@@ -49,7 +49,7 @@
 }
 .ui-card { display: grid; gap: var(--s3); padding: var(--s4); align-content: start; }
 /* 卡片里和弹出的里面不再套卡片 */
-:is(.ui-card, .ui-sheet) :is(.ui-list, .ui-chart, .ui-calendar, .ui-form:not(.quick), .ui-table, .ui-qr), .ui-card .ui-stat, .ui-chart .ui-table { background: none; box-shadow: none; padding: 0; border-radius: 0; }
+:is(.ui-card, .ui-sheet) .ui-list, :is(.ui-card, .ui-sheet) .ui-chart, :is(.ui-card, .ui-sheet) .ui-calendar, :is(.ui-card, .ui-sheet) .ui-form:not(.quick), :is(.ui-card, .ui-sheet) .ui-table, :is(.ui-card, .ui-sheet) .ui-qr, .ui-card .ui-stat, .ui-chart .ui-table { background: none; box-shadow: none; padding: 0; border-radius: 0; }
 .ui-sheet :is(.ui-card, .ui-stat:not(.main)), .ui-card .ui-form.quick { background: var(--fill); box-shadow: none; }
 .ui-title { display: flex; align-items: center; gap: var(--s2); }
 /* 和系统的页面一样三层：段标题 18，卡片和图的名字 15，都是 600；组名（.ui-head）13，灰 */
@@ -91,7 +91,7 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-stat .figure { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); }
 .ui-stat strong { font-size: var(--number); font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
 .ui-stat .more { font-size: var(--small); color: var(--muted); }
-.ui-stat :is(.ui-progress, .ui-mini, .ui-cells) { margin-top: var(--s2); }
+.ui-stat .ui-progress, .ui-stat .ui-mini, .ui-stat .ui-cells { margin-top: var(--s2); }
 .ui-stat .ui-mini { width: 100%; height: 36px; }
 .ui-stat.main { padding: 2px 2px 0; }
 .ui-stat.main .name { font-size: calc(var(--text) * .94); }
@@ -143,7 +143,7 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-list { list-style: none; padding: 2px var(--s4); margin: 0; }
 .ui-item + .ui-item { border-top: .5px solid var(--hair); }
 .ui-item.fresh { animation: ui-in .28s ease-out; }
-.ui-item > :is(.ui-progress, .ui-cells) { margin: 0 0 var(--s3); }
+.ui-item > .ui-progress, .ui-item > .ui-cells { margin: 0 0 var(--s3); }
 .ui-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s1) var(--s2); min-height: calc(var(--row) - 4px); padding: var(--s1) 0; }
 .ui-line.titled { flex-wrap: nowrap; padding: 0; }
 .ui-item > .ui-notice { margin: 0 0 var(--s3); }
@@ -192,6 +192,8 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 /* 按钮 */
 .app-ui button.ui-press { border: 0; min-height: 40px; border-radius: 99px; font-size: calc(var(--text) * .97); font-weight: 600; line-height: 1.4; padding: var(--s2) var(--s4); gap: var(--s2); justify-content: center; background: var(--fill-2); color: var(--ink); white-space: normal; transition: transform .12s; }
 .app-ui button.ui-press:active:not(:disabled) { transform: scale(.97); }
+/* 缩小时按得到的地方不缩，见 effects.css */
+:is(body:not([data-feel="morph"], [data-feel="glow"]), dialog) .app-ui button.ui-press:active:not(:disabled)::after { content: ""; position: absolute; z-index: -1; inset: -1.55%; }
 .app-ui button.ui-press:is(.primary, .main) { background: var(--press); color: var(--press-ink); }
 .app-ui button.ui-press.danger { background: var(--bad-soft); color: var(--bad); }
 .ui-press .icon { width: 1.2em; height: 1.2em; }
@@ -246,7 +248,7 @@ button.ui-hit:disabled { cursor: default; opacity: .6; }
 .ui-form.with > :is(.ui-pick, .ui-field:not(:first-child, fieldset)) { border-radius: 99px; background: var(--fill-2); font-size: var(--small); }
 .ui-form.with::after { content: ""; order: 1; width: 100%; height: 0; margin-top: calc(var(--s2) * -1); }
 .ui-form.with > label.ui-field:not(:first-child) { flex: 1 1 8em; padding: 0 var(--s3); }
-.app-ui .ui-form.quick.with > label.ui-field:not(:first-child) :is(input, select) { min-height: 34px; border: 0; background-color: transparent; }
+.app-ui .ui-form.quick.with > label.ui-field:not(:first-child) input, .app-ui .ui-form.quick.with > label.ui-field:not(:first-child) select { min-height: 34px; border: 0; background-color: transparent; }
 .ui-form.with > label.ui-field:not(:first-child):focus-within { box-shadow: 0 0 0 2px var(--hue); }
 .ui-form.with > fieldset { flex: 1 0 100%; order: 2; }
 .ui-form.with > fieldset .ui-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding: 3px; margin: -3px; }

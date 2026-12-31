@@ -49,13 +49,12 @@ export function under(shown) {
   put(shown ?? here);
   tone(shown ? shown.color : own);
 }
-let stills = 0;
-/** 换上的样子马上就是，不慢慢变过去：下一次画出来以后才恢复。 */
+/** 换上的样子马上就是，不慢慢变过去：等这一次要换的都换好，刚开始变的直接变完。对话框照旧退下去。 */
 function still() {
-  const mine = ++stills;
-  const root = document.documentElement;
-  root.toggleAttribute("data-still", true);
-  requestAnimationFrame(() => requestAnimationFrame(() => mine === stills && root.toggleAttribute("data-still", false)));
+  // 不用一条管着全部元素的样式来关：那样整页要多算两遍样式，正好在手指刚开始拖的时候
+  queueMicrotask(() => {
+    for (const a of document.getAnimations()) if (a.transitionProperty && !a.effect.target.closest("dialog")) a.finish();
+  });
 }
 /** 正在等模型：光慢慢起伏，做完就停。 */
 export const busy = (yes) => light.classList.toggle("busy", yes);
@@ -134,12 +133,13 @@ function blocks(box) {
   }));
 }
 /**
- * 重画 `box` 里的一页，位置不突然变：正在看中间时，看着的那块留在原处；在顶上时，变了位置的滑过去，新来的淡入。
+ * 把 `old` 里的一页换成重画过的，放在 `box` 里（多半就是同一个），位置不突然变：正在看中间时，看着的那块留在原处；
+ * 在顶上时，变了位置的滑过去，新来的淡入。
  */
-export function ease(box, change) {
-  if (!box.isConnected || !on() || document.hidden) return change();
+export function ease(old, box, change) {
+  if (!old.isConnected || !on() || document.hidden) return change();
   const seen = (r) => r.height > 0 && r.bottom > 0 && r.top < innerHeight;
-  const before = new Map([...blocks(box)].map(([k, e]) => [k, e.getBoundingClientRect()]).filter(([, r]) => seen(r)));
+  const before = new Map([...blocks(old)].map(([k, e]) => [k, e.getBoundingClientRect()]).filter(([, r]) => seen(r)));
   change();
   const now = blocks(box);
   if (scrollY > 0) {

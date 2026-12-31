@@ -118,7 +118,7 @@ export const put = (e, [w, h], x, y, sx = 1, sy = 1) => { e.style.transform = `t
     backdrop-filter、filter、opacity、clip-path、mask，不然水滴看不到后面。`marks` 是那排图标：会抄一份选中的颜色
     （CSS 里的 .glass-lit），只在水滴里露出来，抄的那份不给读屏。先叫 `renew`，再叫 `size`。 */
 export function droplet(parent, look = LOOK) {
-  const shade = div("glass-shade"), drop = div("glass-drop"), lit = div("glass-lit");
+  const shade = div("glass-shade"), drop = div("glass-drop"), lit = div("glass-lit"), pick = div("glass-pick");
   const dark = svg("path", { class: "dark" }), line = svg("path", { class: "line" });
   const rim = svg("svg", { class: "glass-rim", "aria-hidden": "true" }, dark, line);
   lit.setAttribute("aria-hidden", "true");
@@ -129,7 +129,12 @@ export function droplet(parent, look = LOOK) {
   let size = [1, 1], row = [1, 1], bent = false, round = 1, bending = false, warm = false, raised = 0;
   /** 不许弯：正在换页。 */
   let level = false;
-  const lifted = (n) => { for (const e of [drop, shade, rim, lit]) e.style.setProperty("--lift", n); };
+  let laid = "", said;
+  /** 不写在 `lit` 上：抄的那份图标都在里面，会一起重算样式。 */
+  const lifted = (n) => {
+    if (n !== said) for (const e of [drop, shade, rim, pick]) e.style.setProperty("--lift", n);
+    said = n;
+  };
   let bentTill = -Infinity;
   const flatten = () => {
     if (drop.style.backdropFilter) bentTill = performance.now();
@@ -159,7 +164,7 @@ export function droplet(parent, look = LOOK) {
     renew(now) {
       const copy = now.cloneNode(true);
       for (const e of [copy, ...copy.querySelectorAll("[id], [name]")]) { e.removeAttribute("id"); e.removeAttribute("name"); }
-      lit.replaceChildren(copy);
+      lit.replaceChildren(pick, copy);
       parent.append(lit, shade, drop, rim);
     },
     /** 水滴、整排图标本来多大：[宽, 高]；`curve`：角多圆；`bend`：以后会不会弯背景。 */
@@ -189,15 +194,20 @@ export function droplet(parent, look = LOOK) {
       const cx = x - lag * look.stretch / 2 * w / size[0], lean = lag / look.most * look.taper, sx = wide / size[0], sy = tall / size[1];
       put(drop, size, cx, y, sx, sy);
       put(shade, size, cx, y, sx * (1 - .1 * far), sy * (1 - look.taper / 2 * far));
-      put(lit, row, rowX, rowY, rowScale);
+      const whole = [...row, rowX, rowY, rowScale].join(" ");
+      if (whole !== laid) put(lit, row, rowX, rowY, rowScale);
+      laid = whole;
       const edge = outline(wide, tall, lean, round);
       drop.style.clipPath = `polygon(${edge.map(([a, b]) => `${px(a / sx + size[0] / 2)}px ${px(b / sy + size[1] / 2)}px`)})`;
       lit.style.clipPath = `polygon(${edge.map(([a, b]) => `${px((cx + a - rowX) / rowScale + row[0] / 2)}px ${px(y + b - rowY + row[1] / 2)}px`)})`;
       rim.style.transform = `translate(${cx}px, ${y}px)`;
-      const path = (by) => `M${outline(wide - by * 2, tall - by * 2, lean, round).map(([a, b]) => `${px(a)} ${px(b)}`).join("L")}Z`;
-      dark.setAttribute("d", path(1.2));
-      line.setAttribute("d", path(.9));
       raised = +on.toFixed(3);
+      // 没提起来时看不到边
+      if (raised > 0 || !line.hasAttribute("d")) {
+        const path = (by) => `M${outline(wide - by * 2, tall - by * 2, lean, round).map(([a, b]) => `${px(a)} ${px(b)}`).join("L")}Z`;
+        dark.setAttribute("d", path(1.2));
+        line.setAttribute("d", path(.9));
+      }
       lifted(raised);
       const now = bent && !level && on > .02;
       if (now) glass.strength(on);

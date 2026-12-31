@@ -292,7 +292,7 @@ export async function show(root, { shared }) {
     data = next;
     shared.apps = apps;
     const typing = document.activeElement === text && [text.selectionStart, text.selectionEnd];
-    ease(root, () => {
+    ease(root, root, () => {
       if (apps.length === 0) {
         fill(root, attention(), welcome());
       } else {

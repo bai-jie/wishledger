@@ -22,10 +22,10 @@ body[data-material="glass"] {
   /* 整张卡片能按的，字照常 */
   & .look-preset { color: var(--ink); }
   /* 开关 */
-  & :is(.app-ui input[role="switch"], .phone-keep input) { width: 64px; height: 28px; padding: 0 2px; }
-  & :is(.app-ui input[role="switch"], .phone-keep input)::after { width: 38px; height: 24px; border-radius: 12px; }
+  & .app-ui input[role="switch"], & .phone-keep input { width: 64px; height: 28px; padding: 0 2px; }
+  & .app-ui input[role="switch"]::after, & .phone-keep input::after { width: 38px; height: 24px; border-radius: 12px; }
   & .phone-keep input { padding: 2px; }
-  & :is(.app-ui input[role="switch"], .phone-keep input):checked::after { transform: translateX(22px); }
+  & .app-ui input[role="switch"]:checked::after, & .phone-keep input:checked::after { transform: translateX(22px); }
   /* 几样里选一样、分页 */
   & .segments, & .ui-pills[role="tablist"] { padding: 2px; gap: 0; margin: 0; border-radius: 99px; background: var(--fill-3); }
   & .ui-pills[role="tablist"] button { flex: 1 0 auto; justify-content: center; color: var(--ink); }
@@ -55,15 +55,15 @@ body[data-material="tonal"] .ask-box { background: var(--surface); }
 
 /* 标题：大而粗 */
 body[data-titles="large"] { --text-title: calc(var(--font) * 2); }
-body[data-titles="large"] :is(h1, h2):not(.guard *, dialog *, .app-bar *) { font-weight: 700; }
+body[data-titles="large"] { & h1:not(.guard *, dialog *, .app-bar *), & h2:not(.guard *, dialog *, .app-bar *) { font-weight: 700; } }
 
 /* 列表：一行一块，外角大、里角小 */
 body[data-lists="apart"] .rows:not(:is(.steps, .result, .card, .rows, .trial-form, .materials, .folds, .guard, dialog) .rows) {
   display: grid; gap: 3px; padding: 0; background: none !important; box-shadow: none !important; border-radius: 0;
-  & > :is(li, details) { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); min-width: 0; }
+  & > li, & > details { background: var(--surface); border: 0; border-radius: 5px; padding-inline: var(--s4); min-width: 0; }
   & > details[open] > summary { margin-left: 0; }
-  & > :is(li, details):first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
-  & > :is(li, details):last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
+  & > li:first-child, & > details:first-child { border-start-start-radius: var(--radius); border-start-end-radius: var(--radius); }
+  & > li:last-child, & > details:last-child { border-end-start-radius: var(--radius); border-end-end-radius: var(--radius); }
 }
 @media (min-width: 1160px) { body[data-lists="apart"] .app-rows.app-rows > li { border-radius: var(--radius-m) !important; } }
 
