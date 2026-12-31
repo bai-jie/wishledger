@@ -7,7 +7,7 @@ apart=(unshare --user --map-root-user --net --mount --pid --fork --mount-proc)
 if [ "$1" != --inside ]; then
   program=$(realpath "$1")
   shift
-  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real
+  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard
   for tool in ip iptables nsenter unshare; do
     command -v $tool >/dev/null || { echo "跳过：没有 $tool"; exit 0; }
   done
@@ -17,7 +17,7 @@ if [ "$1" != --inside ]; then
   trap 'rm -r "$out"' EXIT
   # 互不相干，各在自己的网络里，同时跑
   for kind; do
-    { timeout 90 "${apart[@]}" "$0" --inside "$program" "$kind" >"$out/$kind" 2>&1; echo $? >"$out/$kind.code"; } &
+    { timeout 150 "${apart[@]}" "$0" --inside "$program" "$kind" >"$out/$kind" 2>&1; echo $? >"$out/$kind.code"; } &
   done
   wait
   failed=0
@@ -74,7 +74,7 @@ if [[ ! " ${home[*]} " == *" $kind "* ]]; then
     at "$router" sh -c 'echo 1 > /proc/sys/net/ipv4/ip_forward'
     # 有的路由器每连一个地方换一个端口，打不了洞
     each=
-    [[ $router == router-b && $kind =~ ^(hard|removed|flood)$ ]] && each=--random-fully
+    [[ $router == router-b && $kind =~ ^(hard|removed|flood|realhard)$ ]] && each=--random-fully
     at "$router" iptables -t nat -A POSTROUTING -o wan -j MASQUERADE $each
     for chain in INPUT FORWARD; do
       at "$router" iptables -A $chain -i wan -m conntrack --ctstate NEW,INVALID -j DROP
@@ -100,7 +100,7 @@ if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   at vps iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   for p in $protocols; do at vps iptables -A INPUT -p "$p" --dport 7443 -j ACCEPT; done
 fi
-if [[ ! " ${home[*]} apart real " == *" $kind "* ]]; then
+if [[ ! " ${home[*]} apart real realhard " == *" $kind "* ]]; then
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
@@ -121,16 +121,20 @@ used() {
   echo "$1：中转占 $((kb / 1024)) MB 内存，用了 $((ticks * 1000 / $(getconf CLK_TCK))) 毫秒 CPU"
 }
 
-if [ "$kind" = real ]; then
+if [[ $kind == real* ]]; then
   # 三台真的常驻进程：打开帮忙连接，各自和它配对，那两台再互相配对
   here=$(dirname "$0")
   on() { local d=$1; shift; "$program" --home "$log/$d/home" --data-dir "$log/$d/data" "$@"; }
+  begin() { at "$1" "$program" --home "$log/$1/home" --data-dir "$log/$1/data" serve >"$log/$1.log" 2>&1 & }
+  # 它没开始以前不能问：自己去开数据目录的话，它就开不了了
+  began() { for _ in $(seq 200); do grep -q 已启动 "$log/$1.log" && break; sleep 0.1; done; }
   for d in vps phone computer; do
     mkdir -p "$log/$d/home"
-    at $d "$program" --home "$log/$d/home" --data-dir "$log/$d/data" serve >"$log/$d.log" 2>&1 &
+    begin $d
+    [ $d = vps ] && vps=$!
   done
   for d in vps phone computer; do
-    for _ in $(seq 200); do on $d apps >/dev/null 2>&1 && break; sleep 0.1; done
+    began $d
     on $d devices name $d >/dev/null || { cat "$log/$d.log"; exit 1; }
   done
   seen() { echo "$1"; [[ $1 == *$2* ]] || { echo "没有看到：$2"; tail "$log"/*.log; exit 1; }; }
@@ -138,7 +142,7 @@ if [ "$kind" = real ]; then
   until_seen() {
     local d=$1 want=$2 said
     shift 2
-    for _ in $(seq 40); do said=$(on "$d" "$@" 2>&1); [[ $said =~ $want ]] && break; sleep 0.5; done
+    for _ in $(seq 80); do said=$(on "$d" "$@" 2>&1); [[ $said =~ $want ]] && break; sleep 0.5; done
     echo "-- $d: $*"
     echo "$said"
     [[ $said =~ $want ]] || { echo "没有看到：$want"; tail "$log"/*.log; exit 1; }
@@ -150,6 +154,23 @@ if [ "$kind" = real ]; then
   until_seen vps '连着 2 台' relay status
   python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone || exit 1
   up='"relayed": ?false'
+  if [ "$kind" = realhard ]; then
+    # 打不了洞，一直中转；帮忙的那台重新启动以后，两台自己又连上
+    through='"relayed": ?true'
+    until_seen phone "$through" --json devices
+    until_seen vps '今天 [1-9]' relay status
+    echo '-- 重新启动帮忙的那台'
+    kill $vps; wait $vps 2>/dev/null
+    until_seen phone '"is": ?"down"' --json devices
+    begin vps; began vps
+    until_seen vps '连着 2 台' relay status
+    until_seen phone "$through" --json devices
+    # 移除的马上断开
+    on vps devices remove phone
+    until_seen vps '连着 1 台' relay status
+    until_seen phone '"is": ?"(down|refused)".*"is": ?"(down|refused)"' --json devices
+    exit 0
+  fi
   until_seen phone "$up.*$up" --json devices
   until_seen vps '连得到 TCP 7443.*连得到 UDP 7443' relay on --address 44.0.113.10
   until_seen phone "$up.*$up" --json devices
