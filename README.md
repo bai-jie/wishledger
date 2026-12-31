@@ -228,6 +228,19 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
 
+### 在 VPS 上帮其他设备互相连接
+
+设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙（[docs/devices.md](docs/devices.md)）。只用到 `wishledger` 这一个程序，不用管理员：
+
+```sh
+wishledger autostart on            # 常驻进程由 systemd 启动
+loginctl enable-linger             # 退出登录以后也接着运行
+wishledger relay on --address <公网 IP 或域名>
+# 在云服务商的网页上（安全组、防火墙规则）放行 7443 端口，TCP 和 UDP 都要
+wishledger devices pair            # 每台设备配对一次，都选“我的设备”
+wishledger relay status            # 连着几台、转了多少
+```
+
 ### 安装（Mac）
 
 要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或下载试用版（只有 Apple 芯片的，Intel 的要自己编译）：

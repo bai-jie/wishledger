@@ -1,4 +1,4 @@
-"""让两个正在运行的常驻进程配对：pair.py <一台的目录> <另一台的目录>，里面各有 home/ 和 data/。
+"""让两个正在运行的常驻进程配对：pair.py <一台的目录> <另一台的目录> [给前一台起的名字]，目录里各有 home/ 和 data/。
 后一台显示配对码、同意，给“能替它批准”。打印后一台的设备公钥。"""
 import json, os, socket, sys, threading, time
 
@@ -18,9 +18,9 @@ def ask(at, **command):
     return answer["ok"]["data"]
 
 
-one, other = sys.argv[1:]
+one, other, name = (*sys.argv[1:], "笔记本")[:3]
 code = ask(other, command="start_pairing")["code"]
-joining = threading.Thread(target=ask, args=(one,), kwargs={"command": "join_device", "code": code, "mine": True})
+joining = threading.Thread(target=ask, daemon=True, args=(one,), kwargs={"command": "join_device", "code": code, "mine": True})
 joining.start()
 for _ in range(300):
     now = ask(other, command="pairing")
@@ -29,6 +29,6 @@ for _ in range(300):
     time.sleep(0.1)
 else:
     sys.exit(f"没有等到来配对的：{now}")
-ask(other, command="accept_pairing", device=now["guest"]["key"], name="笔记本", mine=True, rights="approve")
+ask(other, command="accept_pairing", device=now["guest"]["key"], name=name, mine=True, rights="approve")
 joining.join()
 print(ask(one, command="devices")["devices"][0]["key"])

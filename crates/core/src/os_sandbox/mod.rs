@@ -7,6 +7,8 @@
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod inherited;
 #[cfg(target_os = "linux")]
+pub(crate) mod landlock;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 pub(crate) mod seccomp;

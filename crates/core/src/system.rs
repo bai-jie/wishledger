@@ -1011,6 +1011,11 @@ impl System {
                 c.accept_pairing(device, name, mine, rights)?;
                 Response::Devices(Box::new(c.devices_info()?))
             }
+            Command::HelpOthers { address, port } => {
+                Response::Helping(Box::new(c.help_others(&address, port)?))
+            }
+            Command::StopHelping {} => Response::Helping(Box::new(c.stop_helping()?)),
+            Command::HelpingNow {} => Response::Helping(Box::new(c.helping_now()?)),
             Command::StopPairing {} => {
                 c.stop_pairing();
                 Response::Pairing(Box::new(c.pairing_now()?))

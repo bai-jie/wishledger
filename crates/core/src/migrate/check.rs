@@ -187,6 +187,7 @@ impl Before {
         approver::rules_in(tx).map_err(|e| unreadable("rules", e))?;
         devices_in(tx).map_err(|e| unreadable("devices", e))?;
         each::<Address>(tx, "device_links", "address")?;
+        each::<linking::Offer>(tx, "device_helps", "offer")?;
         each::<DeviceRights>(tx, "device_links", "gives")?;
         each::<Package>(tx, "versions", "package")?;
         each::<Plan>(tx, "plans", "body")?;
@@ -209,6 +210,7 @@ impl Before {
         one::<String>(tx, linking::NAME)?;
         one::<bool>(tx, linking::OFF)?;
         one::<u16>(tx, linking::PORT)?;
+        one::<linking::HelpingAt>(tx, linking::HELPING)?;
         one::<contents::Retention>(tx, contents::RETENTION)?;
         one::<BTreeSet<String>>(tx, contents::RECORD_INPUT)?;
         one::<looks::State>(tx, looks::NOW)?;

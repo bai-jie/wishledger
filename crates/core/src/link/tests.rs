@@ -5,6 +5,7 @@ mod control;
 /// 网络进程崩了怎么办，关起来以后还能做什么。
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod process;
+mod relay;
 
 use std::{
     io::{Read, Write},

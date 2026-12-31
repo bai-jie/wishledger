@@ -11,7 +11,7 @@ use std::{
 };
 
 use crate::link::{
-    confine::confine,
+    confine::{For, confine},
     control::NetworkSeed,
     network::Network,
     process::{Process, Setup},
@@ -33,7 +33,7 @@ echo "$start" >> "$here/log"
     fs::write(&program, text).unwrap();
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
     let mut s = Setup::new(program.into(), NetworkSeed::random().unwrap());
-    s.waits = [20, 100, 300].map(Duration::from_millis).into();
+    s.keep.waits = [20, 100, 300].map(Duration::from_millis).into();
     s
 }
 
@@ -106,13 +106,13 @@ fn what_it_says_is_not_trusted() {
     ] {
         let dir = tempfile::tempdir().unwrap();
         let mut s = setup(dir.path(), script);
-        (s.waits, s.ready) = (vec![], Duration::from_secs(2));
+        (s.keep.waits, s.keep.ready) = (vec![], Duration::from_secs(2));
         let p = Process::start(s);
         until(script, || p.address().is_err_and(|e| e.contains(want)));
         assert_eq!(starts(dir.path()).len(), 1);
     }
     let mut s = Setup::new("/nonexistent".into(), NetworkSeed::random().unwrap());
-    s.waits.clear();
+    s.keep.waits.clear();
     let e = Process::start(s).address().unwrap_err();
     assert!(e.contains("启动不了"), "{e}");
 }
@@ -186,7 +186,8 @@ fn confined_to_the_network() {
     let (relayed, listening) = given.split_once(' ').unwrap();
     let relayed = relayed == "yes";
     let open = fs::File::open("/proc/self/status").unwrap();
-    confine(relayed).unwrap();
+    let ports: &[u16] = if relayed { &[7443] } else { &[] };
+    confine(For::Network(ports)).unwrap();
 
     let mut wrong = vec![];
     // SAFETY: 没有指针参数。要在开别的之前看，号码会重复用

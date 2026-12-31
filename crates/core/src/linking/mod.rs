@@ -5,8 +5,10 @@
 //!   只在这里开和关（[`Core::settle_links`]），别处每次现拿 [`System::links`](crate::System::links)，没有开就没有。
 //! - own.rs：这一台的私钥、名字；数据目录复制到了另一台机器上怎么办。
 //! - pairing.rs：配对。hello.rs：两台连上后互相说一遍自己。
+//! - helping.rs：这一台有公网地址时，帮别的设备找到对方、中转。
 
 mod hello;
+mod helping;
 mod own;
 mod pairing;
 #[cfg(test)]
@@ -40,6 +42,9 @@ use crate::{
     },
 };
 use hello::Front;
+use helping::Helping;
+pub(crate) use helping::{HELPING, Offer};
+pub use helping::{HelpingAt, HelpingNow};
 pub(crate) use own::NAME;
 use own::NoKeys;
 pub use own::machine;
@@ -152,6 +157,7 @@ pub(crate) struct Linking {
     changed: Condvar,
     /// 开、关一次一个，做完再看一遍该不该开
     switching: Mutex<()>,
+    helping: Helping,
 }
 
 #[derive(Default)]
@@ -229,6 +235,7 @@ impl Core {
             s.on.take()
         };
         self.linking.changed.notify_all();
+        self.stop_helping_now();
         if let Some(on) = on {
             on.network.stop();
         }
@@ -277,11 +284,11 @@ impl Core {
         if !self.links_switched_on()? {
             return Ok(Want::No);
         }
-        let any = !self.devices()?.is_empty();
+        let (any, helps) = (!self.devices()?.is_empty(), self.helps()?);
         let s = self.linking.state();
         Ok(match () {
             () if s.answers.is_none() => Want::No,
-            () if s.pairing.is_on() || any && !s.asleep => Want::Yes,
+            () if s.pairing.is_on() || helps || any && !s.asleep => Want::Yes,
             // 刚谈完：最后一句“不同意”要送得到
             () => {
                 let ended = s.pairing.ended_for().map(|t| LINGER.saturating_sub(t));
@@ -305,6 +312,12 @@ impl Core {
     fn settle_now(&self) {
         let _one = (self.linking.switching.lock()).unwrap_or_else(PoisonError::into_inner);
         loop {
+            let pairing = self.linking.state().pairing.is_on();
+            if self.linking.helping.due(pairing) {
+                let on = self.linking.state().on.take();
+                on.iter().for_each(|on| on.network.stop());
+                self.linking.helping.reopened();
+            }
             let on = self.linking.state().on.is_some();
             let done = match (self.links_wanted(), on) {
                 (Ok(Want::Yes), false) => self.open_links(),
@@ -315,9 +328,14 @@ impl Core {
                 (Ok(Want::No), true) => {
                     let on = self.linking.state().on.take();
                     on.iter().for_each(|on| on.network.stop());
+                    self.stop_helping_now();
                     Ok(())
                 }
-                (Ok(_), _) => return,
+                // 正在配对时才让陌生人连进来
+                (Ok(_), _) => match self.relist() {
+                    Ok(()) => return,
+                    Err(e) => Err(e.to_string()),
+                },
                 (Err(e), _) => Err(e.to_string()),
             };
             if let Err(why) = done {
@@ -367,10 +385,11 @@ impl Core {
     /// 真的网络，在单独的进程里。只在这一处启动。
     fn start_network(&self, seed: NetworkSeed, port: u16) -> Result<Arc<dyn Network>, String> {
         let helper = self.options.helper.clone().ok_or("找不到自己的程序")?;
-        let setup = Setup {
+        let mut setup = Setup {
             port,
             ..Setup::new(helper, seed)
         };
+        (self.set_up_helping(&mut setup)).map_err(|e| format!("账本出错：{e}"))?;
         Ok(Arc::new(Process::start(setup)))
     }
 
@@ -403,8 +422,11 @@ impl Core {
             let port = s.on.as_ref().and_then(|on| on.network.port());
             let port = port.filter(|p| s.port != Some(*p));
             s.port = port.or(s.port);
-            (over || again, port)
+            let changed = self.linking.helping.due(s.pairing.is_on());
+            (over || again || changed, port)
         };
+        self.retry_helping();
+        self.note_traffic(false)?;
         if settle {
             self.linking.changed.notify_all();
             self.settle_links();
@@ -465,7 +487,7 @@ impl Core {
         if let (Some(at), Some(links)) = (now, self.links()) {
             links.at(*device, at);
         }
-        Ok(())
+        self.relist()
     }
 
     /// “我的设备”那一页。看的时候顺便在后台问候各台，下一次来看就知道在不在线。
@@ -514,6 +536,7 @@ impl Core {
             links.forget(device);
             self.linking.state().removed = Some(Instant::now());
         }
+        self.forget_offer(device)?;
         self.settle_links();
         Ok(())
     }

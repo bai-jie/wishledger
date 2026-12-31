@@ -13,7 +13,7 @@ use wishledger_core::{
     devices::{Device, DeviceRights, OnDevice},
     examples::ExampleResult,
     failure::Failure,
-    linking::{DeviceNow, DevicesInfo, IdentityNow, LinkState},
+    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, LinkState},
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
@@ -408,6 +408,39 @@ fn operation(o: &Operation) -> String {
 fn on_device(d: &OnDevice) -> String {
     let gone = if d.removed { "（已移除）" } else { "" };
     format!("“{}”{gone}上", esc(&d.name))
+}
+
+fn helping(h: &HelpingNow) -> String {
+    let Some(at) = &h.at else {
+        return "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into();
+    };
+    let mut out = format!(
+        "帮忙连接打开了：{} 端口 {}（TCP 和 UDP）",
+        esc(&at.address),
+        at.port
+    );
+    match &h.trouble {
+        Some(why) => {
+            let _ = write!(out, "\n现在用不了：{}", esc(why));
+        }
+        None if h.running => {
+            let _ = match &h.connected[..] {
+                [] => write!(out, "\n现在没有设备连着"),
+                all => write!(out, "\n现在连着 {} 台：{}", all.len(), esc(&all.join("、"))),
+            };
+        }
+        None => out += "\nwishledger 要一直开着才能帮忙：运行 wishledger serve",
+    }
+    let _ = write!(
+        out,
+        "\n中转了：今天 {}，最近 30 天 {}",
+        contents::size(h.today),
+        contents::size(h.month)
+    );
+    for line in &h.checked {
+        let _ = write!(out, "\n{}", esc(line));
+    }
+    out
 }
 
 fn devices(i: &DevicesInfo) -> String {
@@ -1820,6 +1853,7 @@ pub fn response(r: &Response) -> String {
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Devices(i) => devices(i),
         Response::Pairing(_) => "好了".into(),
+        Response::Helping(h) => helping(h),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

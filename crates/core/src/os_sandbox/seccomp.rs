@@ -123,13 +123,19 @@ const PURE: &[libc::c_long] = &[
     libc::SYS_exit_group,
 ];
 
-/// 网络进程（link/）另外能用的：收发、等待、管理自己的线程。
+/// 网络进程（link/）比中转多的：自己开 socket，一次收发好几个 UDP 包。
 const NETWORK: &[libc::c_long] = &[
+    libc::SYS_bind,
+    libc::SYS_connect,
+    libc::SYS_sendmmsg,
+    libc::SYS_recvmmsg,
+];
+
+/// 网络进程和中转另外能用的：收发、等待、管理自己的线程。
+const SERVE: &[libc::c_long] = &[
     libc::SYS_readv,
     libc::SYS_writev,
     libc::SYS_close,
-    libc::SYS_bind,
-    libc::SYS_connect,
     libc::SYS_getsockname,
     libc::SYS_getpeername,
     libc::SYS_getsockopt,
@@ -138,8 +144,6 @@ const NETWORK: &[libc::c_long] = &[
     libc::SYS_recvfrom,
     libc::SYS_sendmsg,
     libc::SYS_recvmsg,
-    libc::SYS_sendmmsg,
-    libc::SYS_recvmmsg,
     libc::SYS_shutdown,
     libc::SYS_epoll_create1,
     libc::SYS_epoll_ctl,
@@ -216,8 +220,9 @@ pub(crate) fn seccomp_pure_compute() -> Result<()> {
     only(pure(&[]))
 }
 
-fn network(tcp: bool) -> Vec<libc::sock_filter> {
-    let mut f = pure(NETWORK);
+/// 收发已经有的 socket、开自己的线程，再加上 `more`。不能开新的 socket。
+fn serve(more: &[libc::c_long]) -> Vec<libc::sock_filter> {
+    let mut f = pure(&[SERVE, more].concat());
     // 开自己的线程可以，开进程不行。clone3 的参数在内存里，过滤器看不到，说没有它，系统库就改用 clone
     when(
         &mut f,
@@ -258,6 +263,11 @@ fn network(tcp: bool) -> Vec<libc::sock_filter> {
         ALLOW,
     ];
     when(&mut f, libc::SYS_socketpair, &then);
+    f
+}
+
+fn network(tcp: bool) -> Vec<libc::sock_filter> {
+    let mut f = serve(NETWORK);
     // UDP；要中转时加上 TCP；还有问网卡、地址、路由用的那种 netlink。别的协议不行，内核会为它们加载少有人用的模块
     let stream = if tcp {
         libc::SOCK_STREAM
@@ -290,4 +300,10 @@ fn network(tcp: bool) -> Vec<libc::sock_filter> {
 /// Unix socket。`tcp`：能不能开 TCP，不用中转时不需要。
 pub(crate) fn seccomp_network(tcp: bool) -> Result<()> {
     only(network(tcp))
+}
+
+/// 本进程从此只能从已经在听的 socket 接人、收发已打开的 fd：不能开新的 socket，也就不能连到别处去。
+#[cfg(not(target_os = "android"))]
+pub(crate) fn seccomp_relay() -> Result<()> {
+    only(serve(&[libc::SYS_accept4]))
 }
