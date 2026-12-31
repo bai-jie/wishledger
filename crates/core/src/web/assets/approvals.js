@@ -193,7 +193,7 @@ export function card(p, apps, home, rearm, answered) {
         } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
-      if (way.always) more = "，以后都允许；可以在它的权限里改回";
+      if (way.always) more = from ? "，以后这样请求来的都允许；可以在它的权限里收回" : "，以后都允许；可以在它的权限里改回";
       if (optional === "give") more = "，以后你操作时它都有这个权限；可以在它的权限里收回";
       finish(allow ? `你批准了${more}` : optional === "refuse" ? "你没有给它，以后不会再问；可以在它的权限里改" : "你拒绝了");
       answered?.(allow);
@@ -388,31 +388,33 @@ function fillingCard(p, apps, rearm, answered) {
   };
 }
 
-/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。 */
+/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。
+ * 别的应用请求它提交的，“以后都允许”只管这样请求来的。 */
 function howLong(p, from, changed) {
   const s = p.send;
   const form = terms(s.auto);
   // 上面已经说了的不重复
-  const notes = s.notes.filter((x) => !x.startsWith("以后它往这里提交"));
+  const notes = s.notes.filter((x) => !/^以后.*往这里提交/s.test(x));
   const only = ["只管这个应用往 ", u(s.site), " 提交", from && ["，并且是", from(), "引起的"], "。"];
   const more = {
     run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
       h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
-    always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
-      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里改回“每次问我”。"),
+    always: () => h("div", { class: "risk" }, h("p", {}, "以后", from ? [from(), "请求它提交的"] : "它要提交的", "内容不会先给你看，发出去的收不回。"),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里",
+        from ? "收回。" : "改回“每次问我”。"),
       notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), form.element),
   };
-  const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
-  const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
+  const labels = { once: "批准", run: "批准，这次运行里都允许", always: from ? "批准，以后这样请求的都允许" : "批准，以后都允许" };
+  const words = { once: "只这一次", run: "这次运行里都允许", always: from ? ["以后", from(), "请求它的都允许"] : "以后都允许" };
   let way = "once";
   const box = h("div", { "aria-live": "polite" });
   const pick = (w) => h("label", { class: "check" }, h("input", {
     type: "radio", name: `how-long-${p.id}`, value: w, checked: w === way,
     onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
-  }), words[w]);
+  }), h("span", {}, words[w]));
   return {
     element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"),
-      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && "想改的话，选“以后都允许”。"), pick("once"), pick("run"), s.always && pick("always"), box),
+      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && `想改的话，选${from ? "下面最后一项" : "“以后都允许”"}。`), pick("once"), pick("run"), s.always && pick("always"), box),
     label: () => labels[way],
     value: () => {
       if (way === "run") return { whole_run: true };

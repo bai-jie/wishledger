@@ -73,6 +73,39 @@ export const told = (auto) => (auto.expired
     auto.until && ["到 ", time(auto.until), " 为止，之后每次问你"],
     auto.when && "只在你操作它时直接提交，它自己运行时先问你"].filter(Boolean));
 
+/** 由谁请求出来的，从最先引起的排起。 */
+export const requestedBy = ([first, ...via]) => ["“", u(first), "”", via.length > 0 && ["（经过", via.map((x, i) => [i > 0 && "、", "“", u(x), "”"]), "）"]];
+/** 批准时为别的应用选的“以后都允许”：改次数、期限；不写 `to` 是收回。 */
+export const setThrough = ({ app, of, by }, to) => run("set_through", { app, of, by, ...(to && { to }) });
+
+/** 这一条权限下面，为别的应用选过的“以后都允许”，一条一块。`id`：看的是哪个应用；`done`：改过以后。 */
+const forOthers = (e, id, done) => (e.through ?? []).map((t) => {
+  const what = () => (t.app === id ? [requestedBy(t.who), "请求它时，不问你就提交"]
+    : ["应", t.by.length === 1 ? "它" : requestedBy(t.who), "的请求，“", u(t.name), "”不问你就往 ", exact(t.sites.join("、")), " 提交"]);
+  const change = async () => {
+    const form = terms(t, false);
+    let to;
+    const yes = await confirm({
+      title: "自动提交到什么程度？", body: [h("p", {}, what(), "。"), form.element],
+      ok: "保存", ready: () => (to = form.value()) !== null,
+    });
+    if (!yes) return;
+    await setThrough(t, to);
+    await done();
+  };
+  const which = `${t.who.join("、")}请求${t.name}`;
+  const words = t.ended ? [["现在不算数了：", u(t.ended)]] : told(t);
+  return h("div", { class: "auto through" },
+    h("div", {}, h("p", {}, t.ended && "以前允许过：", what(), "。"), words.map((x, i) => h("p", { class: "hint" }, x,
+      !t.ended && i === 0 && `；已经 ${t.used} 次`, "。",
+      !t.ended && i === words.length - 1 && action("改次数、期限", change, { class: "link", "aria-label": `改次数、期限：${which}` })))),
+    action(t.ended ? "删除" : "收回", async () => {
+      await setThrough(t);
+      await done();
+      toast(t.ended ? "删掉了" : "收回了，以后每次问你");
+    }, { class: "link", "aria-label": `${t.ended ? "删除" : "收回"}：${which}` }));
+});
+
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e, active = false) {
   let how;
@@ -171,6 +204,7 @@ function rows(r, changed, active, items, then) {
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
       pick || (later ? null : tag(choices.allow)),
+      forOthers(e, r.app, async () => changed(await run("permissions", { app: r.app, active }), e.key)),
       old && compared(old, [e.scope ? exact(e.scope) : e.unset ? "设置还没有填" : "有这一条", ...(e.allows ?? []).map((x) => u(x))]));
   }));
 }

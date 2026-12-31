@@ -163,6 +163,32 @@ export async function act(_a: UiAction, context: Context) { await tell(context);
 export default async function main(_m: Message, context: Context) { return tell(context); }
 """,
 }
+# 自己什么也不提交，只应别的应用的请求提交；和请求它的
+SAY = {"contracts/note.say@1.json": json.dumps({
+    "id": "note.say@1", "title": "往网站发一句话", "reply": {},
+    "request": {"type": "object", "properties": {"text": {"type": "string", "title": "内容", "description": "要发的话"}}, "required": ["text"]},
+})}
+SAYER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "sayer", "version": 1, "name": "代发到网站", "triggers": [],
+        "permissions": {"net.send": ["notes.example.com"]}, "provides": {"note.say@1": {"actor": "main"}},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if (m.kind !== "request") return;
+  await net.send({ url: "http://notes.example.com/say", method: "POST", json: { content: (m.args as any).text } });
+}
+""",
+}
+CALLER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "caller", "version": 1, "name": "每天一句", "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"note.say@1": True},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if ((m as any).source === "manual/main") await request("note.say@1", { text: "今天也要好好吃饭" });
+}
+""",
+}
 # 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
 JOTTER = {
     "manifest.json": json.dumps({
@@ -715,6 +741,7 @@ class Host:
         d = OUT / name
         d.mkdir()
         for f, text in files.items():
+            (d / f).parent.mkdir(exist_ok=True)
             (d / f).write_text(text)
         r = self.cli("install", str(d))
         assert r["code"] == 0, r
@@ -812,6 +839,11 @@ class Host:
 
     def webhook(self):
         self.install("webhook", WEBHOOK)
+
+    def sayer(self):
+        for name, files in [("sayer", SAYER), ("caller", CALLER)]:
+            self.install(name, files)
+            self.enable(name)
 
     def jotter(self):
         self.install("jotter", JOTTER)
