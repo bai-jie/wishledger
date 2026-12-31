@@ -1,0 +1,18 @@
+{
+  "id": "same-files",
+  "version": 1,
+  "name": "找重复文件",
+  "description": "在一个文件夹里找内容完全一样的文件，一组一组列出来，你勾哪些，就把哪些移到回收站",
+  "icon": "search",
+  "color": "indigo",
+  "settings": {
+    "folder": { "title": "在哪里找", "type": "folder", "required": true, "description": "里面的子文件夹也会看" }
+  },
+  "ui": { "actor": "main" },
+  "permissions": {
+    "fs.list": [{ "setting": "folder" }],
+    "fs.checksum": [{ "setting": "folder" }],
+    "fs.trash": [{ "setting": "folder" }],
+    "state": true
+  }
+}

@@ -579,6 +579,9 @@ impl World {
             ["fs.create", {"path": at(mark("req-new-path")), "content": mark("req-new") + &big("req-new-big")}],
             ["fs.append", {"path": at("append".into()), "content": mark("req-append")}],
             ["fs.replace", {"path": at("replace".into()), "content": mark("req-replace")}],
+            ["fs.copy", {"from": at("append".into()), "to": at(mark("req-copy"))}],
+            ["fs.checksum", {"path": at(mark("req-copy"))}],
+            ["fs.trash", {"path": at(mark("req-new-path"))}],
         ]);
         fs::write(dir.join("todo.txt"), todo.to_string()).unwrap();
         let folder = json!([{"setting": "folder"}]);
@@ -590,7 +593,7 @@ impl World {
             1,
             json!({"settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
                 "triggers": [{"event": "timer", "every": "30d", "actor": "main"}],
-                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder}}),
+                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder, "fs.copy": folder, "fs.checksum": folder, "fs.trash": folder}}),
             &actor(body),
         ));
         e.run(Command::SetSettings {
@@ -600,7 +603,8 @@ impl World {
         e.finish_pending("ww");
         let d = e.trigger("ww");
         assert_eq!(d.entry.error, None);
-        assert_eq!(d.operations.len(), 4);
+        assert_eq!(d.operations.len(), 7);
+        assert!(d.operations.iter().all(|o| o.error.is_none()), "{d:?}");
     }
 
     /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。

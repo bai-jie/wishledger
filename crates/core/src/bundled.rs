@@ -23,14 +23,17 @@ const SHELVES: &[(&str, &[&str])] = &[
         &["todo", "expense", "habits", "focus", "quick-notes", "board"],
     ),
     (
-        "网页和文件",
+        "文件和电脑",
         &[
             "tidy-downloads",
-            "page-watch",
-            "page-digest",
-            "notes-digest",
-            "word-digest",
+            "folder-backup",
+            "same-files",
+            "this-machine",
         ],
+    ),
+    (
+        "网页和文档",
+        &["page-watch", "page-digest", "notes-digest", "word-digest"],
     ),
     ("聊天和游戏", &["chat", "breakout"]),
     (
@@ -147,6 +150,9 @@ pub(crate) fn read(phone: bool) -> Vec<Package> {
     [
         app!("tidy-downloads"),
         app!("chat"),
+        app!("folder-backup"),
+        app!("same-files"),
+        app!("this-machine"),
         app!("page-watch"),
         app!("page-digest"),
         app!("expense"),
