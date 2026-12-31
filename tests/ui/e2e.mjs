@@ -3722,7 +3722,13 @@ async function album() {
   // 弹出的里面再看大图，Esc 一次只关一层
   await click("一张竖的", ".app-ui");
   await until("弹出的图", () => page.$eval(".ui-sheet .ui-image .ui-pic", (e) => e.dataset.state === "ready"));
-  await page.click(".ui-sheet .ui-image .ui-look");
+  // 按在边上、慢慢松手也算：它按下时会缩小一点
+  await sleep(300);
+  const wide = await (await page.$(".ui-sheet .ui-image .ui-look")).boundingBox();
+  await page.mouse.move(wide.x + 2, wide.y + wide.height / 2);
+  await page.mouse.down();
+  await sleep(200);
+  await page.mouse.up();
   await until("大图", () => page.$(".ui-viewer"));
   await page.keyboard.press("Escape");
   await until("关了大图，弹出的还在", () => page.evaluate(() => !document.querySelector(".ui-viewer") && !!document.querySelector(".ui-sheet")));

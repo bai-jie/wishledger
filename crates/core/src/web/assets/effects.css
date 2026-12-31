@@ -253,7 +253,9 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
     & :is(body:not([data-feel="morph"], [data-feel="glow"]), .guard, dialog) {
       & button:not(.link, .approve, .reject, .danger, .row, .entry-head, .ui-hit, .fold, .about, .back, .ui-look):active:not(:disabled)::after,
       & .button:active:not(:disabled)::after, & .app-card:active::after, & .app-icons a:active::after,
-      & :is(button:not(.link, .approve, .reject, .danger, .fold, .about, .back, .ui-look), .button, .app-card, .app-icons a)[data-press=""]::after { content: ""; position: absolute; z-index: -1; inset: -1.82%; }
+      & :is(button:not(.link, .approve, .reject, .danger, .fold, .about, .back, .ui-look), .button, .app-card, .app-icons a)[data-press=""]::after,
+      /* 图片的 ::after 画着边 */
+      & button.ui-look:active:not(:disabled)::before, & button.ui-look[data-press=""]::before { content: ""; position: absolute; z-index: -1; inset: -1.82%; }
     }
     & #nav a:active::after, & #nav a[data-press=""]::after { content: ""; position: absolute; z-index: -1; inset: -1.82%; }
   }
