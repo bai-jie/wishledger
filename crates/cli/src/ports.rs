@@ -4,6 +4,7 @@ use clap::Subcommand;
 use wishledger_core::{
     Command, Response,
     devices::DeviceKey,
+    linking::LinkState,
     ports::{DevicePorts, PortEntry, PortSpec, PortsInfo, RemotePort},
 };
 
@@ -55,9 +56,15 @@ fn remote(c: &Client, device: DeviceKey, name: &str) -> Result<RemotePort, Strin
     let mut d = d.ok_or(UNEXPECTED)?;
     match d.ports.iter().position(|p| p.name == name || p.id == name) {
         Some(i) => Ok(d.ports.remove(i)),
-        None => Err(match d.trouble {
-            Some(why) => crate::show::esc(&why),
-            None => "那台设备没有给你用这一条。要在它上面加：wishledger ports add".into(),
+        // 没连着时看到的是以前的单子
+        None => Err(match (d.trouble, d.state) {
+            (Some(why), _) | (None, Some(LinkState::Down { why } | LinkState::Refused { why })) => {
+                crate::show::esc(&why)
+            }
+            (None, None | Some(LinkState::Connecting)) => "正在连接那台设备，过一会儿再试".into(),
+            (None, Some(LinkState::Up { .. })) => {
+                "那台设备没有给你用这一条。要在它上面加：wishledger ports add".into()
+            }
         }),
     }
 }

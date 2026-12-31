@@ -32,7 +32,7 @@ serve() {
   cat "$dir/$1/log"; exit 1
 }
 # 打开一条，只要地址
-open() { run laptop ports open 书房电脑 "$1" | sed -n 's/.*填 \([0-9.:]*\)；.*/\1/p' | tail -1; }
+open() { run laptop ports open 书房电脑 "$1" | sed -n "/^$1  /{n;s/.*填 \([^；]*\)；.*/\1/p}"; }
 
 ip link add wifi type bridge
 ip link set wifi up
@@ -92,16 +92,23 @@ for host in 127.0.0.1 ::1 192.168.1.3; do
   n=$((n + 1))
   run desk ports add "中转$n" 7443 --host $host --for 笔记本 >/dev/null
 done
+until run laptop ports | grep -q 中转3; do sleep 0.3; done
 run desk relay on --address 8.8.4.4 --port 7443 >/dev/null
 at desk python3 -Ic 'import socket; socket.create_connection(("127.0.0.1", 7443), 5)' # 真的在听
-for n in 1 2 3; do
-  if at laptop python3 -I "$here/ports.py" one "$(open "中转$n")" 2>/dev/null; then echo "连到了自己的中转（$n）"; exit 1; fi
+# 打开中转时它的网络会重新打开，刚开始可能连不上；要等到三条都明说不许，中间一次也不能通
+at_1=$(open 中转1) at_2=$(open 中转2) at_3=$(open 中转3)
+for _ in $(seq 60); do
+  for to in "$at_1" "$at_2" "$at_3"; do
+    if at laptop python3 -I "$here/ports.py" one "$to" 2>/dev/null; then echo "连到了自己的中转（$to）"; exit 1; fi
+  done
+  refused=$(run laptop ports | grep -c '不许连这个地址' || true)
+  [ "$refused" = 3 ] && break
+  sleep 0.5
 done
-refused=$(run laptop ports | grep -c '不许连这个地址')
 [ "$refused" = 3 ] || { echo "三条里只有 $refused 条说不许"; run laptop ports; exit 1; }
+echo 三条都不许
 run desk relay off >/dev/null
 at desk python3 -I "$here/ports.py" serve 7443 &
-sleep 1
-at laptop python3 -I "$here/ports.py" one "$(open 中转1)"
+at laptop python3 -I "$here/ports.py" again "$at_1"
 
 echo 全部通过
