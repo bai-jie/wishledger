@@ -520,7 +520,7 @@ const isPut = (i) => Object.hasOwn(PUTS, i.capability) && typeof i.args.from ===
   && i.preview.summary === `把 ${i.args.from} ${PUTS[i.capability][0]} ${i.args.to}` && !elsewhere(i);
 const isTrashed = (i) => i.capability === "fs.trash" && i.preview.summary === `把 ${i.args.path} 移到回收站` && !elsewhere(i);
 /** 能合在一起写的：放到文件夹里的、移到回收站的。别的应用代做的，要写明是谁，不合在一起。 */
-const together = (items, app) => {
+const grouped = (items, app) => {
   const own = items.filter((i) => i.app_id === app);
   return { puts: own.filter(isPut), trashed: own.filter(isTrashed) };
 };
@@ -570,7 +570,7 @@ const CLASH = /^fs\.(move|copy)：.* 已存在$/s;
 
 function plan(p, info, redraw) {
   const n = p.items.length;
-  const own = together(p.items, p.app);
+  const own = grouped(p.items, p.app);
   const others = p.items.filter((i) => !own.puts.includes(i) && !own.trashed.includes(i));
   const clash = p.problems.filter((x) => CLASH.test(x));
   const files = filing(p.app);
@@ -629,7 +629,7 @@ const firstLook = (app, v) => {
 };
 
 function executed(r, info, redraw) {
-  const own = together((r.items ?? []).filter((i) => r.done.includes(i.preview.summary)), info.app);
+  const own = grouped((r.items ?? []).filter((i) => r.done.includes(i.preview.summary)), info.app);
   const others = r.done.filter((x) => ![...own.puts, ...own.trashed].some((i) => i.preview.summary === x));
   return h("section", { class: "result", role: "status" },
     h("h2", {}, r.enabled ? (r.done.length ? "做完了，应用已启用" : "应用已启用") : "做完了，但应用没有启用"),

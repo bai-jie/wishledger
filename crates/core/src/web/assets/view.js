@@ -460,7 +460,7 @@ export async function show(root, { id, reload, shared }) {
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
   const files = filing(id);
-  fill(root, head, heard, body, foot, files.node, result);
+  fill(root, head, heard, files.node, body, foot, result);
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);
