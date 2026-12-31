@@ -3352,6 +3352,7 @@ async function appUi() {
     await page.mouse.move(b.x + 30, b.y + b.height / 2);
     await page.mouse.down();
     await page.mouse.move(b.x + 30 + by, b.y + b.height / 2, { steps: 6 });
+    await sleep(200); // 停一下再松手，不然是甩出去，近也收走
     await page.mouse.up();
   };
   await slide(30);
