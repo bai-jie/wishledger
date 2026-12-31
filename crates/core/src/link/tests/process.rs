@@ -139,10 +139,11 @@ while read -r _; do :; done"#
     });
     let taken = || taken.load(std::sync::atomic::Ordering::SeqCst);
     until("说完", || dir.path().join("said").exists());
-    until("接下几条", || taken() >= 32);
+    // 上层取走以前，一条要算两次：取得慢时不到 32 条就开始拒绝，但不会少于一半
+    until("接下几条", || taken() >= 16);
     // 之后也不会再接
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(taken(), 32);
+    assert!(taken() <= 32, "{}", taken());
     assert_eq!(starts(dir.path()).len(), 1);
 }
 

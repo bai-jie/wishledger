@@ -9951,7 +9951,227 @@
         "required": [
           "command"
         ],
-        "description": "认得的别的设备，见 devices.rs。配对以后才有"
+        "description": "“我的设备”：这一台叫什么，认得的别的设备各怎样，见 devices.rs、linking/"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "name_this_device"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "name"
+        ],
+        "description": "给这一台起个名字，配对时别的设备看到它"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_linking"
+          },
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "on"
+        ],
+        "description": "打开、关掉“和我的其他设备连接”"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "set_identity"
+          },
+          "new": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "command",
+          "new"
+        ],
+        "description": "数据是从另一台机器复制来的，或这一台的私钥打不开了。\n`new`：换一份新的，都要重新配对；否则接着用，原来那台不再用了"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "start_pairing"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "显示一个配对码，等另一台来扫"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "join_device"
+          },
+          "code": {
+            "type": "string",
+            "description": "密钥的值。`Debug` 不显示内容；写成 JSON 是为了交给常驻进程，记账前由\n`System::execute` 去掉。"
+          },
+          "mine": {
+            "type": "boolean",
+            "description": "是我的设备；否则是别人的"
+          }
+        },
+        "required": [
+          "command",
+          "code",
+          "mine"
+        ],
+        "description": "扫了、贴了另一台的配对码。那台上同意了才返回，可能要几分钟；进度用 `Pairing` 看"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "pairing"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "配对到哪一步了"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "accept_pairing"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "name": {
+            "type": "string"
+          },
+          "mine": {
+            "type": "boolean"
+          },
+          "rights": {
+            "oneOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "operate",
+                  "approve"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "none",
+                "description": "只知道有这台设备、在不在线"
+              }
+            ],
+            "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "name",
+          "mine",
+          "rights"
+        ],
+        "description": "同意和扫了码的那台配对。都是用户看过、选过的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "stop_pairing"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "停下配对，也就是不同意"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "help_others"
+          },
+          "address": {
+            "type": "string",
+            "description": "公网 IP 或域名"
+          },
+          "port": {
+            "type": "integer",
+            "format": "uint16",
+            "minimum": 0,
+            "maximum": 65535,
+            "description": "TCP 和 UDP 都用它"
+          }
+        },
+        "required": [
+          "command",
+          "address",
+          "port"
+        ],
+        "description": "打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "stop_helping"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "不再帮忙连接。已经直连着的不受影响"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "helping_now"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "帮忙连接现在怎样"
       },
       {
         "type": "object",
@@ -45853,75 +46073,611 @@
             "const": "devices"
           },
           "data": {
-            "type": "array",
-            "items": {
-              "description": "认得的一台设备。",
-              "type": "object",
-              "properties": {
-                "key": {
-                  "type": "string",
-                  "pattern": "^[0-9a-fA-F]{64}$"
-                },
-                "name": {
-                  "description": "用户确认过的名字",
-                  "type": "string"
-                },
-                "said": {
-                  "description": "它自己报的名字，不可信；去掉了看不见的字，太长的截短了",
-                  "type": "string"
-                },
-                "kind": {
-                  "description": "是什么设备。只用来显示。",
-                  "type": "string",
-                  "enum": [
-                    "phone",
-                    "computer",
-                    "server"
-                  ]
-                },
-                "mine": {
-                  "description": "我的设备；否则是别人的",
-                  "type": "boolean"
-                },
-                "rights": {
-                  "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。",
-                  "oneOf": [
-                    {
+            "description": "“我的设备”那一页要的。",
+            "type": "object",
+            "properties": {
+              "name": {
+                "description": "这一台叫什么，配对时别的设备看到它",
+                "type": "string"
+              },
+              "kind": {
+                "description": "是什么设备。只用来显示。",
+                "type": "string",
+                "enum": [
+                  "phone",
+                  "computer",
+                  "server"
+                ]
+              },
+              "on": {
+                "description": "总开关",
+                "type": "boolean"
+              },
+              "identity": {
+                "description": "这一台的私钥怎样了。有事时不连别的设备，等用户决定。",
+                "oneOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "fine"
+                    ]
+                  },
+                  {
+                    "description": "数据是从另一台机器复制来的：接着用，还是换新的",
+                    "type": "string",
+                    "const": "copied"
+                  },
+                  {
+                    "description": "打不开了，只能换新的",
+                    "type": "string",
+                    "const": "lost"
+                  }
+                ]
+              },
+              "trouble": {
+                "description": "网络现在为什么用不了；还没有用到时没有",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "devices": {
+                "type": "array",
+                "items": {
+                  "description": "一台认得的设备现在怎样。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "用户确认过的名字",
+                      "type": "string"
+                    },
+                    "said": {
+                      "description": "它自己报的名字，不可信；去掉了看不见的字，太长的截短了",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "是什么设备。只用来显示。",
                       "type": "string",
                       "enum": [
-                        "operate",
-                        "approve"
+                        "phone",
+                        "computer",
+                        "server"
                       ]
                     },
-                    {
-                      "description": "只知道有这台设备、在不在线",
-                      "type": "string",
-                      "const": "none"
+                    "mine": {
+                      "description": "我的设备；否则是别人的",
+                      "type": "boolean"
+                    },
+                    "rights": {
+                      "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "operate",
+                            "approve"
+                          ]
+                        },
+                        {
+                          "description": "只知道有这台设备、在不在线",
+                          "type": "string",
+                          "const": "none"
+                        }
+                      ]
+                    },
+                    "paired": {
+                      "description": "什么时候配对的（毫秒时间戳）",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "seen": {
+                      "description": "最后一次在线",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "gives": {
+                      "description": "它让这一台做什么；它还没有说过时没有",
+                      "anyOf": [
+                        {
+                          "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。",
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "operate",
+                                "approve"
+                              ]
+                            },
+                            {
+                              "description": "只知道有这台设备、在不在线",
+                              "type": "string",
+                              "const": "none"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "state": {
+                      "description": "互联没有开着时没有",
+                      "anyOf": [
+                        {
+                          "description": "和一台设备连着没有。",
+                          "oneOf": [
+                            {
+                              "description": "第一次连，还没有结果",
+                              "type": "object",
+                              "properties": {
+                                "is": {
+                                  "type": "string",
+                                  "const": "connecting"
+                                }
+                              },
+                              "required": [
+                                "is"
+                              ]
+                            },
+                            {
+                              "description": "`relayed`：经中转；还不知道怎么连着的时候没有",
+                              "type": "object",
+                              "properties": {
+                                "is": {
+                                  "type": "string",
+                                  "const": "up"
+                                },
+                                "relayed": {
+                                  "type": [
+                                    "boolean",
+                                    "null"
+                                  ]
+                                },
+                                "round_trip": {
+                                  "description": "来回多少毫秒",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "uint64",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "is"
+                              ]
+                            },
+                            {
+                              "description": "连不上、断开了，会接着试",
+                              "type": "object",
+                              "properties": {
+                                "is": {
+                                  "type": "string",
+                                  "const": "down"
+                                },
+                                "why": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "is",
+                                "why"
+                              ]
+                            },
+                            {
+                              "description": "找到了，但它不接：不认得这一台了，或版本太旧",
+                              "type": "object",
+                              "properties": {
+                                "is": {
+                                  "type": "string",
+                                  "const": "refused"
+                                },
+                                "why": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "is",
+                                "why"
+                              ]
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "said",
+                    "kind",
+                    "mine",
+                    "rights",
+                    "paired",
+                    "seen"
                   ]
+                }
+              }
+            },
+            "required": [
+              "name",
+              "kind",
+              "on",
+              "identity",
+              "devices"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "pairing"
+          },
+          "data": {
+            "description": "配对到哪一步了，给界面看。",
+            "oneOf": [
+              {
+                "description": "没有在配对。`why`：上一次为什么停了；配好了的、用户自己停的没有",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "idle"
+                  },
+                  "why": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
                 },
-                "paired": {
-                  "description": "什么时候配对的（毫秒时间戳）",
-                  "type": "integer",
-                  "format": "int64"
+                "required": [
+                  "is"
+                ]
+              },
+              {
+                "description": "正在打开网络",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "opening"
+                  }
                 },
-                "seen": {
-                  "description": "最后一次在线",
-                  "type": "integer",
-                  "format": "int64"
+                "required": [
+                  "is"
+                ]
+              },
+              {
+                "description": "显示着配对码，等另一台来扫",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "showing"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "qr": {
+                    "description": "黑白的格子，不含四边的留白。",
+                    "type": "object",
+                    "properties": {
+                      "size": {
+                        "description": "一边几格",
+                        "type": "integer",
+                        "format": "uint",
+                        "minimum": 0
+                      },
+                      "cells": {
+                        "description": "从左到右、从上到下，1 是黑的，0 是白的",
+                        "type": "string"
+                      }
+                    },
+                    "additionalProperties": false,
+                    "required": [
+                      "size",
+                      "cells"
+                    ]
+                  },
+                  "seconds": {
+                    "description": "还有多少秒失效",
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "is",
+                  "code",
+                  "qr",
+                  "seconds"
+                ]
+              },
+              {
+                "description": "有一台扫了码，等用户答复",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "asking"
+                  },
+                  "guest": {
+                    "description": "扫了码、等用户同意的一台。",
+                    "type": "object",
+                    "properties": {
+                      "key": {
+                        "type": "string",
+                        "pattern": "^[0-9a-fA-F]{64}$"
+                      },
+                      "name": {
+                        "description": "先填上的名字，用户可以改",
+                        "type": "string"
+                      },
+                      "said": {
+                        "description": "它自己报的名字，不可信；去掉了看不见的字",
+                        "type": "string"
+                      },
+                      "kind": {
+                        "description": "是什么设备。只用来显示。",
+                        "type": "string",
+                        "enum": [
+                          "phone",
+                          "computer",
+                          "server"
+                        ]
+                      },
+                      "number": {
+                        "description": "核对数字，那台上显示的应当一样",
+                        "type": "string"
+                      },
+                      "here": {
+                        "description": "还连着；否则断开了，可能会再来",
+                        "type": "boolean"
+                      },
+                      "others": {
+                        "description": "另外还有别的设备拿着同一个口令来过：配对码可能被别人看到了",
+                        "type": "boolean"
+                      },
+                      "known": {
+                        "description": "已经认得的，现在记的样子",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string",
+                            "pattern": "^[0-9a-fA-F]{64}$"
+                          },
+                          "name": {
+                            "description": "用户确认过的名字",
+                            "type": "string"
+                          },
+                          "said": {
+                            "description": "它自己报的名字，不可信；去掉了看不见的字，太长的截短了",
+                            "type": "string"
+                          },
+                          "kind": {
+                            "description": "是什么设备。只用来显示。",
+                            "type": "string",
+                            "enum": [
+                              "phone",
+                              "computer",
+                              "server"
+                            ]
+                          },
+                          "mine": {
+                            "description": "我的设备；否则是别人的",
+                            "type": "boolean"
+                          },
+                          "rights": {
+                            "description": "在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。",
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "operate",
+                                  "approve"
+                                ]
+                              },
+                              {
+                                "description": "只知道有这台设备、在不在线",
+                                "type": "string",
+                                "const": "none"
+                              }
+                            ]
+                          },
+                          "paired": {
+                            "description": "什么时候配对的（毫秒时间戳）",
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "seen": {
+                            "description": "最后一次在线",
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "required": [
+                          "key",
+                          "name",
+                          "said",
+                          "kind",
+                          "mine",
+                          "rights",
+                          "paired",
+                          "seen"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "key",
+                      "name",
+                      "said",
+                      "kind",
+                      "number",
+                      "here",
+                      "others"
+                    ]
+                  },
+                  "seconds": {
+                    "type": "integer",
+                    "format": "uint64",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "is",
+                  "guest",
+                  "seconds"
+                ]
+              },
+              {
+                "description": "扫了码，正在找那台",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "joining"
+                  }
+                },
+                "required": [
+                  "is"
+                ]
+              },
+              {
+                "description": "找到了，等那边的用户同意",
+                "type": "object",
+                "properties": {
+                  "is": {
+                    "type": "string",
+                    "const": "waiting"
+                  },
+                  "name": {
+                    "description": "它自己报的名字",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "是什么设备。只用来显示。",
+                    "type": "string",
+                    "enum": [
+                      "phone",
+                      "computer",
+                      "server"
+                    ]
+                  },
+                  "number": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "is",
+                  "name",
+                  "kind",
+                  "number"
+                ]
+              }
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "helping"
+          },
+          "data": {
+            "description": "帮忙连接现在怎样。",
+            "type": "object",
+            "properties": {
+              "at": {
+                "description": "没有打开就没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "address": {
+                    "description": "从外面看，这一台在哪里：公网 IP 或域名",
+                    "type": "string"
+                  },
+                  "port": {
+                    "description": "TCP 和 UDP 是同一个数字",
+                    "type": "integer",
+                    "format": "uint16",
+                    "minimum": 0,
+                    "maximum": 65535
+                  }
+                },
+                "required": [
+                  "address",
+                  "port"
+                ]
+              },
+              "running": {
+                "description": "真的开着；常驻进程没有在跑时没有",
+                "type": "boolean"
+              },
+              "trouble": {
+                "description": "为什么用不了",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "connected": {
+                "description": "经中转连着这一台的设备叫什么",
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               },
-              "required": [
-                "key",
-                "name",
-                "said",
-                "kind",
-                "mine",
-                "rights",
-                "paired",
-                "seen"
-              ]
-            }
+              "today": {
+                "description": "今天、最近 30 天转了多少字节",
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "month": {
+                "type": "integer",
+                "format": "uint64",
+                "minimum": 0
+              },
+              "checked": {
+                "description": "刚打开时检查出来的，给用户看",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "running",
+              "connected",
+              "today",
+              "month"
+            ]
           }
         },
         "required": [
