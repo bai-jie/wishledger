@@ -17,7 +17,7 @@ use crate::{
     notices::{Do, Key, Notices},
     pages::{self, LOST, NO_ADDRESS, Place, State},
     received::{self, Got, Received},
-    server::{self, Asks, Line, News, Next, Notice, Restarts, Said, Server},
+    server::{self, Asks, Line, News, Next, Notice, Restarts, Said, Server, Stage, Upgrading},
     sys::{self, HAS_DOCK, ICON, LEAVE, PLACE, Shows},
     version,
 };
@@ -25,6 +25,8 @@ use crate::{
 pub enum Event {
     /// 第几次启动的常驻进程说的
     Server(u64, Said),
+    /// 那一次启动的在升级数据，过了一小会儿还没好
+    Slow(u64),
     /// 打开窗口；`page` 为空就留在原来那一页
     Open {
         page: Option<String>,
@@ -95,6 +97,12 @@ pub const WINDOW: &str = "main";
 const LOGGED_OUT: &str = "需要重新打开";
 /// 多久没有托盘才当真：桌面重新启动时会没有一会儿。
 const TRAY_GONE: Duration = Duration::from_secs(30);
+/// 升级数据多久还没好才换成说明：很快就好的，免得一闪。
+const SLOW: Duration = Duration::from_millis(500);
+/// 换成了说明就至少留这么久，看得清。
+const SEEN: Duration = Duration::from_secs(1);
+/// 说明淡出要多久，见 `own.css`。
+const FADE: Duration = Duration::from_millis(160);
 /// 换一个常驻进程前，最多等原来的多久；它还有运行要做完时，新的会接着等。
 const OLD: Duration = Duration::from_secs(2);
 /// 退出时最多等正在进行的运行多久；还没做完的由常驻进程自己做完再退出。
@@ -117,6 +125,7 @@ pub struct Shell {
     pub asks: Asks,
     /// 常驻进程在运行，但要了几次都没有给网址
     pub no_address: bool,
+    pub upgrade: Option<Upgrade>,
     pub place: Place,
     pub title: String,
     pub waiting: usize,
@@ -130,6 +139,13 @@ pub struct Shell {
     /// 窗口里是界面，加载好了
     pub ready: bool,
     pub received: Received,
+}
+
+/// 正在升级数据。
+pub struct Upgrade {
+    pub now: Upgrading,
+    /// 什么时候换成说明的
+    pub shown: Option<Instant>,
 }
 
 pub enum Status {
@@ -229,6 +245,7 @@ impl Shell {
         self.status = Status::Starting { own: true };
         self.asks = Asks::default();
         self.no_address = false;
+        self.upgrade = None;
         self.show_own(&State::Starting);
         let started = Server::start(&self.program, &self.args, move |s| {
             tell(Event::Server(turn, s));
@@ -244,6 +261,15 @@ impl Shell {
         match e {
             Event::Server(turn, s) if turn == self.turn => self.on_server(s),
             Event::Server(..) | Event::Quit => {}
+            Event::Slow(turn) => {
+                if turn == self.turn
+                    && let Some(mut u) = self.upgrade.take()
+                {
+                    self.show_own(&State::Upgrading(&u.now));
+                    u.shown = Some(Instant::now());
+                    self.upgrade = Some(u);
+                }
+            }
             Event::Open { page, token } => self.open(page, token),
             Event::Retry => {
                 if matches!(self.status, Status::Stopped { .. }) {
@@ -277,6 +303,10 @@ impl Shell {
                 self.title = t;
             }
             Event::Loaded(u) => {
+                // 加载的时候可能又到了下一步
+                if u.as_str() == pages::OWN {
+                    self.go_on();
+                }
                 let o = self.shared.origin();
                 if o.is_some_and(|o| u.origin().ascii_serialization() == o) {
                     let page = self.place.loaded();
@@ -327,17 +357,21 @@ impl Shell {
                 self.restarts.ready();
                 self.correct_autostart();
                 self.draw_tray();
+                self.upgrade = self.upgrade.take().filter(|u| u.shown.is_some());
                 // 启动时就关了窗口的，那时还不知道怎么说
                 if !self.visible() {
                     self.say_in_tray();
                 }
                 self.log_in();
             }
-            Said::Line(Line::Upgrading {}) => self.show_own(&State::Upgrading),
+            Said::Line(Line::Upgrading(now)) => self.on_upgrading(now),
             Said::Line(Line::Elsewhere) => self.status = Status::Starting { own: false },
             Said::Line(Line::Url(u)) => match pages::origin(&u) {
                 Some((url, origin)) => {
                     self.asks = Asks::default();
+                    if let Some(shown) = self.upgrade.take().and_then(|u| u.shown) {
+                        return self.leave_upgrade(shown, u);
+                    }
                     if std::mem::take(&mut self.no_address) {
                         self.draw_tray();
                     }
@@ -363,6 +397,48 @@ impl Shell {
             }
             Said::Ended(reason) => self.on_ended(&reason),
         }
+    }
+
+    fn on_upgrading(&mut self, now: Upgrading) {
+        match &mut self.upgrade {
+            Some(u) => {
+                u.now = now;
+                self.go_on();
+            }
+            None => {
+                self.upgrade = Some(Upgrade { now, shown: None });
+                let (tell, turn) = (self.tell.clone(), self.turn);
+                std::thread::spawn(move || {
+                    std::thread::sleep(SLOW);
+                    tell(Event::Slow(turn));
+                });
+            }
+        }
+    }
+
+    /// 说明开着时到了下一步。
+    fn go_on(&self) {
+        let Some(u) = self.upgrade.as_ref().filter(|u| u.shown.is_some()) else {
+            return;
+        };
+        *self.shared.page.lock().unwrap() = pages::page(&State::Upgrading(&u.now));
+        if let Some(w) = self.window() {
+            let _ = w.eval(pages::go_on(u.now.stage));
+        }
+    }
+
+    /// 可以换成界面了：说明留够时间，淡出，再去。
+    fn leave_upgrade(&self, shown: Instant, url: String) {
+        let left = SEEN.saturating_sub(shown.elapsed()).max(FADE);
+        let (tell, turn, w) = (self.tell.clone(), self.turn, self.window());
+        std::thread::spawn(move || {
+            std::thread::sleep(left - FADE);
+            if let Some(w) = w {
+                let _ = w.eval(pages::LEAVE);
+            }
+            std::thread::sleep(FADE);
+            tell(Event::Server(turn, Said::Line(Line::Url(url))));
+        });
     }
 
     /// 没有要到网址。自己启动的留着，应用还要定时运行。
@@ -405,6 +481,8 @@ impl Shell {
 
     /// 常驻进程没有了，或者连不上。
     fn on_ended(&mut self, reason: &str) {
+        // 升好了才停的，和升级没有关系
+        let upgrade = self.upgrade.take().filter(|u| u.now.stage != Stage::Open);
         self.disconnect(Duration::ZERO);
         self.leave();
         let ran = matches!(self.status, Status::Running { .. });
@@ -419,7 +497,14 @@ impl Shell {
             Next::Wait { tell } => tell || !self.visible(),
         };
         self.status = Status::Stopped { own };
-        self.show_own(&State::Stopped { own, reason });
+        self.show_own(&match &upgrade {
+            Some(Upgrade { now, .. }) => {
+                let (told, look) = (now.stage == Stage::Failed, now.look);
+                let reason = if told { &now.why } else { reason };
+                State::NotUpgraded { told, reason, look }
+            }
+            None => State::Stopped { own, reason },
+        });
         self.draw_tray();
         self.told_stopped = tell;
         if tell {

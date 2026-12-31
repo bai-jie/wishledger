@@ -37,7 +37,8 @@ class Page(
     private var closed = false
     private var insets = ""
     /** 装的时候核心没有在运行。 */
-    @Volatile private var failed = false
+    @Volatile var failed = false
+        private set
 
     init {
         setUp()
@@ -112,7 +113,7 @@ class Page(
         // 核心刚启动时要先打开账本
         var reply: Reply?
         do reply = runCatching { got.get(60, TimeUnit.SECONDS) }.getOrNull()
-        while (reply == null && Core.upgrading && !got.isDone)
+        while (reply == null && Core.upgrade != null && !got.isDone)
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.bytes())
         failed = true
         // 回答来晚了：它其实能用

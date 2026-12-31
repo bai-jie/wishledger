@@ -1,0 +1,54 @@
+/* 说明页的样子（pages.rs）。没有脚本，外壳只改 data-stage 和 data-leaving。 */
+:root {
+  --bg: light-dark(#f5f6f7, #0c0d0f); --surface: light-dark(#fff, #17181b); --ink: light-dark(#131416, #f1f2f4); --muted: light-dark(#50545b, #aeb2b9);
+  --line: light-dark(#0000000f, #ffffff14); --shine: light-dark(#ffffffb0, #ffffff26); --shade: light-dark(#1a243026, #00000080); --off: light-dark(#8e939b, #6a6f78);
+}
+* { box-sizing: border-box; margin: 0; }
+body { font: 15px/1.6 Inter, system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif; background: var(--bg); color: var(--ink); min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+body::before {
+  content: ""; position: fixed; inset: 0; z-index: -1; opacity: .5;
+  background: radial-gradient(45vmax circle at 0 -5vmax, light-dark(#cdc6ff, #2e2578), transparent), radial-gradient(45vmax circle at calc(100% + 5vmax) 15vmax, light-dark(#c4d8ff, #1b3a78), transparent),
+    radial-gradient(45vmax circle at 25vmax calc(100% + 17vmax), light-dark(#ffd6e4, #4d1d4c), transparent);
+}
+[data-plain] body::before { display: none; }
+main {
+  width: min(100%, 440px); position: relative; padding: 32px; border-radius: 26px; background: color-mix(in srgb, var(--surface) 64%, transparent);
+  box-shadow: inset 0 1px 0 var(--shine), 0 0 0 .5px var(--line), 0 18px 48px -16px var(--shade); transition: opacity .15s;
+}
+[data-plain] main { background: var(--surface); }
+[data-leaving] main { opacity: 0; }
+svg { display: block; width: 64px; height: 64px; margin-bottom: 24px; }
+h1 { font-size: 22px; line-height: 1.35; font-weight: 600; letter-spacing: -.02em; margin-bottom: 8px; }
+p { color: var(--muted); text-wrap: pretty; }
+.said { margin-top: 24px; font-size: 13px; }
+pre {
+  margin-top: 8px; padding: 12px 16px; max-height: 30vh; overflow: auto; border-radius: 14px; background: color-mix(in srgb, var(--ink) 5%, transparent);
+  font: 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text;
+}
+.buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+a { padding: 10px 20px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 7%, transparent); color: var(--ink); font-weight: 600; text-decoration: none; }
+a.main { background: var(--ink); color: var(--bg); }
+:focus-visible { outline: 2px solid light-dark(#4f3fc4, #b3a6ff); outline-offset: 2px; }
+
+/* 平时一下就启动好了：等一小会儿才出来，免得一闪 */
+.soon { animation: late .2s .5s both; }
+
+/* 三步：做完的打勾，正在做的在转，还没到的是空圈 */
+ol { list-style: none; padding: 0; margin-top: 24px; display: grid; gap: 12px; }
+li { display: flex; align-items: center; gap: 12px; color: var(--muted); }
+li i { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--off); opacity: .45; }
+[data-stage="backup"] .backup, [data-stage="convert"] .convert, [data-stage="check"] .check { color: var(--ink); font-weight: 600; }
+:is([data-stage="backup"] .backup, [data-stage="convert"] .convert, [data-stage="check"] .check) i {
+  opacity: 1; border-color: color-mix(in srgb, #7a4fd6 25%, transparent); border-top-color: light-dark(#6a4bd0, #b3a6ff); animation: turn .9s linear infinite;
+}
+:is([data-stage="convert"] .backup, [data-stage="check"] :is(.backup, .convert), [data-stage="open"] li) i { opacity: 1; border: 0; background: light-dark(#0f6e53, #5fd0a5); position: relative; }
+:is([data-stage="convert"] .backup, [data-stage="check"] :is(.backup, .convert), [data-stage="open"] li) i::after {
+  content: ""; position: absolute; left: 6px; top: 3px; width: 5px; height: 9px; border: solid var(--bg); border-width: 0 2px 2px 0; transform: rotate(45deg);
+}
+@keyframes turn { to { transform: rotate(1turn); } }
+/* 过了一阵子还没好才说。放在卡片下面，说之前不留一块空白 */
+.long { position: absolute; top: 100%; left: 32px; right: 32px; margin-top: 16px; font-size: 13px; animation: late .3s 12s both; }
+@keyframes late { from { opacity: 0; visibility: hidden; } }
+[data-plain] li i { animation: none !important; }
+@media (prefers-reduced-motion: reduce) { li i { animation: none !important; } main { transition: none; } }
+@media (prefers-contrast: more) { :root { --muted: var(--ink); --line: var(--off); } main { background: var(--surface); } }

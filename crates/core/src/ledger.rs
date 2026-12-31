@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use crate::{
     contents::{KEEP, LLM_USED, forget_rest, keeps, waiting_plans},
     devices::OnDevice,
+    migrate::told::Upgrading,
     types::{ErrorCode, RequestError, RequestResult},
 };
 
@@ -830,8 +831,8 @@ pub(crate) fn refused(why: impl Into<String>) -> rusqlite::Error {
 }
 
 impl Store {
-    /// 旧格式的先升级；要升级时调用 `upgrading`。
-    pub fn open(path: &Path, upgrading: &dyn Fn()) -> DbResult<Self> {
+    /// 旧格式的先升级；要升级时每到一步调用一次 `upgrading`。
+    pub fn open(path: &Path, upgrading: &dyn Fn(&Upgrading)) -> DbResult<Self> {
         let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.pragma_update(None, "journal_mode", "WAL")?;

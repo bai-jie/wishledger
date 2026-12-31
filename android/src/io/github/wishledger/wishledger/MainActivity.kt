@@ -4,18 +4,15 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.content.res.Configuration
-import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.Gravity
 import android.view.MotionEvent
 import android.view.WindowInsets
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import android.webkit.WebView
 import android.widget.FrameLayout
-import android.widget.TextView
 import android.window.BackEvent
 import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
@@ -34,11 +31,9 @@ class MainActivity : Activity() {
     /** 第一屏画好了，启动画面可以收起来。 */
     private var drawn = false
     private var splash: SplashScreenView? = null
-    /** 升级数据时盖在网页上的说明。 */
-    private var wait: TextView? = null
-    /** 升级完了，等着页面的第一屏。 */
-    private var leaving = false
-    private val expire = Runnable { uncover() }
+    /** 网页还用不了时盖在它上面的说明。 */
+    private lateinit var cover: Cover
+    private var covering: CoverView? = null
     private var calm = 0L
     private var early = false
     /** 装着时返回由页面来做；没装时系统自己回到桌面，也有它的预览。 */
@@ -65,8 +60,14 @@ class MainActivity : Activity() {
             look()
         }
         frame(box)
+        cover = Cover(this, web, ::tone, { page.failed }) {
+            covering = it
+            colours()
+            // 刚收起时按下的不算
+            if (it == null) calm = SystemClock.uptimeMillis() + 400 else ready()
+        }
         Core.need(this, ::changed)
-        upgrading()
+        cover.update()
         if (old == null) Photos.clean(this, all = true) else shell.restore(old)
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
         // 重建界面时已经收过了
@@ -81,6 +82,11 @@ class MainActivity : Activity() {
     /** 换深浅色、转屏时不重建界面，没填完的才留得住。 */
     override fun onConfigurationChanged(now: Configuration) {
         super.onConfigurationChanged(now)
+        // 页面还没有来说新的底色
+        if (cover.shown) {
+            ground = Choices.ground(this, night())
+            cover.repaint()
+        }
         colours()
     }
 
@@ -88,9 +94,10 @@ class MainActivity : Activity() {
     fun shown() {
         web.postVisualStateCallback(0, object : WebView.VisualStateCallback() {
             override fun onComplete(id: Long) {
-                // 还在升级的话，下面只是一页“没有在运行”
-                if (!Core.upgrading) uncover()
-                ready()
+                val fine = !page.failed
+                cover.update(page = fine)
+                // 只是一页“没有在运行”的：核心马上再启动，还不行由 `cover` 说明
+                if (fine) ready()
             }
         })
     }
@@ -98,39 +105,7 @@ class MainActivity : Activity() {
     /** 核心的情况变了。 */
     private fun changed() {
         page.retry()
-        upgrading()
-    }
-
-    /** 这时页面要什么都没有回答，由我们说明。不升级了，等页面的第一屏好了再收起，它一直不好也会收起。 */
-    private fun upgrading() {
-        if (!Core.upgrading) {
-            if (wait != null && !leaving) web.postDelayed(expire, COVERED)
-            leaving = wait != null
-            return
-        }
-        web.removeCallbacks(expire)
-        leaving = false
-        if (wait != null) return
-        val (back, dark) = ground ?: Pair(getColor(R.color.back), night())
-        wait = TextView(this).apply {
-            text = "正在升级数据…\n\n可能要一会儿，请不要关掉。换之前会先备份，中途停了也不会坏。"
-            textSize = 17f
-            gravity = Gravity.CENTER
-            setPadding(96, 0, 96, 0)
-            setTextColor(if (dark) Color.WHITE else Color.BLACK)
-            setBackgroundColor(back)
-            // 不让点到下面的网页
-            isClickable = true
-        }
-        (web.parent as FrameLayout).addView(wait)
-        ready()
-    }
-
-    private fun uncover() {
-        web.removeCallbacks(expire)
-        leaving = false
-        wait?.let((web.parent as FrameLayout)::removeView)
-        wait = null
+        cover.update()
     }
 
     private fun ready() {
@@ -138,6 +113,7 @@ class MainActivity : Activity() {
         val s = splash ?: return
         splash = null
         calm = SystemClock.uptimeMillis() + 400
+        covering?.let { return it.takeOver(s) }
         s.animate().alpha(0f).setDuration(180).withEndAction(s::remove)
     }
 
@@ -173,8 +149,16 @@ class MainActivity : Activity() {
     private fun night() =
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
 
-    private fun colours() {
+    /** 用户定了深浅、记着的底色又对不上时，用那一种默认的。 */
+    private fun tone(): Tone {
         val (back, dark) = ground ?: Pair(getColor(R.color.back), night())
+        val want = Core.look.dark ?: dark
+        return Tone(if (want == dark) back else if (want) DARK else LIGHT, want, Core.look.plain)
+    }
+
+    private fun colours() {
+        val shown = covering?.tone
+        val (back, dark) = if (shown != null) Pair(shown.back, shown.dark) else ground ?: Pair(getColor(R.color.back), night())
         (web.parent as FrameLayout).setBackgroundColor(back)
         web.setBackgroundColor(back)
         val light = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
@@ -274,8 +258,9 @@ class MainActivity : Activity() {
 
     companion object {
         const val PAGE = "page"
-        /** 升级完了，最多再等页面的第一屏多久。 */
-        private const val COVERED = 5_000L
+        /** 和 `app.css` 的底色一样，不跟着系统的深浅变。 */
+        private const val LIGHT = 0xfff5f6f7.toInt()
+        private const val DARK = 0xff0c0d0f.toInt()
     }
 }
 

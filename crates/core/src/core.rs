@@ -36,6 +36,7 @@ use crate::{
     locks::ActorLocks,
     mail::MailPolicy,
     manifest::{Config, Manifest, Package, Permissions, Trigger},
+    migrate::told::Upgrading,
     news::SYSTEM,
     os_sandbox,
     providers::Selections,
@@ -279,8 +280,8 @@ pub struct SystemOptions {
     pub keyring_first: bool,
     /// 等钥匙串多久
     pub keyring_wait: Duration,
-    /// 打开时发现数据是旧格式的，要开始升级了：可能要一会儿，告诉用户
-    pub upgrading: Arc<dyn Fn() + Send + Sync>,
+    /// 打开时发现数据是旧格式的，正在升级，每到一步说一次：可能要一会儿，告诉用户
+    pub upgrading: Arc<dyn Fn(&Upgrading) + Send + Sync>,
     /// 去哪里检查更新。自己编译的没有
     pub updates: Option<Channel>,
     /// 怎么开设备互联的网络；没有就是平常的那种，在单独的进程里。测试换成假的
@@ -349,7 +350,7 @@ impl SystemOptions {
             usual: false,
             keyring_first: false,
             keyring_wait: keyring::WAIT,
-            upgrading: Arc::new(|| {}),
+            upgrading: Arc::new(|_| {}),
             updates: Channel::ours(),
             network: None,
             machine: None,

@@ -16,6 +16,7 @@
 
 pub(crate) mod backup;
 mod check;
+pub mod told;
 mod v25;
 mod v26;
 mod v27;
@@ -25,6 +26,7 @@ use std::path::Path;
 use rusqlite::{Connection, Transaction, TransactionBehavior, params};
 
 use crate::ledger::{self, DbResult, FORMAT_VERSION, refused};
+use told::{Stage, Upgrading};
 
 type Step = fn(&Transaction) -> DbResult<()>;
 
@@ -34,12 +36,12 @@ const STEPS: &[(u32, Step)] = &[(25, v25::up), (26, v26::up), (27, v27::up)];
 /// 能升的最旧的格式。
 pub(crate) const OLDEST: u32 = STEPS[0].0 - 1;
 
-/// `from`：数据现在的格式，已经知道不是最新的。`started`：要开始了，可能要一会儿。
+/// `from`：数据现在的格式，已经知道不是最新的。`tell`：到哪一步了，见 [`Upgrading`]。
 pub(crate) fn run(
     conn: &mut Connection,
     path: &Path,
     from: u32,
-    started: &dyn Fn(),
+    tell: &dyn Fn(&Upgrading),
 ) -> DbResult<()> {
     if from > FORMAT_VERSION {
         return Err(refused(format!(
@@ -51,24 +53,46 @@ pub(crate) fn run(
             "数据的格式太旧（{from}），这个版本只能从 {OLDEST} 起升级。数据没有动；要接着用，请换一个数据目录，或删掉旧的"
         )));
     }
-    let seen = changes_elsewhere(conn)?;
-    backup::check_room(path)?;
-    started();
     let dir = backup::dir(path);
-    backup::make(conn, &dir, from)
-        .map_err(|e| refused(format!("升级前做不成备份，所以没有升级，数据没有动：{e}")))?;
-    fault("backed_up");
-    upgrade(conn, from, seen).map_err(|e| {
-        // 数据没有动过，这份备份没有用了
-        let _ = backup::remove(&dir);
-        refused(format!(
-            "数据升级没有成功，已经退回原样，数据没有动，可以先用回原来的版本。原因：{e}"
-        ))
-    })?;
+    let look = told::look(conn);
+    let again = backup::is_unfinished(&dir, from);
+    let at = |stage| tell(&Upgrading { stage, again, look });
+    let done = try_to(conn, path, &dir, from, &at);
+    if let Err((why, _)) = &done {
+        at(Stage::Failed { why: why.clone() });
+    }
+    done.map_err(|(_, e)| e)?;
     fault("committed");
+    at(Stage::Open);
     // 把旧的一份从 WAL 里去掉；做不成也不要紧，平时还会做
     let _ = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
     Ok(())
+}
+
+/// 出错时数据没有动过。返回原因，和要说的整句话。
+fn try_to(
+    conn: &mut Connection,
+    path: &Path,
+    dir: &Path,
+    from: u32,
+    at: &dyn Fn(Stage),
+) -> Result<(), (String, rusqlite::Error)> {
+    let whole = |e: rusqlite::Error| (e.to_string(), e);
+    at(Stage::Backup);
+    let seen = changes_elsewhere(conn).map_err(whole)?;
+    backup::check_room(path).map_err(whole)?;
+    backup::make(conn, dir, from).map_err(|e| {
+        let all = format!("升级前做不成备份，所以没有升级，数据没有动：{e}");
+        (e.to_string(), refused(all))
+    })?;
+    fault("backed_up");
+    at(Stage::Convert);
+    upgrade(conn, from, seen, at).map_err(|e| {
+        // 数据没有动过，这份备份没有用了
+        let _ = backup::remove(dir);
+        let all = format!("数据升级没有成功，已经退回原样，数据没有动。原因：{e}");
+        (e.to_string(), refused(all))
+    })
 }
 
 /// 别的连接提交过东西，这个数就变。
@@ -76,7 +100,7 @@ fn changes_elsewhere(conn: &Connection) -> DbResult<i64> {
     conn.query_row("PRAGMA data_version", [], |r| r.get(0))
 }
 
-fn upgrade(conn: &mut Connection, from: u32, seen: i64) -> DbResult<()> {
+fn upgrade(conn: &mut Connection, from: u32, seen: i64, at: &dyn Fn(Stage)) -> DbResult<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if changes_elsewhere(&tx)? != seen {
         return Err(refused("备份的时候有别的程序在改账本，请关掉它再试"));
@@ -98,6 +122,7 @@ fn upgrade(conn: &mut Connection, from: u32, seen: i64) -> DbResult<()> {
     before.tighten(&tx)?;
     ledger::build(&tx)?;
     backup::note(&tx, from)?;
+    at(Stage::Check);
     before.check(&tx)?;
     fault("checked");
     tx.commit()
