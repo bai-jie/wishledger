@@ -489,7 +489,6 @@ pub struct Core {
     pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     /// 用不了工具的模型，见 `wish/agent.rs`。重新启动后再试
     pub(crate) no_tools: Mutex<BTreeSet<String>>,
-    /// 停下的许愿写到一半的草稿，接着做时从这里改。只在内存里
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
