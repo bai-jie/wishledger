@@ -411,14 +411,19 @@ fn on_device(d: &OnDevice) -> String {
 }
 
 fn helping(h: &HelpingNow) -> String {
-    let Some(at) = &h.at else {
-        return "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into();
+    let mut out = match &h.at {
+        Some(at) => {
+            let (address, port) = (esc(&at.address), at.port);
+            format!("帮忙连接打开了：{address} 端口 {port}（TCP 和 UDP）")
+        }
+        None => "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into(),
     };
-    let mut out = format!(
-        "帮忙连接打开了：{} 端口 {}（TCP 和 UDP）",
-        esc(&at.address),
-        at.port
-    );
+    if !h.helpers.is_empty() {
+        let _ = write!(out, "\n帮这一台的：{}", esc(&h.helpers.join("、")));
+    }
+    if h.at.is_none() {
+        return out;
+    }
     match &h.trouble {
         Some(why) => {
             let _ = write!(out, "\n现在用不了：{}", esc(why));
@@ -431,12 +436,8 @@ fn helping(h: &HelpingNow) -> String {
         }
         None => out += "\nwishledger 要一直开着才能帮忙：运行 wishledger serve",
     }
-    let _ = write!(
-        out,
-        "\n中转了：今天 {}，最近 30 天 {}",
-        contents::size(h.today),
-        contents::size(h.month)
-    );
+    let (today, month) = (contents::size(h.today), contents::size(h.month));
+    let _ = write!(out, "\n中转了：今天 {today}，最近 30 天 {month}");
     for line in &h.checked {
         let _ = write!(out, "\n{}", esc(line));
     }
@@ -1826,13 +1827,21 @@ pub fn response(r: &Response) -> String {
             p,
             |p| {
                 let run = p.run_id.map_or(String::new(), |r| format!("（运行 {r}）"));
+                let app = p.app.as_deref();
                 let next = match (&p.failure, p.run_id) {
                     (Some(f), Some(r)) => {
-                        format!("\n  {}", failed(f, &p.app, r).replace('\n', "\n  "))
+                        format!(
+                            "\n  {}",
+                            failed(f, app.unwrap_or_default(), r).replace('\n', "\n  ")
+                        )
                     }
                     _ => String::new(),
                 };
-                format!("{}：{}{run}{next}", esc(&p.app), esc(&p.text))
+                format!(
+                    "{}：{}{run}{next}",
+                    esc(app.unwrap_or("帮忙连接")),
+                    esc(&p.text)
+                )
             },
             "没有需要留意的事",
         ),

@@ -2577,6 +2577,15 @@ impl Core {
 
     fn problems(&self) -> CommandResult<Vec<Problem>> {
         let mut out = vec![];
+        if let Some(why) = self.helping_problem()? {
+            out.push(Problem {
+                kind: ProblemKind::Stuck,
+                app: None,
+                text: format!("别的设备现在不能经这一台连接：{why}"),
+                run_id: None,
+                failure: None,
+            });
+        }
         for a in self.apps()? {
             let mut moved = vec![];
             for c in (a.active.iter()).chain(a.pending.as_ref().map(|p| &p.config)) {
@@ -2593,7 +2602,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("不会因新文件运行：{why}"),
                     run_id: None,
                     failure: None,
@@ -2601,7 +2610,7 @@ impl Core {
             }
             out.extend(moved.into_iter().map(|(folder, now)| Problem {
                 kind: ProblemKind::Stuck,
-                app: a.app.clone(),
+                app: Some(a.app.clone()),
                 text: moved_text(&folder, &now),
                 run_id: None,
                 failure: None,
@@ -2609,7 +2618,7 @@ impl Core {
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("已暂停：{r}"),
                     run_id: None,
                     failure: None,
@@ -2621,7 +2630,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text,
                     run_id: None,
                     failure: None,
@@ -2632,7 +2641,7 @@ impl Core {
                 let e = e.lines().next().unwrap_or_default();
                 out.push(Problem {
                     kind: ProblemKind::Failing,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
                     run_id: a.last_failed_run,
                     failure: match a.last_failed_run {
@@ -2645,7 +2654,7 @@ impl Core {
         for (app, n) in self.unanswered_count()? {
             out.push(Problem {
                 kind: ProblemKind::Unanswered,
-                app,
+                app: Some(app),
                 text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
                 run_id: None,
                 failure: None,
@@ -2664,7 +2673,7 @@ impl Core {
                 if Some(o.request_id) == r.request_id && o.status == OperationStatus::Unknown {
                     out.push(Problem {
                         kind: ProblemKind::Unknown,
-                        app: o.app_id,
+                        app: Some(o.app_id),
                         text: format!("核对不出是否已执行：{}", o.summary),
                         run_id: Some(run),
                         failure: None,

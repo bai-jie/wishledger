@@ -7,7 +7,7 @@ apart=(unshare --user --map-root-user --net --mount --pid --fork --mount-proc)
 if [ "$1" != --inside ]; then
   program=$(realpath "$1")
   shift
-  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard whole wholehard
+  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard realtcp whole wholehard
   for tool in ip iptables nsenter unshare; do
     command -v $tool >/dev/null || { echo "跳过：没有 $tool"; exit 0; }
   done
@@ -94,13 +94,13 @@ if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   machine vps
   plug vps wan internet 44.0.113.10 30ms
   protocols="tcp udp"
-  [ "$kind" = tcponly ] && protocols=tcp
+  [[ $kind == *tcp* ]] && protocols=tcp
   at vps iptables -P INPUT DROP
   at vps iptables -A INPUT -i lo -j ACCEPT
   at vps iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   for p in $protocols; do at vps iptables -A INPUT -p "$p" --dport 7443 -j ACCEPT; done
 fi
-if [[ ! " ${home[*]} apart real realhard whole wholehard " == *" $kind "* ]]; then
+if [[ ! " ${home[*]} apart real realhard realtcp whole wholehard " == *" $kind "* ]]; then
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
@@ -174,6 +174,12 @@ if [[ $kind == real* || $kind == whole* ]]; then
     exit 0
   fi
   up='"relayed": ?false'
+  if [ "$kind" = realtcp ]; then
+    # 忘了放行 UDP：配对也经中转，之后一直中转
+    until_seen phone '"relayed": ?true.*"relayed": ?true' --json devices
+    until_seen vps '连得到 TCP 7443.*不确定 UDP' relay on --address 44.0.113.10
+    exit 0
+  fi
   if [ "$kind" = realhard ]; then
     # 打不了洞，一直中转；帮忙的那台重新启动以后，两台自己又连上
     through='"relayed": ?true'

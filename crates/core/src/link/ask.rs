@@ -249,6 +249,13 @@ impl Peer {
         Ok(s)
     }
 
+    /// 刚才还留着的流全断了：它多半不在了，重新连可能要等很久。
+    pub fn lost(&self) -> bool {
+        let mut idle = lock(&self.idle);
+        idle.retain(|(_, since)| since.elapsed() < KEEP);
+        !idle.is_empty() && !idle.iter().any(|(s, _)| s.quiet())
+    }
+
     fn kept(&self) -> Option<Secure> {
         let mut idle = lock(&self.idle);
         idle.retain(|(s, since)| since.elapsed() < KEEP && s.quiet());

@@ -2,6 +2,7 @@
 
 /// 核心和网络进程之间说的话。
 mod control;
+mod links;
 /// 网络进程崩了怎么办，关起来以后还能做什么。
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod process;
@@ -24,9 +25,8 @@ use rustls::{
 };
 
 use super::{
-    ask::{Answer, Answers, CONNECT, Peer, Unanswered},
+    ask::{Answer, Answers, Peer, Unanswered},
     fake::{Fake, Wires},
-    links::Links,
     listen::listen,
     network::Network,
     purpose::{Refusal, Reply, read_head, write_head},
@@ -692,25 +692,4 @@ fn stops_writing_to_one_who_no_longer_reads() {
     let (mut reading, mut all) = (near.reading, vec![]);
     reading.read_to_end(&mut all).unwrap();
     assert_eq!(all, b"enough");
-}
-
-/// 那台关掉了，这边还以为连着：下一问很快就知道断了，不等满连一次的时限。
-#[test]
-fn a_line_thought_to_be_up_does_not_wait_long_to_connect_again() {
-    let r = Room::new();
-    let links = Links::new(r.phone.clone(), r.me.clone(), r.mine.clone());
-    links.at(r.far_key, r.far.address().unwrap());
-    let line = links.to(&r.far_key).unwrap();
-    line.reach("/echo", b"").unwrap().unwrap();
-    assert_eq!(*r.phone.waits.lock().unwrap(), Some(CONNECT));
-    r.wires.leave(&r.far);
-    r.wires.cut();
-    until("流断了", || {
-        !line.now().up || line.ask("/echo", b"").is_err()
-    });
-    let e = line.ask("/echo", b"").unwrap_err();
-    assert!(matches!(e, Unanswered::NotDone(_)), "{e:?}");
-    assert!(!line.now().up);
-    let waited = r.phone.waits.lock().unwrap().unwrap();
-    assert!(waited <= Duration::from_secs(10), "{waited:?}");
 }

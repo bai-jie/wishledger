@@ -202,6 +202,11 @@ impl Pairing {
         self.showing().is_some()
     }
 
+    /// 正显示着配对码：来配对的那台凭什么经中转进来，到什么时候。
+    pub fn relay_pass(&mut self) -> Option<(String, Instant)> {
+        self.showing().map(|s| (s.password.relay_word(), s.until))
+    }
+
     /// 有一台来出示口令。对的话占住它，返回是第几次配对。
     fn knock(&mut self, key: DeviceKey, k: Knock, number: String) -> Result<u64, No> {
         self.expire();
@@ -319,6 +324,7 @@ impl Core {
             });
         })?;
         std::mem::forget(going);
+        self.repass();
         self.pairing_now()
     }
 
@@ -502,8 +508,9 @@ impl Core {
             cut: None,
         };
         let going = self.begin_pairing(joining)?;
-        let r = self.join(&going, &code, mine);
+        let r = (self.borrow_relay(&code)).and_then(|()| self.join(&going, &code, mine));
         drop(going);
+        self.return_relay(mine && r.is_ok());
         self.settle_links();
         r
     }
@@ -605,7 +612,7 @@ fn unreachable(code: &Code, why: &str) -> String {
         false => format!("；那台有防火墙的话，要放行 UDP 端口 {}", ports.join("、")),
     };
     format!(
-        "找不到那台设备（{why}）。两台要在同一个 Wi-Fi 或局域网里，那台要一直显示着配对码{open}"
+        "找不到那台设备（{why}）。两台要在同一个 Wi-Fi 或局域网里，或都和一台帮忙连接的设备配对过；那台要一直显示着配对码{open}"
     )
 }
 

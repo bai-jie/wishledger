@@ -128,7 +128,10 @@ fn nothing_is_swapped_in_when_the_chosen_one_is_gone() {
     let Response::Problems(p) = e.run(Command::Problems {}) else {
         panic!()
     };
-    assert!(p.iter().any(|p| p.app == "a" && p.text.contains("已停用")));
+    assert!(
+        p.iter()
+            .any(|p| p.app.as_deref() == Some("a") && p.text.contains("已停用"))
+    );
     // 停用以后就启用不了要用它的；启用回来就好了
     e.run(Command::Disable { app: "a".into() });
     let enable = |app: &str| Command::Enable { app: app.into() };

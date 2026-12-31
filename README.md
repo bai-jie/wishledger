@@ -230,16 +230,7 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 ### 在 VPS 上帮其他设备互相连接
 
-设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙（[docs/devices.md](docs/devices.md)）。只用到 `wishledger` 这一个程序，不用管理员：
-
-```sh
-wishledger autostart on            # 常驻进程由 systemd 启动
-loginctl enable-linger             # 退出登录以后也接着运行
-wishledger relay on --address <公网 IP 或域名>
-# 在云服务商的网页上（安全组、防火墙规则）放行 7443 端口，TCP 和 UDP 都要
-wishledger devices pair            # 每台设备配对一次，都选“我的设备”
-wishledger relay status            # 连着几台、转了多少
-```
+设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙，照 [docs/vps.md](docs/vps.md) 做。
 
 ### 安装（Mac）
 
