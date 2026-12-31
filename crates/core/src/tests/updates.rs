@@ -16,6 +16,7 @@ fn env(s: &Site) -> Env {
             build: NOW.into(),
             repo: "someone/something".into(),
             api,
+            installed: Some("deb"),
         });
     })
 }
@@ -67,6 +68,33 @@ fn asks_only_when_told_and_keeps_what_it_saw() {
         assert!(failed.contains(why), "{failed}");
         assert_eq!((u.checked, u.newer.len()), (Some(T0), 1));
     }
+}
+
+/// 知道是用哪种包装的，就只给那一种；网址是自己拼的，不用回答里的。
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+#[test]
+fn offers_the_package_it_was_installed_from() {
+    let s = site();
+    let e = env(&s);
+    let deb = format!("wishledger_0.2.0-{NEW}_amd64.deb");
+    let tar = format!("wishledger-0.2.0-{NEW}-linux-amd64.tar.gz");
+    let asset =
+        |name: &str| json!({"name": name, "browser_download_url": "https://evil.example/x"});
+    let list = |all: Vec<serde_json::Value>| json!([{"tag_name": NEW, "assets": all}]).to_string();
+    says(&s, html(&list(vec![asset(&tar), asset(&deb)])));
+    let u = about(&e, Command::CheckUpdates {});
+    let [p] = &u.newer[0].packages[..] else {
+        panic!("{u:?}")
+    };
+    assert_eq!((&*p.kind, &*p.number, &p.file), ("deb", "0.2.0", &deb));
+    assert_eq!(
+        p.url,
+        format!("https://github.com/someone/something/releases/download/{NEW}/{deb}")
+    );
+    // 这一版只有另一种：照实说没有
+    says(&s, html(&list(vec![asset(&tar)])));
+    let u = about(&e, Command::CheckUpdates {});
+    assert!(u.newer[0].packages.is_empty());
 }
 
 #[test]

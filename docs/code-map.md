@@ -15,7 +15,7 @@
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`。
 - 现成的应用：`bundled.rs`（分成哪几类、谁在前、装之前的介绍），小样由 `tests/sample_looks.rs` 照 `apps/<应用>/look.json` 画进 `sample-looks.json`，网页在 `samples.js`；首页搜索在 `home.js`。
 - 附带的应用有新版：`bundled_updates.rs`（怎么认、装哪一版），网页在 `samples.js` 的 `update`、`apps.js` 的 `newer`、首页的一行。
-- 关于、检查更新：`updates.rs`，网页在 `about.js`。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
+- 关于、检查更新：`updates.rs`，网页在 `about.js`，下载在 `download.js`；安装包的文件名和网址只在 `version.rs` 里拼。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
 - 卸载、清除应用保存的数据：`uninstall.rs`。
 - 系统时间不对时怎么办：`clock.rs`。
 - 进度：`progress.rs`，只在内存里，网页在 `progress.js`。

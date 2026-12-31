@@ -4,7 +4,10 @@ use std::path::{Path, PathBuf};
 
 use tauri::Url;
 
-use crate::{notices::markup, version::is_release};
+use crate::{
+    notices::markup,
+    version::{Package, is_release, our_kinds},
+};
 
 /// 说明页，不经常驻进程。没有脚本，按钮是链接，由 `check` 认出来。
 pub const SCHEME: &str = "desktop";
@@ -20,6 +23,8 @@ pub enum Go {
     Folder,
     /// 用浏览器打开这一版的下载页
     Release(String),
+    /// 用浏览器下载这个安装包
+    Download(Package),
 }
 
 /// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
@@ -37,6 +42,11 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
                 Some(name) if is_release(name) => Go::Release(name.into()),
                 _ => Go::No,
             },
+            // 只说是哪一版、哪一种、版本号，文件名和网址由我们自己拼
+            "/download" if origin.is_some() => match package(url) {
+                Some(p) => Go::Download(p),
+                None => Go::No,
+            },
             _ => Go::No,
         };
     }
@@ -49,6 +59,13 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
         true => Go::Yes,
         false => Go::No,
     }
+}
+
+fn package(url: &Url) -> Option<Package> {
+    let [release, kind, number] = (url.query()?.split('&').collect::<Vec<_>>())
+        .try_into()
+        .ok()?;
+    Package::new(release, number, our_kinds().find(|k| k.id == kind)?)
 }
 
 /// 导出的历史：界面自己生成的内容才能存成文件。
@@ -264,6 +281,19 @@ mod tests {
                 Go::No
             );
         }
+        if let Some(k) = our_kinds().next() {
+            let at = format!("desktop://localhost/download?{name}&{}", k.id);
+            let p = Package::new(name, "0.1.0", k).unwrap();
+            assert_eq!(go(&format!("{at}&0.1.0")), Go::Download(p));
+            for bad in ["", "&", "&0.1.0&x", "&../../x", "&https://example.com"] {
+                assert_eq!(go(&format!("{at}{bad}")), Go::No, "{bad}");
+            }
+        }
+        for bad in ["", "?https://example.com/a.deb", "?x&deb&0.1.0"] {
+            assert_eq!(go(&format!("desktop://localhost/download{bad}")), Go::No);
+        }
+        let other = format!("desktop://localhost/download?{name}&apk&0.1.0");
+        assert_eq!(go(&other), Go::No);
         assert_eq!(check(&folder.parse().unwrap(), None), Go::No);
         for u in [
             "http://127.0.0.1:4001/",
