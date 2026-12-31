@@ -743,7 +743,7 @@ fn show_ui(o: &Opening, no_open: bool, used: Result<Vec<PathBuf>, String>) {
             untrusted: &used,
         };
         let (found, path) = find_program(program, &[], &place)?;
-        core_dump::as_user(&mut std::process::Command::new(found))
+        open_files::as_user(&mut std::process::Command::new(found))
             .env("PATH", path)
             .arg(&o.page)
             .stdin(Stdio::null())

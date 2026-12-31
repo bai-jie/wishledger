@@ -33,13 +33,15 @@ pub fn raise() {
     }
 }
 
-/// 启动的程序用提高以前的。
-pub(crate) fn as_before(c: &mut Command) {
+/// 用户自己的程序用启动时的上限，核心转储的也是。
+pub fn as_user(c: &mut Command) -> &mut Command {
+    crate::core_dump::as_user(c);
     if let Some((current, maximum)) = ORIGINAL.get().copied() {
         let set = move || Ok(setrlimit(Resource::Nofile, Rlimit { current, maximum })?);
         // SAFETY: fork 之后只调用 setrlimit，它可以在信号处理函数里用
         unsafe { c.pre_exec(set) };
     }
+    c
 }
 
 #[test]

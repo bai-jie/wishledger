@@ -118,7 +118,15 @@ fn it_does_not_wait_for_ever() {
         // 在这以前问出去的，机器忙时可能到时限还没有答复，也会断
         until("不接新的了", || t.desk.streams.doors.now().is_none());
         // 先不接新的，换好了才做
-        assert_eq!(t.line.ask("/echo", b"x").unwrap().body, b"x");
+        let a = match t.line.ask("/echo", b"x") {
+            // 停的那一刻正好又去问的，也断了：不知道做了没有，其实没有做
+            Err(Unanswered::Unknown(_)) => {
+                assert_eq!(t.did("/echo"), 1);
+                t.line.ask("/echo", b"x")
+            }
+            a => a,
+        };
+        assert_eq!(a.unwrap().body, b"x");
         assert!(since.elapsed() >= patience.most);
         assert!(changing.join().unwrap());
         assert!(since.elapsed() < Duration::from_secs(15));
