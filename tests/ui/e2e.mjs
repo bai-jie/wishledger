@@ -1744,6 +1744,19 @@ async function sharingIn(receipt) {
   await p.screenshot({ path: "/box/shots/分享进来-正在填别的.png" });
   await answer(open, "取消");
   assert.equal(await value(p, "title"), "写到一半");
+  // 刚点了取消、页面还没听到它关上，又来一个：照样问，不能当成也取消了
+  const asks = (name) => until(`问要不要看 ${name}`, () => p.evaluate((name) => [...document.querySelectorAll("dialog[open]")].at(-1).innerText.includes(name), name));
+  const came = (name, cancel) => p.evaluate((name, cancel) => {
+    if (cancel) [...[...document.querySelectorAll("dialog[open]")].at(-1).querySelectorAll("button")].find((e) => e.textContent === "取消").click();
+    window.dispatchEvent(new CustomEvent("wishledger-file", { cancelable: true, detail: { name, text: "{}" } }));
+  }, name, cancel);
+  await sleep(500);
+  await came("先来的.json", false);
+  await asks("先来的.json");
+  await sleep(500);
+  await came("后来的.json", true);
+  await asks("后来的.json");
+  await answer(open, "取消");
   // 问的时候又来一个：只问一次，看最后来的
   await share(open, { title: "", text: "旧的" });
   await has(p, "正在填的还没有提交");
