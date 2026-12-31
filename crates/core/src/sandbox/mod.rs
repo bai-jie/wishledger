@@ -233,6 +233,9 @@ impl Drop for Killed {
 fn spawn(helper: &Helper) -> Result<(Killed, UnixStream), String> {
     let fail = |e: std::io::Error| format!("沙箱启动失败：{e}");
     let (ours, theirs) = UnixStream::pair().map_err(fail)?;
+    // 要在启动以前设：Mac 上对方已经关了的话，设不了
+    ours.set_read_timeout(Some(POLL)).map_err(fail)?;
+    ours.set_write_timeout(Some(POLL)).map_err(fail)?;
     let mut c = helper.command().map_err(fail)?;
     c.arg(HELPER);
     // 单元测试里没有可执行文件，用测试程序自己当帮手（见 tests.rs 的 actor_helper）
@@ -249,8 +252,6 @@ fn spawn(helper: &Helper) -> Result<(Killed, UnixStream), String> {
         .spawn()
         .map_err(|e| format!("沙箱启动失败：{}：{e}", helper.path().display()))?;
     let child = Killed(child);
-    ours.set_read_timeout(Some(POLL)).map_err(fail)?;
-    ours.set_write_timeout(Some(POLL)).map_err(fail)?;
     Ok((child, ours))
 }
 
