@@ -276,7 +276,9 @@ impl ClientCertVerifier for Shown {
 pub enum Unsafe {
     /// 那一头不是要连的那台设备：地址换了主人，或有人冒充
     WrongDevice,
-    /// 断了、太慢、不出示公钥，或证明不了
+    /// 接了，没有谈完就断了
+    Cut,
+    /// 太慢、不出示公钥，或证明不了
     Failed(String),
 }
 
@@ -284,6 +286,7 @@ impl std::fmt::Display for Unsafe {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Self::WrongDevice => f.write_str("连到的不是要找的那台设备"),
+            Self::Cut => f.write_str("对方断开了"),
             Self::Failed(why) => f.write_str(why),
         }
     }
@@ -298,11 +301,15 @@ impl From<io::Error> for Unsafe {
                 e => Self::Failed(format!("安全连接建不起来：{e}")),
             };
         }
-        Self::Failed(match e.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "对方太久没有回应".into(),
-            io::ErrorKind::UnexpectedEof => "对方断开了".into(),
-            _ => format!("安全连接建不起来：{e}"),
-        })
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+                Self::Failed("对方太久没有回应".into())
+            }
+            io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe => Self::Cut,
+            _ => Self::Failed(format!("安全连接建不起来：{e}")),
+        }
     }
 }
 

@@ -183,7 +183,7 @@ pub fn knock(
 ) -> Result<(Secure, Card), Failed> {
     let mut s = secure::connect(stream, me, to, HANDSHAKE).map_err(|e| match e {
         Unsafe::WrongDevice => Failed::WrongDevice,
-        Unsafe::Failed(why) => Failed::Lost(why),
+        e @ (Unsafe::Cut | Unsafe::Failed(_)) => Failed::Lost(e.to_string()),
     })?;
     s.until(Some(Instant::now() + HANDSHAKE));
     let purpose = Purpose::Pair;

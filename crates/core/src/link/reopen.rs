@@ -4,6 +4,8 @@
 //! 1. 等到没有正在问、正在答的（[`Doors::shut`]）；一直有的话先不接新的，再等不到就不等了；
 //! 2. 接进来的流都**好好说完**再关：问的一方看到的是“说完了”，不是断了，就知道刚发的那一问肯定没有做，
 //!    过一会儿自己再问（ask.rs）；
+//!    从这以后，到旧的网络停下，新来的流不谈，在核对是谁以前就断开（[`Doors::guest`]）：等不了它们说完，
+//!    谈到一半断了，问的一方可能已经全发出去了，不知道做了没有；
 //! 3. 网络进程把最后几个字节送到了才退出（[`Network::leave`]），再启动新的。这时来问的都等着。
 //!
 //! 转发着的端口不等：会开很久，等不到它说完，旧的网络一停就断，由用它的程序重新连。
@@ -63,6 +65,8 @@ struct State {
     busy: usize,
     /// 接进来的流
     guests: usize,
+    /// 道别完了，旧的网络还没有停
+    leaving: bool,
     /// 其中等着下一问的，要叫醒它们才会走
     idle: HashMap<u64, Cut>,
     last: u64,
@@ -140,9 +144,13 @@ impl Doors {
         self.now() == Some(turn)
     }
 
-    pub(super) fn guest(self: &Arc<Self>) -> Guest {
-        self.state().guests += 1;
-        Guest(self.clone())
+    /// 接进来一条流。旧的网络马上要停时没有：一个字都不能和它谈。
+    pub(super) fn guest(self: &Arc<Self>) -> Option<Guest> {
+        let mut s = self.state();
+        (!s.leaving).then(|| {
+            s.guests += 1;
+            Guest(self.clone())
+        })
     }
 
     /// 等着门关上，关上了就没有在等下一问的。
@@ -183,7 +191,7 @@ impl Doors {
         }
     }
 
-    /// 接进来的都走了，或不等了。
+    /// 接进来的都走了，或不等了。之后不再接，直到 [`Self::left`]。
     fn farewell(&self) {
         let until = Instant::now() + FAREWELL;
         let mut s = self.state();
@@ -192,6 +200,13 @@ impl Doors {
         {
             s = self.wait(s, left);
         }
+        // 看到没有人了和不再接，中间不能隔开
+        s.leaving = true;
+    }
+
+    /// 旧的网络停了。
+    fn left(&self) {
+        self.state().leaving = false;
     }
 }
 
@@ -358,6 +373,7 @@ pub(super) fn reopen(
         old.leave();
         old.stop();
     }
+    doors.left();
     match start() {
         Ok(n) => switch.put(n),
         Err(why) => {
