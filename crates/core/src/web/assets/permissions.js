@@ -3,6 +3,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
+import { may, onlyThere } from "/guest.js";
 import { choices, permission, tag, time, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -98,12 +99,12 @@ const forOthers = (e, id, done) => (e.through ?? []).map((t) => {
   return h("div", { class: "auto through" },
     h("div", {}, h("p", {}, t.ended && "以前允许过：", what(), "。"), words.map((x, i) => h("p", { class: "hint" }, x,
       !t.ended && i === 0 && `；已经 ${t.used} 次`, "。",
-      !t.ended && i === words.length - 1 && action("改次数、期限", change, { class: "link", "aria-label": `改次数、期限：${which}` })))),
+      !t.ended && i === words.length - 1 && action("改次数、期限", change, { class: "link", needs: "set_through", "aria-label": `改次数、期限：${which}` })))),
     action(t.ended ? "删除" : "收回", async () => {
       await setThrough(t);
       await done();
       toast(t.ended ? "删掉了" : "收回了，以后每次问你");
-    }, { class: "link", "aria-label": `${t.ended ? "删除" : "收回"}：${which}` }));
+    }, { class: "link", needs: "set_through", "aria-label": `${t.ended ? "删除" : "收回"}：${which}` }));
 });
 
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
@@ -159,7 +160,7 @@ function rows(r, changed, active, items, then) {
     const later = e.optional && r.optional.find((g) => g.name === e.optional);
     const old = then?.get(e.key);
     const pick = !later && e.choices.length > 0 && h("select", {
-      "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice,
+      "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice, needs: "set_permission",
       onchange: async () => {
         pick.disabled = true;
         fill(problem);
@@ -199,7 +200,7 @@ function rows(r, changed, active, items, then) {
           !e.auto.expired && i === all.length - 1 && action("改次数、期限", async () => {
             const now = await set(r.app, e.of, "allow", e, active);
             if (now) await changed(now, e.key);
-          }, { class: "link", "aria-label": `改次数、期限：${e.title}${e.scope ? `：${e.scope}` : ""}` }))),
+          }, { class: "link", needs: "set_permission", "aria-label": `改次数、期限：${e.title}${e.scope ? `：${e.scope}` : ""}` }))),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
@@ -225,7 +226,7 @@ function optional(r, changed) {
       const now = on ? "on" : g.choice ?? "ask";
       const words = { ...(on ? { on: "开关打开着" } : now === "given" ? { given: "已经给了" } : {}), ask: "用到时问我", refused: "不给" };
       const pick = h("select", {
-        name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow",
+        name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow", needs: "set_optional",
         onchange: async () => {
           pick.disabled = true;
           fill(problem);
@@ -353,7 +354,7 @@ function providers(r, redraw) {
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
-            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
+            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}`, needs: "choose_provider" })))));
     }))];
 }
 
@@ -399,8 +400,8 @@ export function abilities(r, info, redraw, when = true) {
       r.needs?.length > 0 && h("h3", {}, "允许它做的"),
       entries(r, changed),
       optional(r, changed)],
-    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && (may("set_permission") ? ["可以单独收紧，马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"] : `${onlyThere("改")}。`), r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),

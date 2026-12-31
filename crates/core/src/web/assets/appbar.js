@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { button, confirm, h, list as ul, toast, u } from "/dom.js";
+import { may } from "/guest.js";
 import { icon, tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { appStatus, status, tag } from "/words.js";
@@ -39,12 +40,12 @@ export function appBar(info, { again, disabled }) {
       ["只调它的样子", "look", at("look/app", app)],
       ["权限和设置", "rules", at("app", app)],
       ["它是怎么做的", "code", at("explain", app)],
-      info.enabled && ["停用", "stop", async () => {
+      info.enabled && may("disable") && ["停用", "stop", async () => {
         if (!await turnOff(app)) return;
         toast("停用了。在“权限和设置”里可以再启用");
         await disabled();
       }],
-      ["卸载…", "trash", at("app", app), "bad"],
+      may("uninstall") && ["卸载…", "trash", at("app", app), "bad"],
     ].filter(Boolean)));
 }
 

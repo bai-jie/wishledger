@@ -14,16 +14,23 @@
 //!
 //! 别的设备打开的也是这个界面，请求从 `Web::call_from` 进来：路径要什么权限在 `path_needs`，
 //! 每个用户命令的在 `devices.rs` 的 `need`；结果只给发起的那一台。
+//!
+//! 把关的在 gate.rs。别的设备来看这一台在 guest.rs，在这一台上打开别的设备在 there.rs，
+//! 几十个文件合成一包在 pack.rs。
 
+mod gate;
+pub(crate) mod guest;
 pub(crate) mod http;
+mod pack;
 #[cfg(test)]
 mod showcase;
+pub(crate) mod there;
 
 use std::{
     borrow::Cow,
     collections::BTreeMap,
     io::{self, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpListener},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{
@@ -35,7 +42,6 @@ use std::{
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use crate::{
     app_file,
@@ -50,7 +56,9 @@ use crate::{
     system::System,
     text, ui, updates,
 };
-use http::{Reply, Request};
+use gate::{Behind, Gate, Room};
+use http::{Policy, Reply, Request};
+use there::There;
 
 const STATUS: &str = "/api/status";
 const COMMAND: &str = "/api/command";
@@ -61,15 +69,12 @@ const SAMPLE: &str = "/api/sample";
 /// 装应用文件、装之前看里面有什么的接口：内容就是文件。
 const IMPORT: &str = "/api/import";
 const INSPECT: &str = "/api/inspect";
+/// 第三方许可证清单，几百 KB
+const LICENSES: &str = "/licenses.txt";
 /// 带着当场选的文件的界面操作
 const ACT: &str = "/api/act";
-/// 同时处理几个连接，多的直接关掉。
-const MAX_CONNECTIONS: usize = 32;
-/// 一次性口令多久没用就作废。
-const CODE_TIME: Duration = Duration::from_secs(120);
-/// 登录后多久没有动静就作废；页面开着时一直有。
-const IDLE_TIME: Duration = Duration::from_secs(12 * 3600);
-const MAX_SESSIONS: usize = 20;
+/// 在这一台上打开别的设备。只给自己的页面，别的设备不能经这一台再去别处
+const THERE: &str = "/api/there";
 /// 命令多久没做完就先回答“还在做”，由页面再来问。
 const WAIT: Duration = Duration::from_millis(1500);
 const MAX_JOBS: usize = 32;
@@ -77,14 +82,6 @@ const MAX_JOBS: usize = 32;
 const MAX_DEVICE_JOBS: usize = 16;
 /// 做完的命令的结果留多久。
 const KEEP_RESULT: Duration = Duration::from_secs(600);
-
-type Hash = [u8; 32];
-
-struct Session {
-    cookie: Hash,
-    token: Hash,
-    used: Instant,
-}
 
 /// 一个正在做、或做完了等人来取结果的命令。
 struct Work {
@@ -133,12 +130,13 @@ impl Jobs {
 pub struct Web {
     system: Arc<System>,
     address: SocketAddr,
-    codes: Mutex<Vec<(Hash, Instant)>>,
-    sessions: Mutex<Vec<Session>>,
+    gate: Gate,
+    /// 连得到别的设备时才有
+    there: Option<Arc<There>>,
     jobs: Mutex<Jobs>,
     changed: Condvar,
     next_job: AtomicU64,
-    connections: AtomicUsize,
+    connections: Arc<AtomicUsize>,
 }
 
 /// 打开界面用的。
@@ -153,17 +151,6 @@ pub struct Opening {
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn secret() -> io::Result<String> {
-    let mut b = [0; 32];
-    getrandom::fill(&mut b).map_err(io::Error::other)?;
-    Ok(b.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// 只存和比较校验和：比较花的时间泄露不出原文。
-fn hash(s: &str) -> Hash {
-    Sha256::digest(s.as_bytes()).into()
 }
 
 fn css(body: &'static str) -> (&'static str, &'static [u8]) {
@@ -192,6 +179,11 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
         "/main.js" => js(file!("main.js")),
         "/api.js" => js(file!("api.js")),
+        "/guest.js" => js(file!("guest.js")),
+        "/there.css" => css(file!("there.css")),
+        "/devices.js" => js(file!("devices.js")),
+        "/helping.js" => js(file!("helping.js")),
+        "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
         "/about.js" => js(file!("about.js")),
@@ -238,6 +230,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
+        "/return.js" => js(file!("return.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
         "/moves.js" => js(file!("moves.js")),
@@ -414,7 +407,18 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Devices {}
         | RenameDevice { .. }
         | SetDeviceRights { .. }
-        | RemoveDevice { .. } => Ok(()),
+        | RemoveDevice { .. }
+        | NameThisDevice { .. }
+        | SetLinking { .. }
+        | SetIdentity { .. }
+        | StartPairing {}
+        | JoinDevice { .. }
+        | Pairing {}
+        | AcceptPairing { .. }
+        | StopPairing {}
+        | HelpOthers { .. }
+        | StopHelping {}
+        | HelpingNow {} => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -493,11 +497,6 @@ fn error(e: CommandError) -> Reply {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Login {
-    code: String,
-}
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct Sample {
     sample: String,
 }
@@ -511,49 +510,17 @@ fn body<T: DeserializeOwned>(body: &[u8]) -> CommandResult<T> {
     serde_json::from_slice(body).map_err(|e| invalid(format!("看不懂的命令：{e}")))
 }
 
-/// 连接的另一头是不是别的用户的程序。查不到时当作不是，还有登录把关。
-/// 源地址可以是 127.0.0.0/8 里的任何一个，浏览器总是用 127.0.0.1，别的都不要。
-#[cfg(any(target_os = "linux", target_os = "android"))]
-fn is_other_user(peer: SocketAddr, ours: SocketAddr) -> bool {
-    let me = rustix::process::geteuid().as_raw();
-    // 每行：序号 本端 对端 状态 队列 定时 重传 uid …；地址是 地址:端口，都是十六进制
-    if peer.ip() != Ipv4Addr::LOCALHOST {
-        return true;
-    }
-    let (from, to) = (
-        format!("0100007F:{:04X}", peer.port()),
-        format!("0100007F:{:04X}", ours.port()),
-    );
-    ["/proc/net/tcp", "/proc/net/tcp6"].iter().any(|table| {
-        std::fs::read_to_string(table).is_ok_and(|t| {
-            t.lines().skip(1).any(|l| {
-                let f: Vec<&str> = l.split_whitespace().collect();
-                f.len() > 7
-                    && f[1].ends_with(&from)
-                    && f[2].ends_with(&to)
-                    // 已经关闭、等着过期的，uid 都是 0
-                    && f[3] != "06"
-                    && f[7].parse() != Ok(me)
-            })
-        })
-    })
-}
-#[cfg(not(any(target_os = "linux", target_os = "android")))]
-fn is_other_user(_: SocketAddr, _: SocketAddr) -> bool {
-    false
-}
-
 /// 页面要的一个文件，不含秘密。
 pub struct Page {
     pub kind: &'static str,
     pub body: &'static [u8],
     /// 要一起给的头：CSP 等
-    pub headers: Vec<(&'static str, &'static str)>,
+    pub headers: Vec<(&'static str, Cow<'static, str>)>,
 }
 
 impl Page {
     /// 当成文字给出来；不是文字的（画布的引擎）写成 base64，第二项为真。
-    pub fn text(&self) -> (std::borrow::Cow<'static, str>, bool) {
+    pub fn text(&self) -> (Cow<'static, str>, bool) {
         match std::str::from_utf8(self.body) {
             Ok(s) => (s.into(), false),
             Err(_) => (base64(self.body).into(), true),
@@ -566,27 +533,31 @@ pub fn page(path: &str) -> Option<Page> {
     Some(Page {
         kind,
         body,
-        headers: http::security(path).collect(),
+        headers: Policy::of(path).headers(),
     })
 }
 
 impl Web {
-    fn new(system: Arc<System>, address: SocketAddr) -> Arc<Self> {
+    fn new(system: Arc<System>, address: SocketAddr, listens: bool) -> Arc<Self> {
+        // cookie 不区分端口，名字带上端口，两个常驻进程才不会互相覆盖
+        let cookie = format!("wishledger_{}", address.port());
+        let gate = Gate::new(address.to_string(), Some(cookie));
+        let there = listens.then(|| Arc::new(There::new(system.clone(), gate.origin())));
         Arc::new(Self {
             system,
             address,
-            codes: Mutex::default(),
-            sessions: Mutex::default(),
+            gate,
+            there,
             jobs: Mutex::default(),
             changed: Condvar::new(),
             next_job: AtomicU64::new(1),
-            connections: AtomicUsize::new(0),
+            connections: Arc::default(),
         })
     }
 
     /// 不监听：由同一个 app 里的外壳转交，见 [`Web::call`]。
     pub fn inside(system: Arc<System>) -> Arc<Self> {
-        Self::new(system, (Ipv4Addr::UNSPECIFIED, 0).into())
+        Self::new(system, (Ipv4Addr::UNSPECIFIED, 0).into(), false)
     }
 
     /// 外壳转交的一个请求，返回状态和 JSON。调用的人要保证它来自我们自己的页面。
@@ -603,12 +574,16 @@ impl Web {
         path: &str,
         body: &[u8],
     ) -> (u16, Cow<'static, [u8]>) {
-        let r = match self.may_ask(device, path) {
+        let r = self.from_device(device, path, body);
+        (r.status, r.body)
+    }
+
+    fn from_device(self: &Arc<Self>, device: &DeviceKey, path: &str, body: &[u8]) -> Reply {
+        match self.may_ask(device, path) {
             Some(Ok(())) => self.sized_api(Some(device), path, body),
             Some(Err(e)) => error(e),
             None => Reply::text(404, "没有这个接口"),
-        };
-        (r.status, r.body)
+        }
     }
 
     /// 认不认得这台设备。
@@ -639,16 +614,8 @@ impl Web {
     /// 开始监听。端口由系统分配。
     pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        let web = Self::new(system, listener.local_addr()?);
-        let w = web.clone();
-        std::thread::spawn(move || {
-            for s in listener.incoming() {
-                match s {
-                    Ok(s) => w.accept(s),
-                    Err(_) => std::thread::sleep(Duration::from_millis(100)),
-                }
-            }
-        });
+        let web = Self::new(system, listener.local_addr()?, true);
+        gate::serve(vec![listener], &web, &web.connections);
         Ok(web)
     }
 
@@ -658,16 +625,7 @@ impl Web {
 
     /// 新的一次性口令。
     pub fn open(&self) -> io::Result<Opening> {
-        let code = secret()?;
-        let now = Instant::now();
-        let mut codes = lock(&self.codes);
-        codes.retain(|(_, t)| now.duration_since(*t) < CODE_TIME);
-        if codes.len() >= MAX_SESSIONS {
-            codes.remove(0);
-        }
-        codes.push((hash(&code), now));
-        drop(codes);
-        let url = format!("http://{}/#code={code}", self.address);
+        let url = self.gate.url()?;
         let dir = &self.system.options().data_dir;
         let (page, new) = (dir.join("open.html"), dir.join("open.html.new"));
         let _ = std::fs::remove_file(&new);
@@ -687,92 +645,10 @@ impl Web {
         Ok(Opening { url, page })
     }
 
-    fn accept(self: &Arc<Self>, mut s: TcpStream) {
-        let Ok(peer) = s.peer_addr() else { return };
-        if self.connections.load(Ordering::Relaxed) >= MAX_CONNECTIONS
-            || is_other_user(peer, self.address)
-        {
-            return;
-        }
-        struct Count(Arc<Web>);
-        impl Drop for Count {
-            fn drop(&mut self) {
-                self.0.connections.fetch_sub(1, Ordering::Relaxed);
-            }
-        }
-        self.connections.fetch_add(1, Ordering::Relaxed);
-        let me = Count(self.clone());
-        let _ = std::thread::Builder::new().spawn(move || {
-            let me = me;
-            let (reply, head) = match http::read(&mut s, |r| me.0.accepts(r)) {
-                Ok(Ok(r)) => (me.0.handle(&r), r.method == "HEAD"),
-                Ok(Err(e)) => (e, false),
-                Err(_) => return,
-            };
-            let _ = http::write(&mut s, &reply, head);
-        });
-    }
-
-    /// 内容最多收多大、收多久；只有登录后交来应用文件、当场选的文件的可以大。
-    fn accepts(&self, r: &Request) -> (usize, Duration) {
-        match most(&r.path) {
-            max if max > http::MAX_BODY && self.logged_in(r) => (max, Duration::from_secs(60)),
-            _ => (http::MAX_BODY, http::READ_TIME),
-        }
-    }
-
-    fn handle(self: &Arc<Self>, r: &Request) -> Reply {
-        let host = self.address.to_string();
-        if r.header("host") != Some(&host) {
-            return Reply::text(421, "地址不对");
-        }
-        if matches!(r.method.as_str(), "GET" | "HEAD") {
-            // 页面本身没有秘密，数据都要登录后才能取
-            if r.path == "/licenses.txt" {
-                return match updates::third_party() {
-                    Some(t) => Reply::new(200, "text/plain; charset=utf-8", t),
-                    None => Reply::text(404, "没有带清单"),
-                };
-            }
-            return match asset(&r.path) {
-                Some((kind, body)) => Reply {
-                    path: if r.path == http::WORKER {
-                        http::WORKER
-                    } else {
-                        ""
-                    },
-                    ..Reply::new(200, kind, body)
-                },
-                None => Reply::text(404, "没有这个页面"),
-            };
-        }
-        if r.method != "POST" {
-            return Reply::text(405, "不支持");
-        }
-        let origin = format!("http://{host}");
-        if r.header("origin") != Some(&origin)
-            || r.has("sec-fetch-site") && r.header("sec-fetch-site") != Some("same-origin")
-        {
-            return Reply::text(403, "不是从这个界面发来的");
-        }
-        let kind = r.header("content-type").unwrap_or_default();
-        let kind = kind.split(';').next().unwrap_or_default().trim();
-        if !kind.eq_ignore_ascii_case("application/json") {
-            return Reply::text(415, "只接受 JSON");
-        }
-        if r.path == "/api/login" {
-            return self.login(r);
-        }
-        if !self.logged_in(r) {
-            return Reply::text(401, "没有登录，或登录已失效");
-        }
-        self.api(None, &r.path, &r.body)
-    }
-
     /// 已经知道是谁发来的了：`from` 是别的设备，没有就是这一台自己的页面。
     fn api(self: &Arc<Self>, from: Option<&DeviceKey>, path: &str, content: &[u8]) -> Reply {
         match path {
-            STATUS => match self.status() {
+            STATUS => match self.status(from) {
                 Ok(v) => reply(v.to_string().into_bytes()),
                 Err(e) => error(e),
             },
@@ -812,75 +688,16 @@ impl Web {
                 Ok(j) => self.job(from, j.job, Duration::from_millis(300)),
                 Err(e) => error(e),
             },
+            THERE if from.is_none() => match &self.there {
+                Some(t) => t.answer(content),
+                None => error(invalid("这一台没有连着别的设备")),
+            },
             _ => Reply::text(404, "没有这个接口"),
         }
     }
 
-    fn cookie_name(&self) -> String {
-        // cookie 不区分端口，名字带上端口，两个常驻进程才不会互相覆盖
-        format!("wishledger_{}", self.address.port())
-    }
-
-    fn login(&self, r: &Request) -> Reply {
-        let now = Instant::now();
-        let ok = body::<Login>(&r.body).is_ok_and(|l| {
-            let h = hash(&l.code);
-            let mut codes = lock(&self.codes);
-            codes.retain(|(_, t)| now.duration_since(*t) < CODE_TIME);
-            let i = codes.iter().position(|(c, _)| *c == h);
-            i.map(|i| codes.remove(i)).is_some()
-        });
-        if !ok {
-            return Reply::text(401, "这个链接用过了或已过期");
-        }
-        let (Ok(cookie), Ok(token)) = (secret(), secret()) else {
-            return Reply::text(500, "取不到随机数");
-        };
-        let mut sessions = lock(&self.sessions);
-        if sessions.len() >= MAX_SESSIONS {
-            sessions.sort_by_key(|s| s.used);
-            sessions.remove(0);
-        }
-        sessions.push(Session {
-            cookie: hash(&cookie),
-            token: hash(&token),
-            used: now,
-        });
-        let mut out = reply(json!({"token": token}).to_string().into_bytes());
-        out.cookie = Some(format!(
-            "{}={cookie}; Path=/api/; HttpOnly; SameSite=Strict",
-            self.cookie_name()
-        ));
-        out
-    }
-
-    fn logged_in(&self, r: &Request) -> bool {
-        let name = self.cookie_name();
-        let cookie = r.header("cookie").and_then(|c| {
-            c.split(';')
-                .filter_map(|p| p.trim().split_once('='))
-                .find(|(k, _)| *k == name)
-        });
-        let (Some((_, cookie)), Some(token)) = (cookie, r.header("x-wishledger-token")) else {
-            return false;
-        };
-        let (cookie, token, now) = (hash(cookie), hash(token), Instant::now());
-        let mut sessions = lock(&self.sessions);
-        sessions.retain(|s| now.duration_since(s.used) < IDLE_TIME);
-        match sessions
-            .iter_mut()
-            .find(|s| s.cookie == cookie && s.token == token)
-        {
-            Some(s) => {
-                s.used = now;
-                true
-            }
-            None => false,
-        }
-    }
-
     /// 页面每两秒来问一次：待批准的，和账本有没有新记录。
-    fn status(&self) -> CommandResult<Value> {
+    fn status(&self, from: Option<&DeviceKey>) -> CommandResult<Value> {
         let approvals = self.system.execute(Command::Approvals {})?;
         let Response::Approvals(approvals) = approvals else {
             return Err(invalid("内部错误"));
@@ -888,7 +705,7 @@ impl Web {
         let Response::Home(home) = self.system.execute(Command::Home {})? else {
             return Err(invalid("内部错误"));
         };
-        Ok(json!({
+        let mut now = json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
             "samples": bundled::samples(),
@@ -896,7 +713,12 @@ impl Web {
             "home": home,
             // 待批准的页面用来看出“实际位置”和写的是不是同一处
             "home_folder": self.system.home_folder(),
-        }))
+        });
+        // 从别的设备来看的：页面收起它不能做的（guest.js）；这一台换了版本，页面要重新取
+        if let Some(d) = from.and_then(|d| self.system.device(d)) {
+            now["guest"] = json!({"rights": d.rights, "pages": pack::Pack::own().sum});
+        }
+        Ok(now)
     }
 
     /// 在另一个线程里执行。等审批可能要几分钟，不能一直占着浏览器有限的连接。
@@ -967,6 +789,55 @@ impl Web {
         match from.map(|(d, need)| self.system.check_device(&d, need)) {
             Some(Err(e)) => error(e),
             _ => reply(body),
+        }
+    }
+}
+
+impl Behind for Web {
+    const MOST: usize = 32;
+
+    /// 只有登录后交来应用文件、当场选的文件的可以大。
+    fn room(&self, r: &Request) -> Room {
+        match most(&r.path) {
+            most if most > http::MAX_BODY && self.gate.logged_in(r) => Room {
+                most,
+                time: Duration::from_secs(60),
+                seat: None,
+            },
+            _ => Room::SMALL,
+        }
+    }
+
+    fn handle(self: &Arc<Self>, r: &Request) -> Reply {
+        if !self.gate.right_host(r) {
+            return Reply::text(421, "地址不对");
+        }
+        match r.method.as_str() {
+            // 页面本身没有秘密，数据都要登录后才能取
+            "GET" | "HEAD" => {}
+            "POST" => {
+                return match self.gate.enter(r) {
+                    Ok(()) => self.api(None, &r.path, &r.body),
+                    Err(e) => e,
+                };
+            }
+            _ => return Reply::text(405, "不支持"),
+        }
+        if r.path == LICENSES {
+            return match updates::third_party() {
+                Some(t) => Reply::new(200, "text/plain; charset=utf-8", t),
+                None => Reply::text(404, "没有带清单"),
+            };
+        }
+        if let Some(page) = self.there.as_ref().and_then(|t| t.page(&r.path)) {
+            return page;
+        }
+        match asset(&r.path) {
+            Some((kind, body)) => Reply {
+                policy: Policy::of(&r.path),
+                ..Reply::new(200, kind, body)
+            },
+            None => Reply::text(404, "没有这个页面"),
         }
     }
 }

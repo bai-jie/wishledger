@@ -223,7 +223,7 @@ fn run(a: Args) -> Result<(), String> {
 
 fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) -> tauri::Result<()> {
     let own = pages::OWN.parse().expect("固定的");
-    let (go, save) = (shared.clone(), shared.clone());
+    let (go, save, shown) = (shared.clone(), shared.clone(), shared.clone());
     let (on_go, on_load, on_title, on_save, on_close) = (
         tell.clone(),
         tell.clone(),
@@ -243,7 +243,7 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
         // 界面看到它才显示“打开文件夹”
         .initialization_script("window.wishledgerDesktop = true")
         .devtools(cfg!(debug_assertions))
-        .on_navigation(move |u| match pages::check(u, go.origin().as_deref()) {
+        .on_navigation(move |u| match go.check(u) {
             Go::Yes => true,
             Go::No => false,
             Go::Retry => {
@@ -266,7 +266,10 @@ fn window(app: &tauri::App, shared: &Arc<Shared>, tell: &Tell, visible: bool) ->
         // 拖进来的文件由网页自己接
         .disable_drag_drop_handler()
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        // 只有整个窗口换了页才会来，框里的不会
         .on_page_load(move |_, p| {
+            let there = pages::is_there(p.url(), shown.origin().as_deref());
+            shown.there.store(there, Ordering::Relaxed);
             if p.event() == tauri::webview::PageLoadEvent::Finished {
                 on_load(Event::Loaded(p.url().clone()));
             }

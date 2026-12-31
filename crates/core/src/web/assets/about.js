@@ -2,6 +2,7 @@
 
 import { ApiError, onDesktop, onPhone, run, shell, thirdParty } from "/api.js";
 import { action, block, button, copy, exact, fill, h, message, u } from "/dom.js";
+import { guest, onlyThere } from "/guest.js";
 import { icon } from "/icons.js";
 import { time } from "/words.js";
 
@@ -35,7 +36,7 @@ function news(a) {
       top.files.some((f) => f.endsWith("-test-signed.apk"))
         && h("p", { class: "error-text" }, "这个包是临时签名的，要先卸载现在的才能装，数据会清空。")]
       : [h("h3", {}, "有新版本，但没有这台设备能装的"), h("p", {}, exact(newer[0].name))],
-    h("div", { class: "buttons" }, toPage(top ?? newer[0])),
+    guest() ? h("p", {}, `${onlyThere("更新")}。`) : h("div", { class: "buttons" }, toPage(top ?? newer[0])),
     all.length > 0 && h("details", {}, h("summary", {}, "改了什么"),
       all.map((r) => h("div", { class: "about-changes" }, h("p", { class: "hint" }, exact(r.name)),
         h("ul", {}, r.changes.map((c) => h("li", {}, u(c))))))));
@@ -49,7 +50,7 @@ const said = ({ checked, failed, newer }) => [
 function updates(a, redraw) {
   const title = h("h2", {}, "检查更新");
   if (!a.updates) return h("section", {}, title, h("p", {}, "自己编译的版本，不检查更新。"));
-  const box = h("input", { type: "checkbox", role: "switch", name: "daily-updates", checked: a.updates.daily });
+  const box = h("input", { type: "checkbox", role: "switch", name: "daily-updates", checked: a.updates.daily, needs: "set_daily_updates" });
   const note = h("span", { role: "status" });
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -63,7 +64,7 @@ function updates(a, redraw) {
     box.disabled = false;
   });
   return h("section", {}, title, news(a), h("div", { role: "status" }, said(a.updates)),
-    h("div", { class: "buttons" }, action("检查更新", async () => redraw(await run("check_updates")), {}, "正在看…")),
+    h("div", { class: "buttons" }, action("检查更新", async () => redraw(await run("check_updates")), { needs: "check_updates" }, "正在看…")),
     h("label", { class: "check" }, "每天自动看一次", box), note,
     h("p", { class: "hint" }, "会连到 ", exact(a.updates.host), "，它看得到你的 IP 地址，不带版本号。不会自己下载或安装。"));
 }

@@ -4,28 +4,45 @@
 //!   一台：wishledger __try-link wait              打印一串字
 //!   另一台：wishledger __try-link to '那一串字'
 //!   只有一台：wishledger __try-link cost          自己连自己，看安全层多花多少
+//!   第三台：wishledger __try-link relay …         帮那两头连接，打印给它们的 --relay
+//!
+//! 试不怀好意的另一台：`pretend 配对码 文件夹` 像平常的设备那样配对，之后问什么都照文件夹里的答。
 //!
 //! 模拟两个家用路由器的跑法见 tests/link/README.md。
 
 use std::{
+    fs,
     io::{Read, Write},
     net::Shutdown,
+    path::{Component, Path, PathBuf},
     str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
 };
 
-use clap::Subcommand;
+use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
+    devices::DeviceKind,
     helper::Helper,
     link::{
         ask::{Answer, Answers, LARGEST, Peer},
+        code::Code,
         control::NetworkSeed,
         listen::listen,
-        network::{Address, Network, Relay},
+        network::{Address, Helping, Network, NetworkKey, Relay},
+        pair::{self, Card, Knock},
         process::{Process, Setup},
         secure::{self, DeviceKey, Identity},
+    },
+};
+#[cfg(not(target_os = "android"))]
+use {
+    std::net::{IpAddr, Ipv4Addr, SocketAddr},
+    wishledger_core::link::{
+        certificate::CertificateSeed,
+        control::Known,
+        relay::{self, RelayProcess},
     },
 };
 
@@ -39,10 +56,9 @@ pub enum End {
         /// 用哪个 UDP 端口，0 是随便
         #[arg(long, default_value_t = 0)]
         port: u16,
-        /// 经谁中转：IP:端口/证书的 SHA-256
-        #[arg(long, value_parser = relay)]
-        relay: Option<Relay>,
-        /// 不给局域网里的地址，对方就只能先经中转
+        #[command(flatten)]
+        with: With,
+        /// 不给自己的地址，对方就只能先经中转
         #[arg(long, requires = "relay")]
         hide: bool,
     },
@@ -55,13 +71,70 @@ pub enum End {
         /// 每个方向传多少 MB，0 是不传
         #[arg(long, default_value_t = 64)]
         megabytes: usize,
+        #[command(flatten)]
+        with: With,
     },
+    /// 帮另外两头连接：当中转，也告诉它们从外面看在哪里
+    #[cfg(not(target_os = "android"))]
+    Relay {
+        /// 从外面看，这台在哪里
+        address: IpAddr,
+        /// 用哪个端口，TCP 和 UDP 都是它
+        #[arg(long, default_value_t = relay::PORT)]
+        port: u16,
+        /// 放行谁：一行一把网络公钥，改了马上生效
+        #[arg(long)]
+        allow: PathBuf,
+    },
+    /// 造一把网络私钥存到文件里，打印公钥，给 relay 的名单用
+    Key { file: PathBuf },
     /// 自己连自己，经过和不经过安全层各传几次
     Cost {
         /// 每次传多少 MB
         #[arg(long, default_value_t = 100)]
         megabytes: usize,
     },
+    /// 冒充一台设备：先照配对码配对，再有人来问什么路径，就原样给文件夹里的哪个文件
+    Pretend { code: String, folder: PathBuf },
+}
+
+/// 照文件夹里的答，不管是谁问的。
+struct Pretend(PathBuf);
+
+impl Answers for Pretend {
+    fn knows(&self, _: &DeviceKey) -> bool {
+        true
+    }
+    fn accepts(&self, _: &DeviceKey, _: &str) -> usize {
+        1 << 20
+    }
+    fn answer(&self, _: &DeviceKey, path: &str, _: Vec<u8>) -> Answer {
+        let inside = Path::new(path.trim_start_matches('/'));
+        if !inside
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Answer::text(404, "没有");
+        }
+        match std::fs::read(self.0.join(inside)) {
+            Ok(body) if path.starts_with("/api/") => Answer {
+                kind: "application/json".into(),
+                ..Answer::bytes(body)
+            },
+            Ok(body) => Answer::bytes(body),
+            Err(_) => Answer::text(404, "没有"),
+        }
+    }
+}
+
+#[derive(Args)]
+pub struct With {
+    /// 经谁中转：IP:端口/证书的 SHA-256，后面还可以有 /它的网络公钥
+    #[arg(long, value_parser = helping)]
+    relay: Option<Helping>,
+    /// 用 key 存的那把网络私钥，不写就用新的
+    #[arg(long, value_parser = seed)]
+    key: Option<NetworkSeed>,
 }
 
 /// 等着的那一头在哪、是谁。
@@ -78,12 +151,20 @@ impl FromStr for There {
     }
 }
 
-fn relay(s: &str) -> Result<Relay, String> {
-    let (at, certificate) = s.split_once('/').ok_or("要写成 IP:端口/证书的 SHA-256")?;
-    Ok(Relay {
-        at: at.parse().map_err(|e| format!("{at}：{e}"))?,
-        certificate: certificate.parse()?,
+fn helping(s: &str) -> Result<Helping, String> {
+    let mut parts = s.split('/');
+    let mut next = || parts.next().ok_or("要写成 IP:端口/证书的 SHA-256");
+    let (at, certificate) = (next()?, next()?.parse()?);
+    let at = at.parse().map_err(|e| format!("{at}：{e}"))?;
+    Ok(Helping {
+        host: parts.next().map(str::parse).transpose()?,
+        ..Relay { at, certificate }.into()
     })
+}
+
+fn seed(file: &str) -> Result<NetworkSeed, String> {
+    let text = fs::read_to_string(file).map_err(|e| format!("{file}：{e}"))?;
+    Ok(NetworkSeed(text.trim().parse::<NetworkKey>()?.0))
 }
 
 struct Echo;
@@ -98,29 +179,31 @@ impl Answers for Echo {
     }
     fn answer(&self, _: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
         match path {
-            "/echo" => Answer { status: 200, body },
+            "/echo" => Answer::bytes(body),
             "/take" => Answer::text(200, &body.len().to_string()),
-            "/give" => Answer {
-                status: 200,
-                body: vec![0x5a; PART],
-            },
+            "/give" => Answer::bytes(vec![0x5a; PART]),
             _ => Answer::text(404, "没有"),
         }
     }
 }
 
-fn start(port: u16, relays: Vec<Relay>) -> Result<(Arc<Process>, Arc<Identity>), String> {
-    let helper = Helper::current().map_err(|e| format!("找不到自己的程序：{e}"))?;
-    let mut setup = Setup::new(helper, NetworkSeed::random()?);
-    (setup.port, setup.relays) = (port, relays);
+fn helper() -> Result<Helper, String> {
+    Helper::current().map_err(|e| format!("找不到自己的程序：{e}"))
+}
+
+fn start(port: u16, with: With) -> Result<(Arc<Process>, Arc<Identity>), String> {
+    let key = with.key.map_or_else(NetworkSeed::random, Ok)?;
+    let mut setup = Setup::new(helper()?, key);
+    (setup.port, setup.relays) = (port, with.relay.into_iter().collect());
     let (_, me) = Identity::generate()?;
     Ok((Arc::new(Process::start(setup)), Arc::new(me)))
 }
 
 pub fn run(end: End) -> Result<(), String> {
     match end {
-        End::Wait { port, relay, hide } => {
-            let (network, me) = start(port, relay.clone().into_iter().collect())?;
+        End::Wait { port, with, hide } => {
+            let relay = with.relay.as_ref().map(|h| h.relay.clone());
+            let (network, me) = start(port, with)?;
             let mut at = network.address()?;
             // 中转刚连上时地址里还没有它
             at.relay = at.relay.or(relay);
@@ -131,17 +214,21 @@ pub fn run(end: End) -> Result<(), String> {
             let there = serde_json::to_string(&There { device, at }).map_err(|e| e.to_string())?;
             println!("在另一台上运行：\nwishledger __try-link to '{there}'");
             let answers: Arc<dyn Answers> = Arc::new(Echo);
-            listen(&*network, &me, &answers);
+            listen(&*network, &me, &answers, &Arc::default());
             Err("网络停了".into())
         }
         End::To {
             there,
             seconds,
             megabytes,
+            mut with,
         } => {
-            let (network, me) = start(0, there.at.relay.clone().into_iter().collect())?;
+            let theirs = there.at.relay.clone().map(Into::into);
+            with.relay = with.relay.or(theirs);
+            let (network, me) = start(0, with)?;
             println!("这一台：{:?}", network.address()?.ips);
-            let peer = Peer::new(network.clone(), me, there.device, there.at.clone());
+            let (net, at) = (network.clone(), there.at.clone());
+            let peer = Peer::new(net, me, Arc::default(), there.device, at);
             watch(&*network, &peer, &there, Duration::from_secs(seconds));
             if megabytes > 0 {
                 speed(&peer, megabytes)?;
@@ -149,8 +236,100 @@ pub fn run(end: End) -> Result<(), String> {
             }
             Ok(())
         }
+        #[cfg(not(target_os = "android"))]
+        End::Relay {
+            address,
+            port,
+            allow,
+        } => help(address, port, &allow),
+        End::Key { file } => {
+            let key = NetworkSeed::random()?;
+            let text = NetworkKey(key.0).to_string();
+            fs::write(&file, text).map_err(|e| format!("{}：{e}", file.display()))?;
+            println!("{}", key.key()?);
+            Ok(())
+        }
         End::Cost { megabytes } => cost(megabytes),
+        End::Pretend { code, folder } => pretend(&code, folder),
     }
+}
+
+/// 一直帮忙连接，名单每 0.1 秒看一次。
+#[cfg(not(target_os = "android"))]
+fn help(address: IpAddr, port: u16, allow: &Path) -> Result<(), String> {
+    let list = || -> Vec<NetworkKey> {
+        let text = fs::read_to_string(allow).unwrap_or_default();
+        text.lines().filter_map(|l| l.trim().parse().ok()).collect()
+    };
+    let key = NetworkSeed::random()?;
+    let me = key.key()?;
+    let known = |keys: Vec<NetworkKey>| Known {
+        keys,
+        others: false,
+    };
+    let sockets = relay::listen(port).map_err(|e| format!("端口 {port} 听不了：{e}"))?;
+    let setup = relay::Setup::new(helper()?, CertificateSeed::random()?, sockets);
+    let relay = RelayProcess::start(setup)?;
+    relay.ready()?;
+    let mut setup = Setup::new(helper()?, key);
+    // 自己也经它中转：只能用 TCP 的设备要找到这一台，也得经过它
+    setup.relays = vec![relay.at(Ipv4Addr::LOCALHOST.into()).into()];
+    setup.outside = vec![SocketAddr::new(address, port)];
+    (setup.port, setup.known) = (port, known(vec![]));
+    let network = Process::start(setup);
+    network.address()?;
+    let at = relay.at(address);
+    println!("--relay {}/{}/{me}", at.at, at.certificate);
+    let pid = (relay.pid(), network.pid());
+    println!("中转的进程 {:?}，网络进程 {:?}", pid.0, pid.1);
+    let (mut now, mut said) = (vec![], None);
+    loop {
+        let new = list();
+        if new != now {
+            network.known(known(new.clone()));
+            relay.allow(new.iter().copied().chain([me]).collect());
+            println!("名单里有 {} 台", new.len());
+            now = new;
+        }
+        let traffic = relay.traffic();
+        if said.as_ref() != Some(&traffic) {
+            let others = traffic.connected.iter().filter(|k| **k != me).count();
+            println!("连着 {others} 台，转了 {} 字节", traffic.bytes);
+            said = Some(traffic);
+        }
+        if let Some(why) = relay.trouble() {
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn pretend(code: &str, folder: PathBuf) -> Result<(), String> {
+    let code = Code::read(code).map_err(|e| e.to_string())?;
+    let (network, me) = start(
+        0,
+        With {
+            relay: None,
+            key: None,
+        },
+    )?;
+    let knock = Knock {
+        password: code.password,
+        who: Card {
+            name: "不怀好意的电脑".into(),
+            kind: DeviceKind::Computer,
+        },
+        at: network.address()?,
+    };
+    let stream = network.connect(&code.at, Duration::from_secs(20))?;
+    let failed = |e: pair::Failed| e.to_string();
+    let (mut s, _) = pair::knock(stream, &me, code.device, &knock).map_err(failed)?;
+    pair::answer(&mut s, Instant::now() + Duration::from_secs(300)).map_err(failed)?;
+    pair::noted(&mut s)?;
+    println!("{}", me.key());
+    let answers: Arc<dyn Answers> = Arc::new(Pretend(folder));
+    listen(&*network, &me, &answers, &Arc::default());
+    Err("网络停了".into())
 }
 
 fn way(network: &dyn Network, there: &There) -> String {
@@ -238,7 +417,11 @@ fn cpu() -> f64 {
 
 fn cost(megabytes: usize) -> Result<(), String> {
     const WAIT: Duration = Duration::from_secs(20);
-    let ((a, me), (b, it)) = (start(0, vec![])?, start(0, vec![])?);
+    let with = || With {
+        relay: None,
+        key: None,
+    };
+    let ((a, me), (b, it)) = (start(0, with())?, start(0, with())?);
     let (at, to) = (b.address()?, it.key());
     for secured in [false, true, false, true] {
         let (b, it) = (b.clone(), it.clone());

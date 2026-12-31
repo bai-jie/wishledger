@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import http from "node:http";
 import readline from "node:readline";
 import { NAME, launch } from "./browsers.mjs";
+import { devices } from "./link.mjs";
 
 const FAST = !!process.env.UI_FAST;
 const KEY = "sk-ui-test-0123456789";
@@ -32,10 +33,10 @@ await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
-// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒
+// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒、不认得框的一项权限
 const HARMLESS = {
   webkit: /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/,
-  firefox: /scroll-linked positioning effect|classified as a bounce tracker/,
+  firefox: /scroll-linked positioning effect|classified as a bounce tracker|unsupported feature name “clipboard-write”/,
 }[NAME] ?? /^$/;
 function watch(p) {
   p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
@@ -48,7 +49,8 @@ function watch(p) {
     }
   });
   p.on("request", (r) => {
-    if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
+    // 别的设备的页面在 localhost 上
+    if (!/^(http:\/\/(127\.0\.0\.1|localhost):|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
   });
 }
 watch(page);
@@ -147,7 +149,9 @@ async function shot(name, { only } = {}) {
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
-    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
+    // 截整页要改窗口大小，框里的页面有时来不及重画，成了空白：一屏放得下的不用
+    const tall = width !== 375 && await page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
+    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: tall });
   }
   await page.setViewport({ width: 1200, height: 860 });
   await page.emulateMediaFeatures([]);
@@ -5530,6 +5534,7 @@ const PARTS = {
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, asking, quitting],
   基本: [basics, folders, tightening],
+  设备: [() => devices({ host, context, page, until, sleep, step, shot })],
 };
 
 let code = 0;

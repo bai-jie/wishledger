@@ -24,12 +24,13 @@ use crate::{
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
-    devices::{Device, DeviceKey, DeviceRights},
+    devices::{DeviceKey, DeviceRights},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
     home::Home,
     ledger::Record,
+    linking::{DevicesInfo, HelpingNow, PairingNow},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
@@ -788,8 +789,51 @@ pub enum Command {
         app: String,
         look: AppLook,
     },
-    /// 认得的别的设备，见 devices.rs。配对以后才有
+    /// “我的设备”：这一台叫什么，认得的别的设备各怎样，见 devices.rs、linking/
     Devices {},
+    /// 给这一台起个名字，配对时别的设备看到它
+    NameThisDevice {
+        name: String,
+    },
+    /// 打开、关掉“和我的其他设备连接”
+    SetLinking {
+        on: bool,
+    },
+    /// 数据是从另一台机器复制来的，或这一台的私钥打不开了。
+    /// `new`：换一份新的，都要重新配对；否则接着用，原来那台不再用了
+    SetIdentity {
+        new: bool,
+    },
+    /// 显示一个配对码，等另一台来扫
+    StartPairing {},
+    /// 扫了、贴了另一台的配对码。那台上同意了才返回，可能要几分钟；进度用 `Pairing` 看
+    JoinDevice {
+        code: SecretValue,
+        /// 是我的设备；否则是别人的
+        mine: bool,
+    },
+    /// 配对到哪一步了
+    Pairing {},
+    /// 同意和扫了码的那台配对。都是用户看过、选过的
+    AcceptPairing {
+        device: DeviceKey,
+        name: String,
+        mine: bool,
+        rights: DeviceRights,
+    },
+    /// 停下配对，也就是不同意
+    StopPairing {},
+    /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
+    HelpOthers {
+        /// 公网 IP 或域名
+        address: String,
+        /// TCP 和 UDP 都用它
+        port: u16,
+    },
+    /// 不再帮忙连接。已经直连着的不受影响
+    StopHelping {},
+    /// 帮忙连接现在怎样
+    HelpingNow {},
     /// 给一台设备改个名字
     RenameDevice {
         device: DeviceKey,
@@ -890,6 +934,13 @@ impl Command {
                 | RenameDevice { .. }
                 | SetDeviceRights { .. }
                 | RemoveDevice { .. }
+                | NameThisDevice { .. }
+                | SetLinking { .. }
+                | SetIdentity { .. }
+                | JoinDevice { .. }
+                | AcceptPairing { .. }
+                | HelpOthers { .. }
+                | StopHelping {}
         )
     }
 }
@@ -1150,7 +1201,8 @@ pub enum ProblemKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub kind: ProblemKind,
-    pub app: String,
+    /// 哪个应用的；没有的是这一台帮忙连接的事
+    pub app: Option<String>,
     pub text: String,
     pub run_id: Option<i64>,
     /// 连续失败的，最近一次的原因
@@ -1273,7 +1325,9 @@ pub enum Response {
     LookPreview(Box<LookPreview>),
     LookWish(Box<LookWish>),
     LookNow(Box<LookNow>),
-    Devices(Vec<Device>),
+    Devices(Box<DevicesInfo>),
+    Pairing(Box<PairingNow>),
+    Helping(Box<HelpingNow>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,

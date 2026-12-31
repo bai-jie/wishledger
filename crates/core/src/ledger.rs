@@ -318,6 +318,12 @@ CREATE TABLE IF NOT EXISTS muted_updates(app TEXT PRIMARY KEY, digest TEXT NOT N
 CREATE TABLE IF NOT EXISTS devices(
   key TEXT PRIMARY KEY, name TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, mine INTEGER NOT NULL,
   rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
+-- 认得的设备在网络上的哪里（`link::network::Address`），和它让这一台做什么；它还没有说过时没有
+CREATE TABLE IF NOT EXISTS device_links(device TEXT PRIMARY KEY, address TEXT NOT NULL, gives TEXT);
+-- 我的设备里帮忙连接的：在哪里、只认哪张证书（`linking::helping::Offer`）
+CREATE TABLE IF NOT EXISTS device_helps(device TEXT PRIMARY KEY, offer TEXT NOT NULL);
+-- 这一台帮忙中转了多少字节，day 是从 1970 年起的第几天；不记是谁和谁
+CREATE TABLE IF NOT EXISTS relay_days(day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL);
 -- 从别的设备来的用户命令：记录的编号，和是哪一台；`request` 是它答复的请求
 CREATE TABLE IF NOT EXISTS device_commands(
   command INTEGER PRIMARY KEY, device TEXT NOT NULL, request INTEGER);

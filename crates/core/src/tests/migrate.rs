@@ -507,25 +507,38 @@ fn upgraded(before: &Dump) -> Dump {
     after
 }
 
-/// 从 25 升上来应该有的：多两张空表；自动提交过的以前不分是谁请求的，都算应用自己的。
+/// 从 25 升上来应该有的：多几张空表；自动提交过的以前不分是谁请求的，都算应用自己的。
 fn from_25(before: &Dump) -> Dump {
     let mut after = before.clone();
-    after.insert("devices".into(), vec![]);
-    after.insert("device_commands".into(), vec![]);
+    for t in OF_DEVICES {
+        after.insert(t.into(), vec![]);
+    }
     let sent = after.get_mut("auto_sends").unwrap();
     assert!(!sent.is_empty());
     sent.iter_mut().for_each(|r| r.push_str("|'[]'"));
     after
 }
 
+/// 格式 26 陆续多的几张表，只多表不加格式号：先做的那份数据里没有后来的几张。
+const OF_DEVICES: [&str; 5] = [
+    "devices",
+    "device_commands",
+    "device_links",
+    "device_helps",
+    "relay_days",
+];
+
 /// 从 26 升上来应该有的：别的应用给的编号，连同给它的应用一起认；替别的应用提交、写了编号、
 /// 还没确认的计划要重新预演。应用自己编的，和删了内容、查不出是谁给的，都不变。
 fn from_26(before: &Dump) -> Dump {
     let mut after = from_25(before);
-    for t in ["devices", "device_commands"] {
-        assert_eq!(before[t].len(), 1);
-        after.insert(t.into(), before[t].clone());
+    for t in OF_DEVICES {
+        if let Some(rows) = before.get(t) {
+            assert_eq!(rows.len(), 1, "{t}");
+            after.insert(t.into(), rows.clone());
+        }
     }
+    assert!(before.contains_key("device_commands"));
     let plans = after.get_mut("plans").unwrap();
     let all = plans.len();
     plans.retain(|p| !p.contains("'ready'") || !p.contains("relay.say@1"));

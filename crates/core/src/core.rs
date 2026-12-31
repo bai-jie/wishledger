@@ -21,9 +21,11 @@ use crate::{
     builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
     capability,
     contract_file::{Agreed, Catalog, Contracts},
+    devices::DeviceKind,
     helper::Helper,
     keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
+    linking::StartNetwork,
     locks::ActorLocks,
     manifest::{Config, Manifest, Package, Permissions, Trigger},
     news::SYSTEM,
@@ -249,6 +251,13 @@ pub struct SystemOptions {
     pub upgrading: Arc<dyn Fn() + Send + Sync>,
     /// 去哪里检查更新。自己编译的没有
     pub updates: Option<Channel>,
+    /// 怎么开设备互联的网络；没有就是平常的那种，在单独的进程里。测试换成假的
+    pub network: Option<StartNetwork>,
+    /// 这台机器的记号（`linking::machine`），看得出数据是从另一台复制来的
+    pub machine: Option<String>,
+    /// 这一台默认叫什么、是什么设备；没有就看机器自己的
+    pub device_name: Option<String>,
+    pub device_kind: Option<DeviceKind>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -298,6 +307,10 @@ impl SystemOptions {
             keyring_wait: keyring::WAIT,
             upgrading: Arc::new(|| {}),
             updates: Channel::ours(),
+            network: None,
+            machine: None,
+            device_name: None,
+            device_kind: None,
         }
     }
 }
@@ -443,6 +456,9 @@ pub struct Core {
     pub(crate) leaving: Mutex<BTreeSet<String>>,
     /// 安装和卸载一次一个
     pub(crate) installing: Mutex<()>,
+    /// 和别的设备之间开着的流
+    pub(crate) streams: Arc<crate::link::streams::Streams>,
+    pub(crate) linking: crate::linking::Linking,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
     pub(crate) me: std::sync::Weak<Core>,
     #[cfg(test)]
@@ -582,6 +598,8 @@ impl Core {
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),
+            streams: Default::default(),
+            linking: Default::default(),
             me: me.clone(),
             #[cfg(test)]
             fault: Mutex::new(None),

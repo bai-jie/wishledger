@@ -38,7 +38,7 @@ libc = "0.2.192"
 # 编二维码（qr.rs）；没有别的依赖
 qrcodegen = "1.8.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
-rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process"] }
+rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process", "system"] }
 # 设备互联的安全层（link/secure.rs）。ureq 已经带着它，加密后端也一样
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 schemars = { version = "1.2.3", features = ["preserve_order"] }

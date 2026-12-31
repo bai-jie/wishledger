@@ -39,6 +39,10 @@ use crate::{
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
+    link::{
+        ask::Answers,
+        links::{Line, Links},
+    },
     locks::Guard,
     manifest::{
         Config, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, Trigger, check_setting,
@@ -170,6 +174,7 @@ impl System {
     pub fn tick(&self) -> CommandResult<()> {
         self.core.check_clock()?;
         self.core.tick()?;
+        self.core.tick_links()?;
         self.core.settle_look()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -246,6 +251,7 @@ impl System {
     /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。
     pub fn shut_down(&self) {
         self.core.close();
+        self.core.stop_links();
         self.core.stop_answering();
         if let Err(e) = self.core.end_all_agents() {
             eprintln!("账本出错：{e}");
@@ -267,6 +273,42 @@ impl System {
     /// 认不认得这台设备。
     pub(crate) fn knows_device(&self, device: &DeviceKey) -> bool {
         self.core.knows_device(device)
+    }
+
+    /// 和别的设备之间开着的流都登记在这里，移除一台时才断得开。
+    pub fn streams(&self) -> &Arc<crate::link::streams::Streams> {
+        &self.core.streams
+    }
+
+    /// 记下的这台设备；不认得、移除了的没有。不算它在线。
+    pub(crate) fn device(&self, device: &DeviceKey) -> Option<devices::Device> {
+        self.core.device(device).ok().flatten()
+    }
+
+    /// 别的设备来问时由 `answers` 答。常驻进程开始时调用一次；网络什么时候开着由核心管。
+    pub(crate) fn serve_links(&self, answers: Arc<dyn Answers>) {
+        self.core.serve_links(answers);
+    }
+
+    /// 和别的设备之间的。没有开着就没有；关了再开是新的一份，所以每次现拿。
+    pub fn links(&self) -> Option<Arc<Links>> {
+        self.core.links()
+    }
+
+    /// 和一台设备之间的线；没有的话说为什么。
+    pub(crate) fn link_to(&self, device: &DeviceKey) -> Result<Arc<Line>, String> {
+        self.core.link_to(device)
+    }
+
+    /// 只给测试：用这几条线，不管该不该开着。
+    #[cfg(test)]
+    pub(crate) fn use_links(&self, links: Arc<Links>) {
+        self.core.use_links(links);
+    }
+
+    /// 手机上 app 打开、切到后台时调用：在后台时不连别的设备，免得费电。
+    pub fn links_asleep(&self, asleep: bool) {
+        self.core.links_asleep(asleep);
     }
 
     /// 这台设备现在能不能做要这种权限的事。
@@ -334,6 +376,8 @@ impl System {
                 }
             }
             Command::SetModelService { key: Some(_), .. } => body["key"] = json!(HIDDEN),
+            // 里面有口令
+            Command::JoinDevice { .. } => body["code"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
                     body["values"][key] = json!(HIDDEN);
@@ -675,7 +719,12 @@ impl System {
                 address,
             } => Response::Secret(c.set_secret(id, title, &send_to, value, address)?),
             Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
-            Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
+            Command::UnlockSecrets {} => {
+                let store = c.unlock_secrets()?;
+                // 这一台自己的私钥可能也在等
+                c.settle_links();
+                Response::SecretStore(store)
+            }
             Command::MoveSecrets { to, leave_locked } => {
                 Response::SecretStore(c.move_secrets(to, leave_locked)?)
             }
@@ -931,14 +980,55 @@ impl System {
             Command::SetAppLook { app, look } => {
                 Response::LookNow(Box::new(c.set_app_look(&app, look)?))
             }
-            Command::Devices {} => Response::Devices(c.devices()?),
+            Command::Devices {} => Response::Devices(Box::new(c.devices_info()?)),
             Command::RenameDevice { device, name } => {
-                Response::Devices(c.rename_device(&device, &name)?)
+                c.rename_device(&device, &name)?;
+                Response::Devices(Box::new(c.devices_info()?))
             }
             Command::SetDeviceRights { device, rights } => {
-                Response::Devices(c.set_device_rights(&device, rights)?)
+                c.set_device_rights(&device, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
             }
-            Command::RemoveDevice { device } => Response::Devices(c.remove_device(&device)?),
+            Command::RemoveDevice { device } => {
+                c.remove_device(&device)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::NameThisDevice { name } => {
+                c.name_this_device(&name)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::SetLinking { on } => {
+                c.set_linking(on)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::SetIdentity { new } => {
+                c.set_identity(new)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::StartPairing {} => Response::Pairing(Box::new(c.start_pairing()?)),
+            Command::JoinDevice { code, mine } => {
+                c.join_device(&code, mine)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::Pairing {} => Response::Pairing(Box::new(c.pairing_now()?)),
+            Command::AcceptPairing {
+                device,
+                name,
+                mine,
+                rights,
+            } => {
+                c.accept_pairing(device, name, mine, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::HelpOthers { address, port } => {
+                Response::Helping(Box::new(c.help_others(&address, port)?))
+            }
+            Command::StopHelping {} => Response::Helping(Box::new(c.stop_helping()?)),
+            Command::HelpingNow {} => Response::Helping(Box::new(c.helping_now()?)),
+            Command::StopPairing {} => {
+                c.stop_pairing();
+                Response::Pairing(Box::new(c.pairing_now()?))
+            }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
                 json_schema: codegen::json_schema(),
@@ -2497,6 +2587,15 @@ impl Core {
 
     fn problems(&self) -> CommandResult<Vec<Problem>> {
         let mut out = vec![];
+        if let Some(why) = self.helping_problem()? {
+            out.push(Problem {
+                kind: ProblemKind::Stuck,
+                app: None,
+                text: format!("别的设备现在不能经这一台连接：{why}"),
+                run_id: None,
+                failure: None,
+            });
+        }
         for a in self.apps()? {
             let mut moved = vec![];
             for c in (a.active.iter()).chain(a.pending.as_ref().map(|p| &p.config)) {
@@ -2513,7 +2612,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("不会因新文件运行：{why}"),
                     run_id: None,
                     failure: None,
@@ -2521,7 +2620,7 @@ impl Core {
             }
             out.extend(moved.into_iter().map(|(folder, now)| Problem {
                 kind: ProblemKind::Stuck,
-                app: a.app.clone(),
+                app: Some(a.app.clone()),
                 text: moved_text(&folder, &now),
                 run_id: None,
                 failure: None,
@@ -2529,7 +2628,7 @@ impl Core {
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("已暂停：{r}"),
                     run_id: None,
                     failure: None,
@@ -2541,7 +2640,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text,
                     run_id: None,
                     failure: None,
@@ -2552,7 +2651,7 @@ impl Core {
                 let e = e.lines().next().unwrap_or_default();
                 out.push(Problem {
                     kind: ProblemKind::Failing,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
                     run_id: a.last_failed_run,
                     failure: match a.last_failed_run {
@@ -2565,7 +2664,7 @@ impl Core {
         for (app, n) in self.unanswered_count()? {
             out.push(Problem {
                 kind: ProblemKind::Unanswered,
-                app,
+                app: Some(app),
                 text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
                 run_id: None,
                 failure: None,
@@ -2584,7 +2683,7 @@ impl Core {
                 if Some(o.request_id) == r.request_id && o.status == OperationStatus::Unknown {
                     out.push(Problem {
                         kind: ProblemKind::Unknown,
-                        app: o.app_id,
+                        app: Some(o.app_id),
                         text: format!("核对不出是否已执行：{}", o.summary),
                         run_id: Some(run),
                         failure: None,

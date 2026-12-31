@@ -20,6 +20,9 @@ debug = false
 opt-level = 3
 [profile.dev.package.similar]
 opt-level = 3
+# 压缩、解开给别的设备的页面
+[profile.dev.package.miniz_oxide]
+opt-level = 3
 # 构建时编译 WASM 用
 [profile.dev.package.cranelift-codegen]
 opt-level = 2

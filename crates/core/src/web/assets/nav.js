@@ -1,6 +1,7 @@
 // 导航：手机上是底部浮着的四个，宽屏在左边，另有固定的应用。
 
 import { h, fill, u } from "/dom.js";
+import { guest } from "/guest.js";
 import { icon, tile } from "/icons.js";
 import { look } from "/look.js";
 
@@ -9,7 +10,7 @@ const under = {
   apps: "apps", app: "apps", open: "apps", explain: "apps", data: "apps",
   wish: "wish", sample: "wish",
   timeline: "timeline", fix: "timeline",
-  me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", look: "me", phone: "me", help: "me", about: "me",
+  me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", devices: "me", look: "me", phone: "me", help: "me", about: "me",
 };
 export const partOf = (page) => under[page] ?? "apps";
 
@@ -47,7 +48,8 @@ export function drawNav(nav, { page, approvals, wishes, online, apps }) {
     pinned.length > 0 && h("div", { class: "nav-pinned" }, h("p", {}, "固定的应用"),
       h("ul", {}, pinned.map((a) => h("li", {}, h("a", { href: placeOf(a), "aria-current": on === a.app ? "page" : undefined },
         tile(a, "small"), u(a.name)))))),
-    h("p", { class: `connection ${online ? "" : "lost"}`, role: "status" }, online ? "后台在运行" : "连不上后台"));
+    // 从别的设备来看的，最上面一条写着连没连上
+    !guest() && h("p", { class: `connection ${online ? "" : "lost"}`, role: "status" }, online ? "后台在运行" : "连不上后台"));
   if (focused) nav.querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus();
   return true;
 }

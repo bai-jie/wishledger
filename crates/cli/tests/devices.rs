@@ -1,0 +1,201 @@
+//! 两个真的常驻进程，经过真的网络进程（iroh）：配对，操作，移除。口令过期、断开这些在
+//! `crates/core/src/linking/tests.rs` 里用假的网络试。
+
+use std::{
+    path::PathBuf,
+    process::{Child, Command as Program, Stdio},
+    time::{Duration, Instant},
+};
+
+use wishledger_core::{
+    Command, Response,
+    devices::DeviceRights,
+    linking::{DevicesInfo, Guest, LinkState, PairingNow},
+    secrets::SecretValue,
+    server,
+};
+
+const SOON: Duration = Duration::from_secs(60);
+
+struct Daemon {
+    child: Child,
+    data: PathBuf,
+    home: PathBuf,
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let limit = Instant::now() + SOON;
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(Instant::now() < limit, "一直没有{what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn program() -> Program {
+    Program::new(env!("CARGO_BIN_EXE_wishledger"))
+}
+
+impl Daemon {
+    fn start(home: PathBuf) -> Self {
+        std::fs::create_dir_all(&home).unwrap();
+        let data = home.join("data");
+        let child = program()
+            .args(["--data-dir".as_ref(), data.as_os_str()])
+            .args(["--home".as_ref(), home.as_os_str()])
+            .arg("serve")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let d = Self { child, data, home };
+        let socket = server::socket_path(&d.data);
+        until("开好", || server::connect(&socket).ok());
+        d
+    }
+    fn send(&self, c: &Command) -> Result<Response, String> {
+        let r = server::send(&self.data, &self.home, c).unwrap();
+        r.map_err(|e| e.message)
+    }
+    fn info(&self) -> DevicesInfo {
+        match self.send(&Command::Devices {}).unwrap() {
+            Response::Devices(d) => *d,
+            r => panic!("{r:?}"),
+        }
+    }
+    fn pairing(&self, c: &Command) -> PairingNow {
+        match self.send(c).unwrap() {
+            Response::Pairing(p) => *p,
+            r => panic!("{r:?}"),
+        }
+    }
+    fn name(&self, name: &str) {
+        let name = name.into();
+        self.send(&Command::NameThisDevice { name }).unwrap();
+    }
+    /// 命令行。
+    fn cli(&self, args: &[&str]) -> (bool, String) {
+        let out = program()
+            .args(["--data-dir".as_ref(), self.data.as_os_str()])
+            .args(["--home".as_ref(), self.home.as_os_str()])
+            .args(args)
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        let text = [out.stdout, out.stderr].concat();
+        (out.status.success(), String::from_utf8(text).unwrap())
+    }
+    fn is_up(&self) -> bool {
+        let state = self.info().devices[0].state.clone();
+        matches!(state, Some(LinkState::Up { .. }))
+    }
+}
+
+#[test]
+fn two_real_daemons_pair_and_part() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let desk = Daemon::start(root.join("desk"));
+    let laptop = Daemon::start(root.join("laptop"));
+    desk.name("书房电脑");
+    laptop.name("笔记本");
+    // 不在终端里不能确认配对
+    let (ok, said) = desk.cli(&["devices", "pair"]);
+    assert!(!ok && said.contains("终端"), "{said}");
+
+    let PairingNow::Showing { code, .. } = desk.pairing(&Command::StartPairing {}) else {
+        panic!()
+    };
+    let guest: Guest = std::thread::scope(|s| {
+        let joining = s.spawn(|| laptop.cli(&["devices", "join", &code]));
+        let guest = until("人来", || match desk.pairing(&Command::Pairing {}) {
+            PairingNow::Asking { guest, .. } => Some(guest),
+            _ => None,
+        });
+        assert_eq!((&*guest.said, guest.here), ("笔记本", true));
+        let number = until("核对数字", || {
+            match laptop.pairing(&Command::Pairing {}) {
+                PairingNow::Waiting { number, .. } => Some(number),
+                _ => None,
+            }
+        });
+        assert_eq!(number, guest.number);
+        let accept = Command::AcceptPairing {
+            device: guest.key,
+            name: guest.name.clone(),
+            mine: true,
+            rights: DeviceRights::Operate,
+        };
+        desk.send(&accept).unwrap();
+        let (ok, said) = joining.join().unwrap();
+        assert!(ok && said.contains("书房电脑"), "{said}");
+        guest
+    });
+    assert_eq!(laptop.info().devices[0].gives, Some(DeviceRights::Operate));
+    until("在线", || laptop.is_up().then_some(()));
+
+    // 重新启动以后不用再配对，自己连上
+    drop(laptop);
+    let laptop = Daemon::start(root.join("laptop"));
+    until("又在线", || laptop.is_up().then_some(()));
+    until("又在线", || desk.is_up().then_some(()));
+
+    // 移除：马上断开，那边看到不认得了
+    let (ok, said) = desk.cli(&["devices", "remove", "笔记本"]);
+    assert!(ok, "{said}");
+    assert!(desk.info().devices.is_empty());
+    until("发现断了", || (!laptop.is_up()).then_some(()));
+    // 用过的码不能再用
+    let again = Command::JoinDevice {
+        code: SecretValue(code),
+        mine: true,
+    };
+    assert!(laptop.send(&again).is_err());
+    assert!(desk.info().devices.is_empty(), "{guest:?}");
+}
+
+/// 帮忙连接：真的开起来中转，关掉以后端口放开。
+#[test]
+fn relay_from_the_command_line() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let vps = Daemon::start(root.join("vps"));
+    let listen = || std::net::TcpListener::bind(("0.0.0.0", 0)).unwrap();
+    let port = |t: &std::net::TcpListener| t.local_addr().unwrap().port().to_string();
+    let (free, busy) = (port(&listen()), listen());
+    let busy_port = port(&busy);
+
+    let (ok, said) = vps.cli(&["relay", "status"]);
+    assert!(ok && said.contains("没有打开"), "{said}");
+    let (ok, said) = vps.cli(&["relay", "on", "--address", "10.0.0.5"]);
+    assert!(!ok && said.contains("不是公网地址"), "{said}");
+    let on = ["relay", "on", "--address", "8.8.4.4", "--port"];
+    let (ok, said) = vps.cli(&[&on[..], &[&*busy_port]].concat());
+    assert!(!ok && said.contains("占用"), "{said}");
+
+    let (ok, said) = vps.cli(&[&on[..], &[&*free]].concat());
+    assert!(ok && said.contains("还没有从外面试过"), "{said}");
+    assert!(said.contains("没有设备连着"), "{said}");
+    let here = ("127.0.0.1", free.parse::<u16>().unwrap());
+    std::net::TcpStream::connect(here).unwrap();
+    let (ok, said) = vps.cli(&["relay", "status"]);
+    assert!(
+        ok && said.contains(&free) && said.contains("今天 0 字节"),
+        "{said}"
+    );
+
+    let (ok, said) = vps.cli(&["relay", "off"]);
+    assert!(ok && said.contains("没有打开"), "{said}");
+    until("放开端口", || {
+        std::net::TcpStream::connect(here).is_err().then_some(())
+    });
+}

@@ -256,6 +256,76 @@ fn it_can_be_changed_and_taken_back_but_not_given() {
     assert_eq!(code(set(&one, None)), CommandErrorCode::NotFound);
 }
 
+/// 只能操作这一台的设备：能让应用运行，用得到你已经同意的，自己给不了、改不了、也收不回。
+#[test]
+fn a_device_that_only_operates_cannot_allow_more() {
+    use crate::devices::{
+        DeviceKey,
+        DeviceRights::{Approve, Operate},
+    };
+    let (s, e) = ready(json!({}));
+    let (phone, laptop) = (devices::PHONE, DeviceKey([0xb2; 32]));
+    for (key, name, rights) in [(phone, "手机", Operate), (laptop, "电脑", Approve)] {
+        e.sys()
+            .core()
+            .add_device(devices::new(key, name, rights))
+            .unwrap();
+    }
+    let run = |app: &str| match e
+        .sys()
+        .execute_from(&phone, Command::Trigger { app: app.into() })
+    {
+        Ok(Response::Triggered(r)) => *r,
+        r => panic!("{r:?}"),
+    };
+    let refused = |c: Command| {
+        let x = e.sys().execute_from(&phone, c.clone()).unwrap_err();
+        assert_eq!(x.code, CommandErrorCode::NotGranted, "{c:?}");
+    };
+    let one = by(&[("one", SAY)]);
+    let allow = || {
+        let seen = entry(&e, "relay", KEY).seen;
+        refused(super::super::switches::change(
+            "relay",
+            KEY,
+            Choice::Allow,
+            seen,
+        ));
+        refused(set(&one, Some(every(None))));
+        refused(set(&one, None));
+    };
+    allow();
+    // 它让“one”运行，引起的提交照样来问；它自己怎么批准都不行
+    std::thread::scope(|t| {
+        let d = t.spawn(|| run("one"));
+        let p = wait_pending(&e);
+        for how in [ONCE, (true, None), always(None)] {
+            refused(agree(&p, how));
+        }
+        assert_eq!((pending(&e)[0].id, hits(&s)), (p.id, 0));
+        assert!(rules(&e).is_empty());
+        e.run(agree(&p, always(Some(2))));
+        assert_eq!(says(&d.join().unwrap()), "sent");
+    });
+    // 你同意过的，从它那里引起也不问；别的应用请求的不算在里面，次数一起数
+    let before = rules(&e);
+    allow();
+    assert_eq!(rules(&e), before);
+    assert_eq!(says(&run("one")), "sent");
+    let (d, asked) = agree_during(&e, || run("two"), &[]);
+    assert_eq!((says(&d), asked.len()), ("denied", 1));
+    assert_eq!(says(&run("one")), "sent");
+    let (d, asked) = agree_during(&e, || run("one"), &[]);
+    assert_eq!((says(&d), asked.len()), ("denied", 1), "到了次数");
+    assert_eq!(hits(&s), 3);
+    // 能替这一台批准的可以改、可以收回
+    e.sys()
+        .execute_from(&laptop, set(&one, Some(every(Some(9)))))
+        .unwrap();
+    e.sys().execute_from(&laptop, set(&one, None)).unwrap();
+    assert!(rules(&e).is_empty());
+}
+
 /// 应用自己的收紧了，或选了“每次问我”，为别的应用选的也一起没有。
 #[test]
 fn tightening_the_app_takes_back_all() {

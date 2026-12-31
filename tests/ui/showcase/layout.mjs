@@ -18,7 +18,7 @@ export function layout() {
   // 外观选了“大而粗”的标题：页名 30，页名和段标题 700
   const large = document.body.dataset.titles === "large";
   const SIZES = [12, 13, 15, 18, 22, 24, 36, ...large ? [30] : []];
-  const FIGURES = ".glance-value, .place-total, .figure";
+  const FIGURES = ".pair-number, .glance-value, .place-total, .figure";
   const texts = [];
   const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   for (let n; (n = walk.nextNode());) {
