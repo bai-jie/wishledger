@@ -217,11 +217,16 @@ fn a_copy_keeps_the_time_and_undo_deletes_it() {
     let t = Two::new();
     t.file("a.txt", "内容");
     fs::set_permissions(t.from.join("a.txt"), fs::Permissions::from_mode(0o640)).unwrap();
-    let d = t.run("c", &ONE.replace("to + '/a.txt'", "to + '/新/子/a.txt'"));
+    // 应用说的话只记开头一段，临时文件夹的路径可能很长（Mac 上），所以去掉
+    let d = t.run(
+        "c",
+        "const r = await fs.copy({ from: from + '/a.txt', to: to + '/新/子/a.txt' });
+         return JSON.stringify(r).replaceAll(to, '');",
+    );
     let to = t.to.join("新/子/a.txt");
     let want = json!({
-        "to": to, "size": 6, "modified_ms": T0 - 3_600_000,
-        "created_dirs": [t.to.join("新"), t.to.join("新/子")],
+        "to": "/新/子/a.txt", "size": 6, "modified_ms": T0 - 3_600_000,
+        "created_dirs": ["/新", "/新/子"],
     });
     assert_eq!(serde_json::from_str::<Value>(says(&d)).unwrap(), want);
     let (old, new) = (t.from.join("a.txt"), to.metadata().unwrap());
