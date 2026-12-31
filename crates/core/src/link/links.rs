@@ -113,13 +113,26 @@ impl Line {
     }
 
     /// 问一句。断着的话不去连，肯定没有做。
+    ///
+    /// 留着的流刚断了的，就用这一问去重新连，连上了照样做。等的时候别处要看得到已经断了，也不另外去连。
     pub fn ask(&self, path: &str, body: &[u8]) -> Result<Answer, Unanswered> {
-        let now = self.now();
-        if !now.up {
-            let why = now.trouble.unwrap_or_else(|| "还没有连上".into());
-            return Err(Unanswered::NotDone(why));
-        }
-        self.note(self.peer.ask(path, body))
+        let again = {
+            let mut now = lock(&self.now);
+            if !now.up {
+                let why = now.trouble.clone();
+                return Err(Unanswered::NotDone(
+                    why.unwrap_or_else(|| "还没有连上".into()),
+                ));
+            }
+            let lost = self.peer.lost();
+            if lost {
+                (now.up, now.trying) = (false, true);
+                now.trouble = Some("连接断了".into());
+            }
+            lost
+        };
+        let r = self.peer.ask(path, body);
+        self.note(r, again)
     }
 
     /// 断着就试着连一次，拿这一问去试：要问做几遍都一样的。连着、或已经有人在试，就什么也不做。
@@ -132,12 +145,13 @@ impl Line {
             now.trying = true;
         }
         let r = self.peer.ask(path, body);
-        lock(&self.now).trying = false;
-        Some(self.note(r))
+        Some(self.note(r, true))
     }
 
-    fn note(&self, r: Result<Answer, Unanswered>) -> Result<Answer, Unanswered> {
+    /// `tried`：是由这一问去连的，连完了。
+    fn note(&self, r: Result<Answer, Unanswered>, tried: bool) -> Result<Answer, Unanswered> {
         let mut now = lock(&self.now);
+        now.trying &= !tried;
         now.up = r.is_ok();
         now.trouble = r.as_ref().err().map(Unanswered::why);
         now.refused = matches!(&r, Err(Unanswered::Refused(why)) if *why != Refusal::Busy);

@@ -2,6 +2,7 @@
 
 /// 核心和网络进程之间说的话。
 mod control;
+mod links;
 /// 网络进程崩了怎么办，关起来以后还能做什么。
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod process;
