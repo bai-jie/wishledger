@@ -38,7 +38,9 @@ use crate::{
 /// 外观多了材质、透明程度、底栏的样子等几项。清单和“允许”的规则可以有 `limits`。
 /// 26：“允许”的规则、为待启用的版本选的自动提交可以有 `until`、`when`；清单和规则的限定可以有 `when`，
 /// 清单里读取网页的也可以有限定。
-pub const FORMAT_VERSION: u32 = 26;
+/// 27：往网站提交的“允许”可以有 `by`（只管由谁请求出来的），`auto_sends` 多记它；
+/// `sends` 里请求方给的编号，键连同请求方一起算。
+pub const FORMAT_VERSION: u32 = 27;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -292,9 +294,10 @@ CREATE TABLE IF NOT EXISTS sends(
   app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
   state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
   PRIMARY KEY(app, key)) WITHOUT ROWID;
--- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限。只留 24 小时，用来数次数
+-- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限，`asked_by` 是由谁请求出来的（JSON，见
+-- approver.rs 的 Requester）。只留 24 小时，用来数次数
 CREATE TABLE IF NOT EXISTS auto_sends(
-  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
+  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL, asked_by TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
 -- 清单写了一次运行最多提交几次的，一次一行；`origin` 是哪一次运行，和 `sends` 一样只留 30 天
 CREATE TABLE IF NOT EXISTS run_sends(

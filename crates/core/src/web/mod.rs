@@ -290,6 +290,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UpdateBundled { .. }
         | MuteBundled { .. }
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | Contract { .. }
         | Providers {}

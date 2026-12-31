@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use wishledger_core::{
     Response,
-    approver::{ASK_LLM, Answer, Asked, ListedRule, Outcome, Rule},
+    approver::{ASK_LLM, Answer, Asked, ListedRule, Outcome, Rule, requesters},
     asking::PendingApproval,
     builtin::time::local,
     capability::{self, TextEncoding},
@@ -1412,8 +1412,12 @@ fn listed(r: &ListedRule) -> String {
 pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     if let (Some(of), Some(app)) = (&r.switch, &s.app) {
+        let by = match r.by.is_empty() {
+            true => String::new(),
+            false => format!("  只管应用 {} 请求的", esc(&requesters(&r.by))),
+        };
         return format!(
-            "{:>4}  {}  应用 {}  权限 {}{}（在 wishledger permissions 里改）",
+            "{:>4}  {}  应用 {}  权限 {}{by}{}（在 wishledger permissions 里改）",
             r.id,
             r.choice().title(),
             esc(app),

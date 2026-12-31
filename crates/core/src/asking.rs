@@ -106,7 +106,8 @@ pub struct PendingApproval {
     pub tap: Option<String>,
 }
 
-/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
+/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站，
+/// 由别的应用请求出来的，也只管由同样几个应用请求的。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SendOffer {
     pub site: String,
@@ -1044,16 +1045,19 @@ impl Core {
         let Some(e) = mine.next() else {
             return Ok(None);
         };
-        let auto = e.auto.unwrap_or(AutoSends {
-            terms: Default::default(),
-            expired: false,
-            alone: false,
-            can_limit: false,
-            used: 0,
-            notice: self.limits().many_sends,
-        });
+        let by = q.by();
+        let own = e.choice;
+        // 别的应用请求它提交的，和它自己要提交的分开选
+        let (choice, auto, notes) = match e.auto {
+            Some(auto) if by.is_empty() => (e.choice, auto, e.opens),
+            _ => {
+                let i = touched.iter().find(|i| i.of == e.of);
+                let (choice, auto) = self.chosen_for(&q.app_id, i.copied(), &e.of, &by)?;
+                (choice, auto, self.opens_for(&by, e.allows))
+            }
+        };
         let n = auto.used;
-        let again = match e.choice {
+        let again = match choice {
             // 别的规则要求问的，不是因为这些
             _ if !need.rules.is_empty() => None,
             Choice::Allow if auto.terms.when.is_some() && !q.tapped => {
@@ -1063,6 +1067,9 @@ impl Core {
                 format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你"),
             ),
             _ if auto.expired => Some("你允许它自动提交的期限到了，所以又问你".into()),
+            Choice::Ask if !by.is_empty() && own == Choice::Allow => {
+                Some("你允许过的是它自己要提交的，这一次是别的应用请求它提交的，所以问你".into())
+            }
             _ => None,
         };
         Ok(Some(SendOffer {
@@ -1074,7 +1081,7 @@ impl Core {
             always: need.rules.is_empty() && !self.only_once(q)?,
             again,
             auto,
-            notes: e.opens,
+            notes,
             full: e.allows_full,
         }))
     }
@@ -1260,7 +1267,8 @@ impl Core {
                 let mut items = approver.touched(q);
                 items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
-                self.always_send(&q.app_id, &items, site(q).unwrap_or_default(), always)?;
+                let site = site(q).unwrap_or_default();
+                self.always_send(&q.app_id, &items, site, &q.by(), always)?;
             }
         }
         if let Some(o) = optional {

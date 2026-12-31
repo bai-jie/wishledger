@@ -402,6 +402,10 @@ impl System {
                 }
                 Response::Permissions(c.permissions(&app)?.0)
             }
+            Command::SetThrough { app, of, by, to } => {
+                c.set_through(&app, &of, &by, to)?;
+                Response::Done
+            }
             Command::SetOptional { app, name, refuse } => {
                 c.set_optional(&app, &name, refuse)?;
                 Response::Permissions(c.permissions(&app)?.0)
@@ -575,6 +579,7 @@ impl System {
                         switch: None,
                         terms: None,
                         limits: None,
+                        by: vec![],
                     },
                 }
             }
@@ -596,8 +601,12 @@ impl System {
                     && c.app(app)?.is_some()
                 {
                     return Err(invalid(format!(
-                        "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里改回“允许”",
-                        item_text(of)
+                        "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里{}",
+                        item_text(of),
+                        match rule.by.is_empty() {
+                            true => "改回“允许”",
+                            false => "收回",
+                        }
                     )));
                 }
                 c.store
@@ -1608,6 +1617,7 @@ impl Core {
         let askers: Vec<_> = (item.askers.iter())
             .map(|by| Asker {
                 by: by.clone(),
+                args: Arc::default(),
                 stops: match by.app_id == main.id() {
                     true => stops,
                     false => self.stops(&by.app_id),

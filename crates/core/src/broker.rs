@@ -112,6 +112,8 @@ pub struct Run {
 #[derive(Clone)]
 pub struct Asker {
     pub by: AskedBy,
+    /// 它交出来的参数；执行计划时没有
+    pub args: Arc<Value>,
     /// 它那次运行开始时的 `Core::stops`
     pub stops: u64,
 }
@@ -404,7 +406,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends, step.askers))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);

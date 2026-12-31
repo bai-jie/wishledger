@@ -99,6 +99,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "set_app_look" | "pin_apps" => "look_now",
         "devices" | "rename_device" | "set_device_rights" | "remove_device" => "devices",
         "discard_pending"
+        | "set_through"
         | "choose_provider"
         | "remove_rule"
         | "ask_instead"

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::backup;
 use crate::{
     app_file::FromFile,
-    approver,
+    approver::{self, Requester},
     asking::PendingApproval,
     clock,
     command::Plan,
@@ -196,6 +196,7 @@ impl Before {
         each::<String>(tx, "model_uses", "body")?;
         each::<FromFile>(tx, "from_files", "body")?;
         each::<Glance>(tx, "glances", "body")?;
+        each::<Vec<Requester>>(tx, "auto_sends", "asked_by")?;
         each::<Vec<String>>(tx, "unanswered", "apps")?;
         each::<PendingApproval>(tx, "unanswered", "view")?;
         each::<Value>(tx, "app_data", "value")?;

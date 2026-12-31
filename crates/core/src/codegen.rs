@@ -540,10 +540,12 @@ mod tests {
                 std::fs::write(&path, &want).unwrap();
             }
             let have = std::fs::read_to_string(&path).unwrap_or_default();
+            let same = have.lines().zip(want.lines()).take_while(|(a, b)| a == b);
             assert!(
                 have == want,
-                "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core generated",
-                path.display()
+                "{} 从第 {} 行起过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core generated",
+                path.display(),
+                same.count() + 1
             );
         }
     }

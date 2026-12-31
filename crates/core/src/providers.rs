@@ -14,14 +14,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::{
-    approver::{Choice, list_rules},
+    approver::list_rules,
     bundled,
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_file::{Agreed, is_versioned},
     core::{AppRow, Core, LoadedApp},
     ledger::DbResult,
     review::{hash, risks},
-    switches::choices_of,
+    switches::{choices_of, denied},
 };
 
 /// 一个应用正在用的、待启用的版本。
@@ -270,9 +270,8 @@ impl Core {
     pub(crate) fn needs(&self, a: &LoadedApp, fresh: bool) -> DbResult<Vec<Need>> {
         let selected = self.selections()?;
         let rules = list_rules(&self.store)?;
-        let denied: BTreeSet<String> = (choices_of(&rules, a.id()).into_iter())
-            .filter(|(_, c)| *c == Choice::Deny)
-            .map(|(of, _)| of.permission)
+        let denied: BTreeSet<String> = (denied(&choices_of(&rules, a.id())).into_iter())
+            .map(|of| of.permission)
             .collect();
         let mut out: Vec<Need> = vec![];
         if asked(a).next().is_none() {

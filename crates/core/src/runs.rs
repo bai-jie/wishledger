@@ -437,13 +437,17 @@ impl Core {
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         let mut askers = from.askers.clone();
-        if let Message::Request { capability, .. } = &message {
+        if let Message::Request {
+            capability, args, ..
+        } = &message
+        {
             askers.push(Asker {
                 by: AskedBy {
                     app_id: from.app.id().into(),
                     app_version: from.app.config.version,
                     capability: capability.clone(),
                 },
+                args: Arc::new(args.clone()),
                 stops: from.stops,
             });
         }

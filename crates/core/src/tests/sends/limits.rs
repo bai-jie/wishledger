@@ -1,6 +1,7 @@
 //! 清单写了只能提交什么的（`limits`）：超出的不发、不问，用户同意的只对那时的限定有效，次数不会多。
 
 use super::*;
+use crate::{approver::AskedBy, broker::Asker};
 
 /// 只能记一条：文字最多 5 个字，一次运行最多 `per_run` 次。
 fn note(per_run: u32) -> Value {
@@ -273,7 +274,7 @@ fn the_count_survives_restarts_and_races() {
 }
 
 /// 普通网址提交的键写死在这里：改了算法或参数的写法，升级后就认不出以前交过的，会不问就再交一次。
-/// 有没有限定也不能影响它。
+/// 有没有限定也不能影响它；编号是请求它的应用给的，还要认是哪个应用。
 #[test]
 fn keys_of_plain_addresses_never_change() {
     let (_s, e) = ready();
@@ -282,21 +283,41 @@ fn keys_of_plain_addresses_never_change() {
         let core = e.sys().core();
         let row = core.app("post").unwrap().unwrap();
         let a = core.load("post", &row.active.unwrap()).unwrap();
-        let key = |v: Value| {
+        let key = |v: Value, askers: &[Asker]| {
             let args = serde_json::from_value(v).unwrap();
             let run = crate::sends::InRun::of("event:7".into());
-            core.sending(&a, &args, &run).unwrap().key
+            core.sending(&a, &args, &run, askers).unwrap().key
+        };
+        let asker = |app: &str, args: Value| Asker {
+            by: AskedBy {
+                app_id: app.into(),
+                app_version: 1,
+                capability: "post.send@1".into(),
+            },
+            args: Arc::new(args),
+            stops: 0,
         };
         let url = "https://a.example.com/hook";
+        let once =
+            json!({"url": url, "method": "POST", "text": "好", "secret": "k", "once": "a/1"});
+        // 请求方给的编号，转交了一层；做的应用自己编的
+        let [far, near] = ["far", "near"].map(|a| asker(a, json!({"id": "a/1"})));
+        let other = asker("near", json!({"id": "a/2"}));
         [
-            key(json!({"url": url, "method": "POST", "json": {"to": "me", "text": "好"}})),
-            key(json!({"url": url, "method": "POST", "text": "好", "secret": "k", "once": "a/1"})),
+            key(
+                json!({"url": url, "method": "POST", "json": {"to": "me", "text": "好"}}),
+                &[],
+            ),
+            key(once.clone(), &[]),
+            key(once.clone(), &[far, near]),
+            key(once, &[other]),
         ]
     };
     let hashed = |text: &str| {
         let v: Value = serde_json::from_str(text).unwrap();
         crate::review::hash(&v)
     };
+    let once = hashed(r#"["POST","https://a.example.com/hook","a/1"]"#);
     let want = [
         format!(
             "event:7:{}:1",
@@ -304,10 +325,9 @@ fn keys_of_plain_addresses_never_change() {
                 r#"{"url":"https://a.example.com/hook","method":"POST","json":{"to":"me","text":"好"},"secret":null,"headers":null,"once":null}"#
             )
         ),
-        format!(
-            "once:{}",
-            hashed(r#"["POST","https://a.example.com/hook","a/1"]"#)
-        ),
+        format!("once:{once}"),
+        format!("once:{}", hashed(&format!(r#"["{once}","far"]"#))),
+        format!("once:{once}"),
     ];
     let mut plain = limited(1, note(3), &notes(1));
     plain.manifest.limits.clear();

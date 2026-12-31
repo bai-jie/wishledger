@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     agent::{AgentSpec, AgentStarted},
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
-    approver::{Choice, ListedRule, Rule, RuleSpec},
+    approver::{Choice, ListedRule, Requester, Rule, RuleSpec},
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
@@ -103,6 +103,17 @@ pub enum Command {
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
+    },
+    /// 你在批准时选过：别的应用请求 `app` 时，以后都直接提交。改次数、期限，或收回（以后每次问）。马上生效。
+    /// 这里不能给，要在批准的时候看着内容给
+    SetThrough {
+        app: String,
+        of: PermissionItem,
+        /// 由谁请求出来的，照权限里列的写
+        by: Vec<Requester>,
+        /// 改成怎样，没写的几样照旧；不写就是收回
+        #[serde(default)]
+        to: Option<Always>,
     },
     /// 一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。
     /// 这里不能给，要在用到时看着内容给
@@ -809,6 +820,7 @@ impl Command {
                 | UpdateBundled { .. }
                 | MuteBundled { .. }
                 | SetPermission { .. }
+                | SetThrough { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
                 | ConfirmPermissions { .. }

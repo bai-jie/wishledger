@@ -18,9 +18,10 @@ use crate::{
 
 mod addresses;
 mod limits;
+pub(super) mod others;
 mod terms;
 
-const KEY: &str = "net.send:a.example.com";
+pub(super) const KEY: &str = "net.send:a.example.com";
 
 fn online(s: &Site, f: impl FnOnce(&mut SystemOptions)) -> Env {
     Env::with(|o| {
@@ -70,7 +71,7 @@ fn sent(d: &RunDetail) -> Vec<&Operation> {
 }
 
 /// 触发，对每个待批准的照 `allow` 答复。
-fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
+pub(super) fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
     std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger(app));
         let mut seen: Vec<PendingApproval> = vec![];
@@ -644,7 +645,7 @@ fn many(id: &str, n: u32) -> Package {
 const ONCE: (bool, Option<Always>) = (false, None);
 const RUN: (bool, Option<Always>) = (true, None);
 
-fn always(most: Option<u32>) -> (bool, Option<Always>) {
+pub(super) fn always(most: Option<u32>) -> (bool, Option<Always>) {
     (false, Some(every(most)))
 }
 
@@ -1190,17 +1191,18 @@ fn both_ends_are_checked_when_another_app_asks() {
         (asked.len(), asked[0].askers.clone()),
         (1, vec!["ask".to_string()])
     );
-    // 那一头不允许
-    choose(&e, "post", KEY, Choice::Allow);
+    // 提交的那一头以后都允许，请求的那一头不允许
+    let (d, asked) = run_and_agree(&e, "ask", &[always(None)]);
+    assert!(says(&d).starts_with("sent") && asked.len() == 1);
     choose(&e, "ask", "post.send@1", Choice::Deny);
     e.trigger("ask");
-    assert_eq!(hits(&s), 1);
+    assert_eq!(hits(&s), 2);
     choose(&e, "ask", "post.send@1", Choice::Allow);
     e.trigger("ask");
-    assert_eq!(hits(&s), 2, "两头都允许");
+    assert_eq!(hits(&s), 3, "两头都允许");
     choose(&e, "post", KEY, Choice::Deny);
     assert!(says(&e.trigger("ask")).contains("没有得到允许"));
-    assert_eq!(hits(&s), 2);
+    assert_eq!(hits(&s), 3);
 }
 
 #[test]

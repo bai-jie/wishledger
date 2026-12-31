@@ -263,6 +263,7 @@ pub fn need(c: &Command) -> Need {
         | Uninstall { .. }
         // 权限、规则、由谁来做、应用的设置；选文件夹时看得到这台电脑里的文件夹
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | CheckProvider { .. }
         | ChooseProvider { .. }

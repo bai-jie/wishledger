@@ -400,21 +400,23 @@ fn a_tap_in_another_app_does_not_count() {
         let (d, asked) = agree_during(&e, run, ways);
         (says(&d).to_string(), asked.len())
     };
+    // 它自己不会运行，没有什么可分
     let auto = look(&e).auto.unwrap();
-    assert!(auto.alone && auto.can_limit);
-    set(&e, Choice::Allow, None, Some(true));
+    assert!(!auto.alone && !auto.can_limit);
+    set(&e, Choice::Allow, None, None);
     let (said, asked) = tap(&[]);
     assert!(said.contains("没有得到允许") && asked == 1, "{said}");
     assert_eq!(hits(&s), 0);
-    set(&e, Choice::Allow, None, Some(false));
+    let (_, asked) = tap(&[choosing(None, None)]);
+    assert_eq!(asked, 1);
     let (said, asked) = tap(&[]);
     assert!(said.contains("sent 200") && asked == 0, "{said}");
-    assert_eq!(hits(&s), 1);
+    assert_eq!(hits(&s), 2);
 
     e.enable(post(2, declared(json!("action"))));
     let (said, asked) = tap(&[ONCE]);
     assert!(said.contains("超出清单里写的限定") && asked == 0, "{said}");
-    assert_eq!(hits(&s), 1);
+    assert_eq!(hits(&s), 2);
 }
 
 /// 清单写了只在用户操作时：它自己运行、“运行一次”、命令行里做的一律拒绝，不拿去问；用户选了“允许”也一样。

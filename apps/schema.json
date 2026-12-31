@@ -5257,6 +5257,169 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "set_through"
+          },
+          "app": {
+            "type": "string"
+          },
+          "of": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "permission": {
+                "type": "string"
+              },
+              "item": {
+                "anyOf": [
+                  {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "setting": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "setting"
+                        ],
+                        "description": "引用一个设置的值"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "picked": {
+                            "type": "string",
+                            "enum": [
+                              "file"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "picked"
+                        ],
+                        "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限"
+                      }
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置"
+              }
+            },
+            "required": [
+              "permission"
+            ],
+            "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。"
+          },
+          "by": {
+            "type": "array",
+            "items": {
+              "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+              "oneOf": [
+                {
+                  "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string",
+                      "const": "app"
+                    },
+                    "id": {
+                      "type": "string"
+                    },
+                    "capability": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "kind",
+                    "id",
+                    "capability"
+                  ]
+                }
+              ]
+            },
+            "description": "由谁请求出来的，照权限里列的写"
+          },
+          "to": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "most": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0,
+                "description": "24 小时内最多几次，null 是不限；一定要写，免得漏写了就成了不限"
+              },
+              "lasts": {
+                "anyOf": [
+                  {
+                    "oneOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "day",
+                          "week"
+                        ]
+                      },
+                      {
+                        "type": "string",
+                        "const": "always",
+                        "description": "一直，直到用户改"
+                      },
+                      {
+                        "type": "string",
+                        "const": "month",
+                        "description": "30 天"
+                      }
+                    ],
+                    "description": "用户选了“以后都允许”时，自动提交多久；到了就回到每次都问。"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "多久；默认一直"
+              },
+              "only_action": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "只在用户操作时直接提交，它自己运行时先问；默认都直接提交"
+              }
+            },
+            "required": [
+              "most"
+            ],
+            "description": "改成怎样，没写的几样照旧；不写就是收回",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "of",
+          "by"
+        ],
+        "description": "你在批准时选过：别的应用请求 `app` 时，以后都直接提交。改次数、期限，或收回（以后每次问）。马上生效。\n这里不能给，要在批准的时候看着内容给"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "set_optional"
           },
           "app": {
@@ -10454,7 +10617,7 @@
                               "type": "boolean"
                             },
                             "alone": {
-                              "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                              "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                               "type": "boolean"
                             },
                             "can_limit": {
@@ -10503,6 +10666,215 @@
                           "type": "array",
                           "items": {
                             "type": "string"
+                          }
+                        },
+                        "through": {
+                          "description": "往网站提交的：你允许了哪些应用请求它时直接提交。别的应用实现的能力：你允许了对方应它的请求直接提交",
+                          "type": "array",
+                          "items": {
+                            "description": "你允许了一个应用在别的应用请求它时直接提交：只管这一串请求出来的，次数也单独数。",
+                            "type": "object",
+                            "properties": {
+                              "app": {
+                                "description": "提交的是哪个应用、哪一条权限",
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "of": {
+                                "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                "type": "object",
+                                "properties": {
+                                  "permission": {
+                                    "type": "string"
+                                  },
+                                  "item": {
+                                    "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                    "anyOf": [
+                                      {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "description": "引用一个设置的值",
+                                            "type": "object",
+                                            "properties": {
+                                              "setting": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": [
+                                              "setting"
+                                            ]
+                                          },
+                                          {
+                                            "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                            "type": "object",
+                                            "properties": {
+                                              "picked": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "file"
+                                                ]
+                                              }
+                                            },
+                                            "required": [
+                                              "picked"
+                                            ]
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "permission"
+                                ]
+                              },
+                              "by": {
+                                "description": "由谁请求出来的，从最先引起的排起；收回、改次数和期限时带上",
+                                "type": "array",
+                                "items": {
+                                  "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                  "oneOf": [
+                                    {
+                                      "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "const": "app"
+                                        },
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "capability": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "kind",
+                                        "id",
+                                        "capability"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "who": {
+                                "description": "它们的名称",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "sites": {
+                                "description": "提交到哪些网站",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "ended": {
+                                "description": "现在不算数了，又会每次问：为什么",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "per_day": {
+                                "description": "24 小时内最多几次",
+                                "type": "object",
+                                "properties": {
+                                  "most": {
+                                    "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "most"
+                                ]
+                              },
+                              "since": {
+                                "description": "期限从什么时候算起（毫秒时间戳）；有期限才有",
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64"
+                              },
+                              "until": {
+                                "description": "到什么时候为止（毫秒时间戳）；没有就是一直",
+                                "type": [
+                                  "integer",
+                                  "null"
+                                ],
+                                "format": "int64"
+                              },
+                              "when": {
+                                "description": "用户选了只在他操作时直接提交，它自己运行时先问他",
+                                "anyOf": [
+                                  {
+                                    "description": "什么时候才提交。",
+                                    "oneOf": [
+                                      {
+                                        "description": "只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算",
+                                        "type": "string",
+                                        "const": "action"
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "expired": {
+                                "description": "期限到了，现在每次都问",
+                                "type": "boolean"
+                              },
+                              "alone": {
+                                "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
+                                "type": "boolean"
+                              },
+                              "can_limit": {
+                                "description": "能选“只在我操作时直接提交”：有界面，不在操作时也会提交；已经选了的总能改回来",
+                                "type": "boolean"
+                              },
+                              "used": {
+                                "description": "24 小时内已经自动提交几次",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              },
+                              "notice": {
+                                "description": "24 小时内自动提交到多少次会通知用户",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "app",
+                              "name",
+                              "of",
+                              "by",
+                              "who",
+                              "sites",
+                              "per_day",
+                              "used",
+                              "notice"
+                            ]
                           }
                         }
                       },
@@ -11299,7 +11671,7 @@
                           "type": "boolean"
                         },
                         "alone": {
-                          "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                          "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                           "type": "boolean"
                         },
                         "can_limit": {
@@ -11348,6 +11720,215 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "through": {
+                      "description": "往网站提交的：你允许了哪些应用请求它时直接提交。别的应用实现的能力：你允许了对方应它的请求直接提交",
+                      "type": "array",
+                      "items": {
+                        "description": "你允许了一个应用在别的应用请求它时直接提交：只管这一串请求出来的，次数也单独数。",
+                        "type": "object",
+                        "properties": {
+                          "app": {
+                            "description": "提交的是哪个应用、哪一条权限",
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "of": {
+                            "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                            "type": "object",
+                            "properties": {
+                              "permission": {
+                                "type": "string"
+                              },
+                              "item": {
+                                "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                "anyOf": [
+                                  {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "description": "引用一个设置的值",
+                                        "type": "object",
+                                        "properties": {
+                                          "setting": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "setting"
+                                        ]
+                                      },
+                                      {
+                                        "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                        "type": "object",
+                                        "properties": {
+                                          "picked": {
+                                            "type": "string",
+                                            "enum": [
+                                              "file"
+                                            ]
+                                          }
+                                        },
+                                        "required": [
+                                          "picked"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "permission"
+                            ]
+                          },
+                          "by": {
+                            "description": "由谁请求出来的，从最先引起的排起；收回、改次数和期限时带上",
+                            "type": "array",
+                            "items": {
+                              "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                              "oneOf": [
+                                {
+                                  "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "type": "string",
+                                      "const": "app"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "capability": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "kind",
+                                    "id",
+                                    "capability"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "who": {
+                            "description": "它们的名称",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "sites": {
+                            "description": "提交到哪些网站",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "ended": {
+                            "description": "现在不算数了，又会每次问：为什么",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "per_day": {
+                            "description": "24 小时内最多几次",
+                            "type": "object",
+                            "properties": {
+                              "most": {
+                                "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                "type": "integer",
+                                "format": "uint32",
+                                "minimum": 0
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "most"
+                            ]
+                          },
+                          "since": {
+                            "description": "期限从什么时候算起（毫秒时间戳）；有期限才有",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "int64"
+                          },
+                          "until": {
+                            "description": "到什么时候为止（毫秒时间戳）；没有就是一直",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "int64"
+                          },
+                          "when": {
+                            "description": "用户选了只在他操作时直接提交，它自己运行时先问他",
+                            "anyOf": [
+                              {
+                                "description": "什么时候才提交。",
+                                "oneOf": [
+                                  {
+                                    "description": "只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算",
+                                    "type": "string",
+                                    "const": "action"
+                                  }
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "expired": {
+                            "description": "期限到了，现在每次都问",
+                            "type": "boolean"
+                          },
+                          "alone": {
+                            "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
+                            "type": "boolean"
+                          },
+                          "can_limit": {
+                            "description": "能选“只在我操作时直接提交”：有界面，不在操作时也会提交；已经选了的总能改回来",
+                            "type": "boolean"
+                          },
+                          "used": {
+                            "description": "24 小时内已经自动提交几次",
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          },
+                          "notice": {
+                            "description": "24 小时内自动提交到多少次会通知用户",
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "app",
+                          "name",
+                          "of",
+                          "by",
+                          "who",
+                          "sites",
+                          "per_day",
+                          "used",
+                          "notice"
+                        ]
                       }
                     }
                   },
@@ -13085,7 +13666,7 @@
                 ]
               },
               "rules": {
-                "description": "会删掉的规则：只针对它的",
+                "description": "会删掉的规则：只针对它的，和它请求别的应用时以后都允许的",
                 "type": "array",
                 "items": {
                   "description": "规则。没写的条件表示不限。",
@@ -13409,6 +13990,37 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "by": {
+                      "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                      "type": "array",
+                      "items": {
+                        "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                        "oneOf": [
+                          {
+                            "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "const": "app"
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "capability": {
+                                "type": "string"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "kind",
+                              "id",
+                              "capability"
+                            ]
+                          }
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -15775,7 +16387,7 @@
                                   "type": "boolean"
                                 },
                                 "alone": {
-                                  "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                   "type": "boolean"
                                 },
                                 "can_limit": {
@@ -15824,6 +16436,215 @@
                               "type": "array",
                               "items": {
                                 "type": "string"
+                              }
+                            },
+                            "through": {
+                              "description": "往网站提交的：你允许了哪些应用请求它时直接提交。别的应用实现的能力：你允许了对方应它的请求直接提交",
+                              "type": "array",
+                              "items": {
+                                "description": "你允许了一个应用在别的应用请求它时直接提交：只管这一串请求出来的，次数也单独数。",
+                                "type": "object",
+                                "properties": {
+                                  "app": {
+                                    "description": "提交的是哪个应用、哪一条权限",
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "of": {
+                                    "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                    "type": "object",
+                                    "properties": {
+                                      "permission": {
+                                        "type": "string"
+                                      },
+                                      "item": {
+                                        "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                        "anyOf": [
+                                          {
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "description": "引用一个设置的值",
+                                                "type": "object",
+                                                "properties": {
+                                                  "setting": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": [
+                                                  "setting"
+                                                ]
+                                              },
+                                              {
+                                                "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                                "type": "object",
+                                                "properties": {
+                                                  "picked": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "file"
+                                                    ]
+                                                  }
+                                                },
+                                                "required": [
+                                                  "picked"
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "permission"
+                                    ]
+                                  },
+                                  "by": {
+                                    "description": "由谁请求出来的，从最先引起的排起；收回、改次数和期限时带上",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                      "oneOf": [
+                                        {
+                                          "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "const": "app"
+                                            },
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "kind",
+                                            "id",
+                                            "capability"
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "who": {
+                                    "description": "它们的名称",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "sites": {
+                                    "description": "提交到哪些网站",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "ended": {
+                                    "description": "现在不算数了，又会每次问：为什么",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "per_day": {
+                                    "description": "24 小时内最多几次",
+                                    "type": "object",
+                                    "properties": {
+                                      "most": {
+                                        "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                        "type": "integer",
+                                        "format": "uint32",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "most"
+                                    ]
+                                  },
+                                  "since": {
+                                    "description": "期限从什么时候算起（毫秒时间戳）；有期限才有",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "int64"
+                                  },
+                                  "until": {
+                                    "description": "到什么时候为止（毫秒时间戳）；没有就是一直",
+                                    "type": [
+                                      "integer",
+                                      "null"
+                                    ],
+                                    "format": "int64"
+                                  },
+                                  "when": {
+                                    "description": "用户选了只在他操作时直接提交，它自己运行时先问他",
+                                    "anyOf": [
+                                      {
+                                        "description": "什么时候才提交。",
+                                        "oneOf": [
+                                          {
+                                            "description": "只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算",
+                                            "type": "string",
+                                            "const": "action"
+                                          }
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "expired": {
+                                    "description": "期限到了，现在每次都问",
+                                    "type": "boolean"
+                                  },
+                                  "alone": {
+                                    "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
+                                    "type": "boolean"
+                                  },
+                                  "can_limit": {
+                                    "description": "能选“只在我操作时直接提交”：有界面，不在操作时也会提交；已经选了的总能改回来",
+                                    "type": "boolean"
+                                  },
+                                  "used": {
+                                    "description": "24 小时内已经自动提交几次",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  },
+                                  "notice": {
+                                    "description": "24 小时内自动提交到多少次会通知用户",
+                                    "type": "integer",
+                                    "format": "uint32",
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": [
+                                  "app",
+                                  "name",
+                                  "of",
+                                  "by",
+                                  "who",
+                                  "sites",
+                                  "per_day",
+                                  "used",
+                                  "notice"
+                                ]
                               }
                             }
                           },
@@ -21430,7 +22251,7 @@
                           "type": "boolean"
                         },
                         "alone": {
-                          "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                          "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                           "type": "boolean"
                         },
                         "can_limit": {
@@ -21774,7 +22595,7 @@
                                 "type": "boolean"
                               },
                               "alone": {
-                                "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                 "type": "boolean"
                               },
                               "can_limit": {
@@ -21823,6 +22644,215 @@
                             "type": "array",
                             "items": {
                               "type": "string"
+                            }
+                          },
+                          "through": {
+                            "description": "往网站提交的：你允许了哪些应用请求它时直接提交。别的应用实现的能力：你允许了对方应它的请求直接提交",
+                            "type": "array",
+                            "items": {
+                              "description": "你允许了一个应用在别的应用请求它时直接提交：只管这一串请求出来的，次数也单独数。",
+                              "type": "object",
+                              "properties": {
+                                "app": {
+                                  "description": "提交的是哪个应用、哪一条权限",
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "of": {
+                                  "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                  "type": "object",
+                                  "properties": {
+                                    "permission": {
+                                      "type": "string"
+                                    },
+                                    "item": {
+                                      "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                      "anyOf": [
+                                        {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "description": "引用一个设置的值",
+                                              "type": "object",
+                                              "properties": {
+                                                "setting": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "setting"
+                                              ]
+                                            },
+                                            {
+                                              "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                              "type": "object",
+                                              "properties": {
+                                                "picked": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "file"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "picked"
+                                              ]
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "permission"
+                                  ]
+                                },
+                                "by": {
+                                  "description": "由谁请求出来的，从最先引起的排起；收回、改次数和期限时带上",
+                                  "type": "array",
+                                  "items": {
+                                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                    "oneOf": [
+                                      {
+                                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "app"
+                                          },
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "capability": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "kind",
+                                          "id",
+                                          "capability"
+                                        ]
+                                      }
+                                    ]
+                                  }
+                                },
+                                "who": {
+                                  "description": "它们的名称",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "sites": {
+                                  "description": "提交到哪些网站",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "ended": {
+                                  "description": "现在不算数了，又会每次问：为什么",
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "per_day": {
+                                  "description": "24 小时内最多几次",
+                                  "type": "object",
+                                  "properties": {
+                                    "most": {
+                                      "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "additionalProperties": false,
+                                  "required": [
+                                    "most"
+                                  ]
+                                },
+                                "since": {
+                                  "description": "期限从什么时候算起（毫秒时间戳）；有期限才有",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "until": {
+                                  "description": "到什么时候为止（毫秒时间戳）；没有就是一直",
+                                  "type": [
+                                    "integer",
+                                    "null"
+                                  ],
+                                  "format": "int64"
+                                },
+                                "when": {
+                                  "description": "用户选了只在他操作时直接提交，它自己运行时先问他",
+                                  "anyOf": [
+                                    {
+                                      "description": "什么时候才提交。",
+                                      "oneOf": [
+                                        {
+                                          "description": "只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算",
+                                          "type": "string",
+                                          "const": "action"
+                                        }
+                                      ]
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "expired": {
+                                  "description": "期限到了，现在每次都问",
+                                  "type": "boolean"
+                                },
+                                "alone": {
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
+                                  "type": "boolean"
+                                },
+                                "can_limit": {
+                                  "description": "能选“只在我操作时直接提交”：有界面，不在操作时也会提交；已经选了的总能改回来",
+                                  "type": "boolean"
+                                },
+                                "used": {
+                                  "description": "24 小时内已经自动提交几次",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                },
+                                "notice": {
+                                  "description": "24 小时内自动提交到多少次会通知用户",
+                                  "type": "integer",
+                                  "format": "uint32",
+                                  "minimum": 0
+                                }
+                              },
+                              "required": [
+                                "app",
+                                "name",
+                                "of",
+                                "by",
+                                "who",
+                                "sites",
+                                "per_day",
+                                "used",
+                                "notice"
+                              ]
                             }
                           }
                         },
@@ -22650,7 +23680,7 @@
                               "type": "boolean"
                             },
                             "alone": {
-                              "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                              "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                               "type": "boolean"
                             },
                             "can_limit": {
@@ -22994,7 +24024,7 @@
                                     "type": "boolean"
                                   },
                                   "alone": {
-                                    "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                    "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                     "type": "boolean"
                                   },
                                   "can_limit": {
@@ -23043,6 +24073,215 @@
                                 "type": "array",
                                 "items": {
                                   "type": "string"
+                                }
+                              },
+                              "through": {
+                                "description": "往网站提交的：你允许了哪些应用请求它时直接提交。别的应用实现的能力：你允许了对方应它的请求直接提交",
+                                "type": "array",
+                                "items": {
+                                  "description": "你允许了一个应用在别的应用请求它时直接提交：只管这一串请求出来的，次数也单独数。",
+                                  "type": "object",
+                                  "properties": {
+                                    "app": {
+                                      "description": "提交的是哪个应用、哪一条权限",
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "of": {
+                                      "description": "清单里的一条权限：哪项权限，范围里的哪一条。换了设置还是同一条。",
+                                      "type": "object",
+                                      "properties": {
+                                        "permission": {
+                                          "type": "string"
+                                        },
+                                        "item": {
+                                          "description": "没有范围的权限不写；问模型的是用途，密钥的是那个设置",
+                                          "anyOf": [
+                                            {
+                                              "anyOf": [
+                                                {
+                                                  "type": "string"
+                                                },
+                                                {
+                                                  "description": "引用一个设置的值",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "setting": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "setting"
+                                                  ]
+                                                },
+                                                {
+                                                  "description": "用户在应用界面里当场选的一个文件，只有那一次；只用于读文件内容的权限",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "picked": {
+                                                      "type": "string",
+                                                      "enum": [
+                                                        "file"
+                                                      ]
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "picked"
+                                                  ]
+                                                }
+                                              ]
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "permission"
+                                      ]
+                                    },
+                                    "by": {
+                                      "description": "由谁请求出来的，从最先引起的排起；收回、改次数和期限时带上",
+                                      "type": "array",
+                                      "items": {
+                                        "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                        "oneOf": [
+                                          {
+                                            "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "const": "app"
+                                              },
+                                              "id": {
+                                                "type": "string"
+                                              },
+                                              "capability": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "kind",
+                                              "id",
+                                              "capability"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "who": {
+                                      "description": "它们的名称",
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "sites": {
+                                      "description": "提交到哪些网站",
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "ended": {
+                                      "description": "现在不算数了，又会每次问：为什么",
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "per_day": {
+                                      "description": "24 小时内最多几次",
+                                      "type": "object",
+                                      "properties": {
+                                        "most": {
+                                          "description": "null 是不限；一定要写，免得漏写了就成了不限",
+                                          "type": "integer",
+                                          "format": "uint32",
+                                          "minimum": 0
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "most"
+                                      ]
+                                    },
+                                    "since": {
+                                      "description": "期限从什么时候算起（毫秒时间戳）；有期限才有",
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "int64"
+                                    },
+                                    "until": {
+                                      "description": "到什么时候为止（毫秒时间戳）；没有就是一直",
+                                      "type": [
+                                        "integer",
+                                        "null"
+                                      ],
+                                      "format": "int64"
+                                    },
+                                    "when": {
+                                      "description": "用户选了只在他操作时直接提交，它自己运行时先问他",
+                                      "anyOf": [
+                                        {
+                                          "description": "什么时候才提交。",
+                                          "oneOf": [
+                                            {
+                                              "description": "只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算",
+                                              "type": "string",
+                                              "const": "action"
+                                            }
+                                          ]
+                                        },
+                                        {
+                                          "type": "null"
+                                        }
+                                      ]
+                                    },
+                                    "expired": {
+                                      "description": "期限到了，现在每次都问",
+                                      "type": "boolean"
+                                    },
+                                    "alone": {
+                                      "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
+                                      "type": "boolean"
+                                    },
+                                    "can_limit": {
+                                      "description": "能选“只在我操作时直接提交”：有界面，不在操作时也会提交；已经选了的总能改回来",
+                                      "type": "boolean"
+                                    },
+                                    "used": {
+                                      "description": "24 小时内已经自动提交几次",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    },
+                                    "notice": {
+                                      "description": "24 小时内自动提交到多少次会通知用户",
+                                      "type": "integer",
+                                      "format": "uint32",
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": [
+                                    "app",
+                                    "name",
+                                    "of",
+                                    "by",
+                                    "who",
+                                    "sites",
+                                    "per_day",
+                                    "used",
+                                    "notice"
+                                  ]
                                 }
                               }
                             },
@@ -31295,6 +32534,37 @@
                     }
                   ]
                 },
+                "by": {
+                  "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                  "type": "array",
+                  "items": {
+                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                    "oneOf": [
+                      {
+                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "const": "app"
+                          },
+                          "id": {
+                            "type": "string"
+                          },
+                          "capability": {
+                            "type": "string"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "kind",
+                          "id",
+                          "capability"
+                        ]
+                      }
+                    ]
+                  }
+                },
                 "expired": {
                   "description": "自动提交的期限到了，现在每次都问",
                   "type": "boolean"
@@ -31644,6 +32914,37 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "by": {
+                    "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                    "type": "array",
+                    "items": {
+                      "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                      "oneOf": [
+                        {
+                          "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "const": "app"
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "capability": {
+                              "type": "string"
+                            }
+                          },
+                          "additionalProperties": false,
+                          "required": [
+                            "kind",
+                            "id",
+                            "capability"
+                          ]
+                        }
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -35473,6 +36774,37 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "by": {
+                                  "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                                  "type": "array",
+                                  "items": {
+                                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                    "oneOf": [
+                                      {
+                                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "app"
+                                          },
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "capability": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "kind",
+                                          "id",
+                                          "capability"
+                                        ]
+                                      }
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -35711,7 +37043,7 @@
                                   "type": "boolean"
                                 },
                                 "alone": {
-                                  "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                   "type": "boolean"
                                 },
                                 "can_limit": {
@@ -35739,6 +37071,44 @@
                             },
                             "can_send": {
                               "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "by": {
+                              "description": "只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的",
+                              "type": "array",
+                              "items": {
+                                "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                "oneOf": [
+                                  {
+                                    "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "app"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "capability": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "kind",
+                                      "id",
+                                      "capability"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "who": {
+                              "description": "它们的名称",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -36416,6 +37786,37 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "by": {
+                                  "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                                  "type": "array",
+                                  "items": {
+                                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                    "oneOf": [
+                                      {
+                                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "app"
+                                          },
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "capability": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "kind",
+                                          "id",
+                                          "capability"
+                                        ]
+                                      }
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -36654,7 +38055,7 @@
                                   "type": "boolean"
                                 },
                                 "alone": {
-                                  "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                   "type": "boolean"
                                 },
                                 "can_limit": {
@@ -36682,6 +38083,44 @@
                             },
                             "can_send": {
                               "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "by": {
+                              "description": "只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的",
+                              "type": "array",
+                              "items": {
+                                "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                "oneOf": [
+                                  {
+                                    "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "app"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "capability": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "kind",
+                                      "id",
+                                      "capability"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "who": {
+                              "description": "它们的名称",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -37359,6 +38798,37 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "by": {
+                                  "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                                  "type": "array",
+                                  "items": {
+                                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                    "oneOf": [
+                                      {
+                                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "app"
+                                          },
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "capability": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "kind",
+                                          "id",
+                                          "capability"
+                                        ]
+                                      }
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -37597,7 +39067,7 @@
                                   "type": "boolean"
                                 },
                                 "alone": {
-                                  "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                   "type": "boolean"
                                 },
                                 "can_limit": {
@@ -37625,6 +39095,44 @@
                             },
                             "can_send": {
                               "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "by": {
+                              "description": "只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的",
+                              "type": "array",
+                              "items": {
+                                "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                "oneOf": [
+                                  {
+                                    "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "app"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "capability": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "kind",
+                                      "id",
+                                      "capability"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "who": {
+                              "description": "它们的名称",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -38309,6 +39817,37 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "by": {
+                                  "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                                  "type": "array",
+                                  "items": {
+                                    "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                    "oneOf": [
+                                      {
+                                        "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                        "type": "object",
+                                        "properties": {
+                                          "kind": {
+                                            "type": "string",
+                                            "const": "app"
+                                          },
+                                          "id": {
+                                            "type": "string"
+                                          },
+                                          "capability": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "additionalProperties": false,
+                                        "required": [
+                                          "kind",
+                                          "id",
+                                          "capability"
+                                        ]
+                                      }
+                                    ]
+                                  }
                                 }
                               },
                               "required": [
@@ -38547,7 +40086,7 @@
                                   "type": "boolean"
                                 },
                                 "alone": {
-                                  "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                  "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                   "type": "boolean"
                                 },
                                 "can_limit": {
@@ -38575,6 +40114,44 @@
                             },
                             "can_send": {
                               "description": "能提交到哪里、提交什么",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "by": {
+                              "description": "只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的",
+                              "type": "array",
+                              "items": {
+                                "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                "oneOf": [
+                                  {
+                                    "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "const": "app"
+                                      },
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "capability": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "additionalProperties": false,
+                                    "required": [
+                                      "kind",
+                                      "id",
+                                      "capability"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "who": {
+                              "description": "它们的名称",
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -39263,6 +40840,37 @@
                                             "type": "null"
                                           }
                                         ]
+                                      },
+                                      "by": {
+                                        "description": "只管这一串请求出来的提交，见 `Requester`；空的见 `covers`",
+                                        "type": "array",
+                                        "items": {
+                                          "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                          "oneOf": [
+                                            {
+                                              "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "const": "app"
+                                                },
+                                                "id": {
+                                                  "type": "string"
+                                                },
+                                                "capability": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "additionalProperties": false,
+                                              "required": [
+                                                "kind",
+                                                "id",
+                                                "capability"
+                                              ]
+                                            }
+                                          ]
+                                        }
                                       }
                                     },
                                     "required": [
@@ -39501,7 +41109,7 @@
                                         "type": "boolean"
                                       },
                                       "alone": {
-                                        "description": "不在用户操作它时也会提交：会自己运行，或供别的应用请求，而且清单没有写只在操作时",
+                                        "description": "不在用户操作它时也会提交：会自己运行，而且清单没有写只在操作时",
                                         "type": "boolean"
                                       },
                                       "can_limit": {
@@ -39529,6 +41137,44 @@
                                   },
                                   "can_send": {
                                     "description": "能提交到哪里、提交什么",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "by": {
+                                    "description": "只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，\n一字不差才算同一串，所以只会多问。",
+                                      "oneOf": [
+                                        {
+                                          "description": "一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样",
+                                          "type": "object",
+                                          "properties": {
+                                            "kind": {
+                                              "type": "string",
+                                              "const": "app"
+                                            },
+                                            "id": {
+                                              "type": "string"
+                                            },
+                                            "capability": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "kind",
+                                            "id",
+                                            "capability"
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "who": {
+                                    "description": "它们的名称",
                                     "type": "array",
                                     "items": {
                                       "type": "string"
