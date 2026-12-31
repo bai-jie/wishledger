@@ -91,7 +91,9 @@ class GitHub:
                 if "/actions/artifacts" in path:
                     if self.breaks == "列出":
                         raise subprocess.CalledProcessError(1, c)
-                    listed = [{k: v for k, v in a.items() if k != "zip"} for a in self.artifacts]
+                    # 名字由 GitHub 筛
+                    wanted = path.split("name=")[1]
+                    listed = [{k: v for k, v in a.items() if k != "zip"} for a in self.artifacts if a["name"] == wanted]
                 elif "/jobs" in path:
                     listed = [{"name": n, "conclusion": c} for n, c in self.jobs.items()]
                 else:
@@ -140,6 +142,17 @@ class GitHub:
         self.did.append("改说明")
         next(r for r in self.releases if c[4] == f"repos/o/r/releases/{r['id']}").update(change)
 
+    def keep(self, n, content=b"new", **run):
+        """mac.yml 检查过、打好了第 n 个提交的包，留在 Artifacts 里。`run`：那次运行哪里不一样。"""
+        held, i = io.BytesIO(), len(self.artifacts) + 1
+        with zipfile.ZipFile(held, "w") as z:
+            z.writestr(file_of(n, "macos-arm64.zip"), content)
+        self.artifacts.append({"id": i, "name": f"wishledger-macos-{release(n)['tag_name']}", "expired": False, "created_at": f"2026-01-01T00:00:{i:02}Z", "run": i, "zip": held.getvalue()})
+        self.runs[i] = {
+            "path": ".github/workflows/mac.yml", "event": "push", "head_branch": "main", "head_sha": release(n)["target_commitish"],
+            "repository": {"id": 1}, "head_repository": {"id": 1}, **run,
+        }
+
     def ok(self, *c):
         match c:
             case ["git", "merge-base", _, _, "origin/main"]:
@@ -182,10 +195,13 @@ class AddMac(unittest.TestCase):
     def setUp(self):
         there = tempfile.TemporaryDirectory()
         self.addCleanup(there.cleanup)
-        self.dist, self.mac = pathlib.Path(there.name), file_of(3, "macos-arm64.zip")
-        # Release 那次自己重跑时，别的包也会一起下载下来
-        for kind in ["linux-amd64.tar.gz", "android-arm64.apk", "macos-arm64.zip"]:
-            (self.dist / file_of(3, kind)).write_bytes(b"new")
+        # 还没有这个目录
+        self.dist, self.mac = pathlib.Path(there.name) / "dist", file_of(3, "macos-arm64.zip")
+
+    def github(self, releases, **other):
+        gh = GitHub(releases, **other)
+        gh.keep(3)
+        return gh
 
     def add(self, gh, what=d.add_mac):
         return gh.call(what, release(3)["target_commitish"], self.dist)
@@ -198,9 +214,9 @@ class AddMac(unittest.TestCase):
 
     def test_adds_only_the_mac_package_even_to_an_older_release(self):
         for what in [d.add_mac, d.publish]:
-            gh = GitHub([released(n) for n in range(14)])
+            gh = self.github([released(n) for n in range(14)])
             r, before = gh.releases[3], released(3)
-            self.assertEqual(gh.plan(3), {"go": "true", "name": r["tag_name"], "mac": "true", "only_mac": "true"})
+            self.assertEqual(gh.plan(3), {"go": "true", "name": r["tag_name"], "only_mac": "true"})
             self.add(gh, what)
             # 没有清理旧的，没有重传别的；说明最后改
             self.assertEqual(gh.did, [f"传 {self.mac}", "改说明"])
@@ -212,20 +228,20 @@ class AddMac(unittest.TestCase):
             self.assertEqual(gh.did, [])
 
     def test_an_interrupted_one_is_finished_next_time(self):
-        for breaks, plan, again in [
-            ("上传", ("true", "true"), ["删 releases/assets/901", f"传 {self.mac}", "改说明"]),
-            ("内容", ("true", "true"), [f"传 {self.mac}", "改说明"]),
-            ("说明", ("true", "false"), ["改说明"]),
+        for breaks, again in [
+            ("上传", ["删 releases/assets/901", f"传 {self.mac}", "改说明"]),
+            ("内容", [f"传 {self.mac}", "改说明"]),
+            ("说明", ["改说明"]),
         ]:
             with self.subTest(breaks):
-                gh = GitHub([released(3)])
+                gh = self.github([released(3)])
                 r, body = gh.releases[0], released(3)["body"]
                 gh.breaks = breaks
                 with self.assertRaises((subprocess.CalledProcessError, SystemExit)):
                     self.add(gh)
                 self.assertEqual(r["body"], body)
-                gh.breaks, p = None, gh.plan(3)
-                self.assertEqual((p["go"], p["mac"]), plan)
+                gh.breaks = None
+                self.assertEqual(gh.plan(3)["go"], "true")
                 self.add(gh)
                 self.assertEqual(gh.did, again)
                 self.assert_added(gh, r)
@@ -233,42 +249,56 @@ class AddMac(unittest.TestCase):
     def test_leaves_others_alone(self):
         other = "f" * 64
         for r in [released(3, prerelease=False), released(3, author={"login": "wishledger"}), released(3, target_commitish=release(3)["target_commitish"][:-1] + "1")]:
-            gh = GitHub([r])
+            gh = self.github([r])
             self.assertEqual(gh.plan(3)["go"], "false")
             with self.assertRaises(SystemExit):
                 self.add(gh)
             self.assertEqual(gh.did, [])
-        gh = GitHub([released(3)])
+        gh = self.github([released(3)])
         gh.tags = {t: other for t in gh.tags}
         self.assertEqual(gh.plan(3)["go"], "false")
         with self.assertRaises(SystemExit):
             self.add(gh)
         # 说明被人改得认不出来了，就不传
-        gh = GitHub([{**released(3), "body": "自己写的"}])
+        gh = self.github([{**released(3), "body": "自己写的"}])
         with self.assertRaises(SystemExit):
             self.add(gh)
         self.assertEqual(gh.did, [])
 
     def test_when_there_is_nothing_to_add(self):
-        self.assertEqual(GitHub([released(3)], mac="cancelled").plan(3)["go"], "false")
-        self.assertEqual(GitHub([released(3)], on_main=False).plan(3)["go"], "false")
-        self.assertEqual(GitHub([released(3, self.mac)]).plan(3)["go"], "false")
+        self.assertEqual(self.github([released(3)], mac="cancelled").plan(3)["go"], "false")
+        self.assertEqual(self.github([released(3)], on_main=False).plan(3)["go"], "false")
+        self.assertEqual(self.github([released(3, self.mac)]).plan(3)["go"], "false")
         # 已经清理掉的旧版不重新发
         for what in [d.add_mac, d.publish]:
-            gh = GitHub([released(5)])
+            gh = self.github([released(5)])
             self.assertEqual(gh.plan(3)["go"], "false")
             self.add(gh, what)
             self.assertEqual(gh.did, [])
-        # 打包没成，或做出来的是别的提交的
-        (self.dist / self.mac).rename(self.dist / file_of(4, "macos-arm64.zip"))
+
+    def test_says_so_when_the_package_is_not_there(self):
+        # 没有、过期了：Mac 那次失败，看得出来；CI 重跑时不管它
+        for kept in [False, True]:
+            gh = GitHub([released(3)])
+            if kept:
+                gh.keep(3)
+                gh.artifacts[0]["expired"] = True
+            with self.assertRaisesRegex(SystemExit, "没有 Mac 的包可补"):
+                self.add(gh)
+            self.assertIn("已经发过了", self.add(gh, d.publish)[1])
+            self.assertEqual(gh.did, [])
+        # 名字对、里面是别的提交的
         gh = GitHub([released(3)])
-        self.assertIn("没有 Mac", self.add(gh)[1])
-        self.assertEqual(gh.did, [])
+        gh.keep(4, head_sha=release(3)["target_commitish"])
+        gh.artifacts[0]["name"] = f"wishledger-macos-{release(3)['tag_name']}"
+        with self.assertRaises(SystemExit):
+            self.add(gh)
+        self.assertEqual((gh.did, list(self.dist.iterdir())), ([], []))
 
     def test_a_new_one_is_still_released(self):
-        gh = GitHub([released(2)])
+        gh = self.github([released(2)])
         gh.jobs = {"linux-x64": "success"}
-        self.assertEqual(gh.plan(3), {"go": "true", "name": release(3)["tag_name"], "mac": "false", "only_mac": "false"})
+        self.assertEqual(gh.plan(3), {"go": "true", "name": release(3)["tag_name"], "only_mac": "false"})
         self.add(gh, d.publish)
         self.assertEqual(gh.did, [f"发 {release(3)['tag_name']}"])
 
@@ -290,12 +320,15 @@ class Order(unittest.TestCase):
     def setUp(self):
         self.gh, self.said = GitHub([released(1)]), ""
 
-    def step(self, what, n, files):
-        """publish 那个任务：下载这次运行里做好的包，再运行脚本。"""
+    def step(self, what, n, files=()):
+        """publish 那个任务：下载这次运行里做好的包，再运行脚本。没有做包的不下载，也就没有那个目录。"""
         with tempfile.TemporaryDirectory() as there:
+            dist = pathlib.Path(there) / "dist"
+            if files:
+                dist.mkdir()
             for kind in files:
-                (pathlib.Path(there) / file_of(n, kind)).write_bytes(b"new")
-            self.said = self.gh.call(what, release(n)["target_commitish"], there)[1]
+                (dist / file_of(n, kind)).write_bytes(b"new")
+            self.said = self.gh.call(what, release(n)["target_commitish"], dist)[1]
         return self.gh.did
 
     def ci(self, n, linux="success", before_publish=lambda: None):
@@ -303,29 +336,20 @@ class Order(unittest.TestCase):
         p = self.gh.plan(n)
         if p["go"] == "false":
             return None
-        self.assertEqual(p["mac"], "false")
+        self.assertEqual(p["only_mac"], "false")
         before_publish()
         return self.step(d.publish, n, ["linux-amd64.tar.gz", "android-arm64.apk"])
 
-    def keep(self, n, content=b"new", **run):
-        """在 Artifacts 里留一个包。"""
-        held, i = io.BytesIO(), len(self.gh.artifacts) + 1
-        with zipfile.ZipFile(held, "w") as z:
-            z.writestr(file_of(n, "macos-arm64.zip"), content)
-        self.gh.artifacts.append({"id": i, "name": f"wishledger-macos-{release(n)['tag_name']}", "expired": False, "created_at": f"2026-01-01T00:00:{i:02}Z", "run": i, "zip": held.getvalue()})
-        self.gh.runs[i] = {"path": ".github/workflows/release.yml", "event": "workflow_run", "repository": {"id": 1}, "head_repository": {"id": 1}, **run}
-
-    def mac_done(self, n, machine=True, before_publish=lambda: None):
-        """Mac 的检查通过了。`machine`：打包时有没有分到机器。"""
+    def mac_done(self, n, before_publish=lambda: None):
+        """Mac 的检查通过、打好了包，mac.yml 完成了。"""
+        self.gh.keep(n)
         self.gh.jobs = {"macos-arm64": "success"}
         p = self.gh.plan(n)
         if p["go"] == "false":
             return None
         self.assertEqual(p["only_mac"], "true")
-        if p["mac"] == "true" and machine:
-            self.keep(n)
         before_publish()
-        return self.step(d.add_mac, n, ["macos-arm64.zip"] if machine else [])
+        return self.step(d.add_mac, n)
 
     def assert_whole(self, *ns):
         """这几版都在，各有一个 Mac 的包，说明也对。"""
@@ -363,6 +387,12 @@ class Order(unittest.TestCase):
         self.setUp()
         self.assertEqual(self.ci(2, before_publish=lambda: self.assertEqual(self.mac_done(2), [])), self.RELEASED)
         self.assert_whole(2)
+        # CI 发布时包已经留下、那次还没有结束：一起发，之后不用再做
+        self.setUp()
+        self.gh.keep(2)
+        self.assertEqual(self.ci(2), self.RELEASED)
+        self.assertIsNone(self.mac_done(2))
+        self.assert_whole(2)
 
     def test_ci_failed(self):
         self.assertEqual(self.mac_done(2), [])
@@ -374,18 +404,17 @@ class Order(unittest.TestCase):
         self.assert_whole(2)
 
     def test_no_machine(self):
-        # 检查时没有：Mac 的结论不是成功，release.yml 不往下做；就算做了，这里也不做
+        # 没有分到，或检查、打包失败了：Mac 的结论不是成功，release.yml 不往下做；就算做了，这里也不做
         self.assertEqual(self.ci(2), self.RELEASED)
-        self.gh.jobs = {"macos-arm64": "cancelled"}
-        self.assertEqual(self.gh.plan(2)["go"], "false")
-        # 打包时没有：说明不改，重跑那个任务再补
-        self.assertEqual(self.mac_done(2, machine=False), [])
+        for how in ["cancelled", "failure"]:
+            self.gh.jobs = {"macos-arm64": how}
+            self.assertEqual(self.gh.plan(2)["go"], "false")
+            # 还没发时也一样
+            self.assertEqual(self.gh.plan(3)["go"], "false")
         self.assertIn(d.MAC_LATER, self.gh.releases[-1]["body"])
+        # 重跑成了再补
         self.assertEqual(self.mac_done(2), self.ADDED)
         self.assert_whole(2)
-        # 还没发时也一样
-        self.gh.jobs = {"macos-arm64": "cancelled"}
-        self.assertEqual(self.gh.plan(3)["go"], "false")
 
     def test_not_to_be_released(self):
         self.gh.files = ["README.md"]
@@ -400,7 +429,7 @@ class Order(unittest.TestCase):
         self.assertEqual(self.mac_done(3), [f"传 {file_of(3, 'macos-arm64.zip')}", "改说明"])
         self.assertEqual(self.mac_done(2), self.ADDED)
         self.assert_whole(2, 3)
-        # 前一个排队时被取代，没有发：它的包不会跑到后一个里，也不再打包
+        # 前一个排队时被取代，没有发：它的包不会跑到后一个里
         self.setUp()
         self.assertEqual(self.mac_done(2), [])
         self.assertEqual(self.ci(3), [f"发 {release(3)['tag_name']}"])
@@ -410,7 +439,7 @@ class Order(unittest.TestCase):
         self.mac_done(3)
         self.assert_whole(3)
 
-    def test_overtaken_or_removed_while_packing(self):
+    def test_overtaken_or_removed_while_waiting(self):
         self.assertEqual(self.mac_done(2, before_publish=lambda: self.ci(3)), [])
         self.assertIn("已经有更新的", self.said)
         # 清理掉的旧版
@@ -421,37 +450,46 @@ class Order(unittest.TestCase):
         self.assertNotIn(release(2)["tag_name"], [r["tag_name"] for r in self.gh.releases])
         count = len(self.gh.releases)
         self.assertIsNone(self.mac_done(2))
-        self.assertEqual(self.step(d.add_mac, 2, ["macos-arm64.zip"]), [])
+        self.assertEqual(self.step(d.add_mac, 2), [])
         self.assertEqual(self.step(d.publish, 2, ["linux-amd64.tar.gz"]), [])
         self.assertEqual(len(self.gh.releases), count)
 
-    def test_only_packages_it_made_itself_are_used(self):
-        for fake in [
-            {"event": "pull_request"}, {"path": ".github/workflows/mac.yml"}, {"event": "push"},
+    def test_only_packages_from_the_checked_commit_are_used(self):
+        others = [
+            # 从 fork 开的 PR：同名的包，工作流文件也随它改
+            {"event": "pull_request", "head_branch": "x", "head_repository": {"id": 2}}, {"event": "pull_request"},
             {"head_repository": {"id": 2}}, {"head_repository": None},
-        ]:
+            # 别的分支、别的提交、别的工作流
+            {"head_branch": "x"}, {"head_sha": release(1)["target_commitish"]}, {"path": ".github/workflows/ci.yml"}, {"event": "workflow_dispatch"},
+        ]
+        for fake in others:
             with self.subTest(fake):
                 self.setUp()
-                self.keep(2)
-                self.keep(2, b"fake", **fake)
+                self.gh.keep(2)
+                self.gh.keep(2, b"fake", **fake)
                 self.assertEqual(self.ci(2), self.RELEASED)
                 self.assert_whole(2)
                 [mac] = [a for a in self.gh.releases[-1]["assets"] if a["name"].endswith(d.MAC)]
                 self.assertEqual(mac["digest"], asset("x", b"new")["digest"])
-        self.setUp()
-        self.keep(2, b"fake", event="pull_request")
-        self.keep(2)
-        self.gh.artifacts[-1]["expired"] = True
-        self.assertEqual(self.ci(2), self.RELEASED)
-        self.assertIn(d.MAC_LATER, self.gh.releases[-1]["body"])
+                # 只有假的：发布时当作没有，补的时候说没有
+                self.setUp()
+                self.gh.keep(2, b"fake", **fake)
+                self.assertEqual(self.ci(2), self.RELEASED)
+                self.assertIn(d.MAC_LATER, self.gh.releases[-1]["body"])
+                with self.assertRaises(SystemExit):
+                    self.step(d.add_mac, 2)
+                self.assertEqual(self.gh.did, [])
 
     def test_trouble_with_the_mac_package_does_not_stop_the_others(self):
-        self.keep(2)
+        self.gh.keep(2)
         self.gh.breaks = "列出"
         self.assertEqual(self.ci(2), self.RELEASED)
         self.assertIn("没有取到", self.said)
+        # 补的时候取不到，就是失败
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.step(d.add_mac, 2)
         self.setUp()
-        self.keep(2)
+        self.gh.keep(2)
         self.gh.artifacts[0]["zip"] = b"broken"
         self.assertEqual(self.ci(2), self.RELEASED)
         self.assertEqual(len(self.gh.releases[-1]["assets"]), 2)
