@@ -4,7 +4,7 @@ import { run } from "/api.js";
 import {
   action, block, button, confirm, empty, exact, failure, fill, h, inlineOrBlock, list as ul, message, named, toast, turns, u,
 } from "/dom.js";
-import { skipped } from "/apps.js";
+import { skipped, takenBack } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
@@ -13,7 +13,7 @@ import { small } from "/touch.js";
 import { trying } from "/trial.js";
 import { goneOptions } from "/uninstall.js";
 import {
-  asked, basis, capability, encoding, flags, money, notDone, operationStatus, status, tag, time, undoLimits,
+  asked, basis, capability, encoding, flags, money, notDone, onDevice, operationStatus, status, tag, time, undoLimits,
 } from "/words.js";
 
 const kinds = { plan: "执行计划", undo: "撤销" };
@@ -155,12 +155,14 @@ async function one(root, id) {
     const long = !clicked(e) && (e.task ?? e.app_says ?? "").length > SHORT;
     fill(top, picture(e), h("div", {}, h("h1", { class: long && "long" }, main), h("p", { class: "hint" },
       e.uninstalled || e.kind === "agent" ? u(e.app_name, "name") : h("a", { href: `#/app/${encodeURIComponent(e.app_id)}` }, u(e.app_name, "name")),
-      "，", time(e.time), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
+      "，", time(e.time), place(e), sub && ["，", sub]), h("div", { class: "entry-tags" }, tags(e))));
   }
   await draw();
   return { title: "动态", changed: () => entry?.in_progress && !body.querySelector("details[open]") && draw() };
 }
 
+/** 别的设备上做的，写明是哪一台。 */
+const place = (e) => e.device && ["，", onDevice(e.device), "操作的"];
 /** 应用的图标；只在画的时候查。 */
 const looks = new Map();
 const dayOf = (ms) => {
@@ -210,7 +212,7 @@ function entryRow(e, today) {
       h("span", { class: "entry-summary" }, main), says,
       e.input_error && h("span", { class: "entry-more bad" }, `${notDone(e)}，它说：`, u(e.input_error.slice(0, 200))),
       e.error && h("span", { class: "entry-more bad" }, u(e.error.split("\n")[0].slice(0, 200))),
-      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], sub && ["，", sub]),
+      h("span", { class: "entry-app" }, u(e.app_name, "name"), "，", when(e), e.requested_by && ["（应 ", u(e.requested_by), " 的请求）"], place(e), sub && ["，", sub]),
       undoLimits(e) && h("span", { class: "entry-more" }, undoLimits(e))),
     h("span", { class: "entry-tags" }, tags(e))];
   };
@@ -246,7 +248,7 @@ function entryRow(e, today) {
     // 顺利的说一声就够了；有没恢复的，或它还会自己再做的，要停下来说
     const { r } = did;
     if (r.done.length > 0 && r.skipped.length === 0 && (!r.enabled || e.kind === "action")) toast([`撤销了 ${r.done.length} 项`, undoLimits(now)].filter(Boolean).join("，"));
-    else await confirm({ title: "撤销的结果", body: undone(r, now), ok: "知道了" });
+    else await confirm({ title: undid(r), body: undone(r, now, d.operations), ok: "知道了", told: true });
   }, { "aria-label": `撤销：${e.summary.slice(0, 40)}` }, "正在撤销…"));
   const row = h("li", { class: "entry-row", "data-run": e.run_id }, head, undo, body);
   return row;
@@ -287,7 +289,7 @@ function runDetail(d, renew, body, merged, heading) {
   };
   const undo = (args) => async () => {
     const did = await undoing(d, args);
-    if (did) redraw(did.fresh, undone(did.r, did.fresh.entry));
+    if (did) redraw(did.fresh, undone(did.r, did.fresh.entry, ops, Number(heading.slice(1))));
   };
   const erase = (what, title, also) => async () => {
     if (await deleteContents(what, title, also)) redraw(await run("run", { run: e.run_id }));
@@ -310,28 +312,30 @@ function runDetail(d, renew, body, merged, heading) {
         : h("ol", { class: "operations" }, ops.map((o) => operation(o, e, undo, erase, ops.length === 1)))),
     h("details", { class: "run-more" }, h("summary", {}, "记录和编号"),
       h("dl", { class: "facts" },
-        fact("由什么引起", d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause)),
+        fact("由什么引起", [d.cause === "用户的命令" ? "你的操作" : e.kind === "action" ? [e.action && "在它的界面里，", clicked(e)] : u(d.cause), place(e)]),
         fact("第几次运行", String(e.run_id)),
         !agent && fact("应用", named(e.app_name, e.app_id)), !agent && e.app_version && fact("版本", e.app_version)),
       d.logs && [h("p", { class: "label" }, agent ? "agent 说过的话" : "应用的日志"), block(d.logs, { max: 200 })],
       !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
         erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
           && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
-        { class: "link bad" }, "正在看有哪些内容…"))));
+        { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…"))));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
 
-function undone(r, e) {
+const undid = (r) => (r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成");
+
+/** `level`：标题是第几级；放在对话框里的不写，对话框自己有。 */
+function undone(r, e, ops, level) {
   const still = h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
     action("停用它", async () => {
       await run("disable", { app: e.app_id });
       fill(still, "应用停用了，不会再自己运行。");
-    }, {}, "正在停用…"));
+    }, { needs: "disable" }, "正在停用…"));
   return h("div", { class: "result", role: "status" },
-    h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
-    ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
-    r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
+    level && h(`h${level}`, {}, undid(r)), takenBack(r.done, ops, `h${(level ?? 2) + 1}`), skipped(r),
+    r.removed_dirs.length > 0 && h("p", {}, "顺便删掉了已经空了的文件夹：", r.removed_dirs.map((x, i) => [i > 0 && "、", exact(x)])),
     r.done.length > 0 && undoLimits(e) && h("p", {}, undoLimits(e), "。"),
     r.enabled && still);
 }
@@ -349,7 +353,7 @@ function operation(o, e, undo, erase, only) {
       h("span", { class: "step-kind" }, capability(o.capability), r.not_drawn && "，没画全", o.app_id !== e.app_id && ["，", u(o.app_id, "id")]),
       (!fine || o.undone_by) && status(state)),
     h("div", { class: "step-more" }, more)));
-  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a)))];
+  const why = [o.basis && fact("依据", basis(o.basis)), o.asked.map((a) => fact("询问", asked(a, o.answered_on)))];
   if (o.erased) return step(h("dl", { class: "facts" }, why, used(o), o.trials > 0 && fact("换模型试过", `${o.trials} 次`)));
   return step(
     o.error && !absent && h("div", { class: "error-text" }, inlineOrBlock(o.error)),
@@ -378,7 +382,7 @@ function operation(o, e, undo, erase, only) {
         [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
           ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
           : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
-      { class: "link bad" }, "正在看有哪些内容…")));
+      { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…")));
 }
 /** 点开以后不再套着折起来的，长的由 `block` 自己截。 */
 const part = (name, ...what) => h("div", { class: "part" }, h("p", { class: "label" }, name), what);

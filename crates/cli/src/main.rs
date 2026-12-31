@@ -7,8 +7,10 @@ mod contents;
 mod contracts;
 mod data;
 mod desktop;
+mod devices;
 mod explain;
 mod fix;
+mod link_try;
 mod looks;
 mod mail;
 mod models;
@@ -45,7 +47,7 @@ use wishledger_core::{
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
-    keyring,
+    keyring, link,
     llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
@@ -75,6 +77,22 @@ struct Args {
     json: bool,
     #[command(subcommand)]
     command: Sub,
+}
+
+#[derive(Subcommand)]
+enum RelayAction {
+    /// 打开，或换地址、端口。云主机还要在服务商的网页上放行这个端口的 TCP 和 UDP
+    On {
+        /// 从外面看这台机器在哪里：公网 IP 或域名
+        #[arg(long)]
+        address: String,
+        #[arg(long, default_value_t = wishledger_core::link::relay::PORT)]
+        port: u16,
+    },
+    /// 关掉。已经直连着的不受影响
+    Off,
+    /// 开着没有、连着几台、今天转了多少
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -113,9 +131,8 @@ enum Sub {
         /// 放回允许时不再询问
         #[arg(long, requires = "set")]
         yes: bool,
-        /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
-        #[arg(long, requires = "set", value_name = "次数|unlimited")]
-        per_day: Option<String>,
+        #[command(flatten)]
+        auto: permissions::AutoArgs,
         /// 用到时才要的一组，马上生效：ask 收回，用到时再问；deny 不给，也不再问。给它要在它的界面里用到时给
         #[arg(long, num_args = 2, value_names = ["哪一组", "ask|deny"], conflicts_with_all = ["confirm", "set"])]
         optional: Vec<String>,
@@ -197,6 +214,16 @@ enum Sub {
     Rules {
         #[command(subcommand)]
         action: Option<RuleAction>,
+    },
+    /// 帮忙连接：这台机器有公网地址（如 VPS），让我的其他设备经它找到对方
+    Relay {
+        #[command(subcommand)]
+        action: RelayAction,
+    },
+    /// 我的设备：和另一台配对，看有哪些、各能做什么，移除
+    Devices {
+        #[command(subcommand)]
+        action: Option<devices::DevicesAction>,
     },
     /// 密钥库：查看、添加、修改、删除密钥。应用的设置里写它的名字，看不到值
     Secrets {
@@ -318,6 +345,12 @@ enum Sub {
     /// 安卓版运行它，不是给人用的
     #[command(name = "__android", hide = true)]
     Android,
+    /// 试设备互联；写法见 link_try.rs
+    #[command(name = "__try-link", hide = true)]
+    TryLink {
+        #[command(subcommand)]
+        end: link_try::End,
+    },
 }
 
 #[derive(Subcommand)]
@@ -413,6 +446,7 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
         );
     });
     o.can_answer = std::io::stdin().is_terminal();
+    o.machine = wishledger_core::linking::machine();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
     Ok(o)
 }
@@ -762,6 +796,9 @@ impl Drop for Finish<'_> {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    if let Sub::TryLink { end } = args.command {
+        return link_try::run(end);
+    }
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve { no_notifications } => {
@@ -801,7 +838,8 @@ fn run(args: Args) -> Result<(), String> {
         | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)
-        | Sub::Licenses => unreachable!(),
+        | Sub::Licenses
+        | Sub::TryLink { .. } => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
@@ -911,11 +949,10 @@ fn run(args: Args) -> Result<(), String> {
             app,
             set,
             yes,
-            per_day,
+            auto,
             ..
         } if !set.is_empty() => {
-            let per_day = per_day.as_deref().map(permissions::per_day).transpose()?;
-            match permissions::set(&c, app, &set[0], &set[1], per_day, yes, args.json)? {
+            match permissions::set(&c, app, &set[0], &set[1], &auto, yes, args.json)? {
                 Some(c) => c,
                 None => return Ok(()),
             }
@@ -1107,6 +1144,16 @@ fn run(args: Args) -> Result<(), String> {
             }
             Command::AddRule { rule }
         }
+        Sub::Relay { action } => match action {
+            RelayAction::On { address, port } => Command::HelpOthers { address, port },
+            RelayAction::Off => Command::StopHelping {},
+            RelayAction::Status => Command::HelpingNow {},
+        },
+        Sub::Devices { action: None } => Command::Devices {},
+        Sub::Devices { action: Some(a) } => match devices::command(&c, a)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Secrets { action: None } => Command::Secrets {},
         Sub::Secrets {
             action:
@@ -1237,6 +1284,9 @@ fn main() -> ExitCode {
     match raw.next().as_deref() {
         Some(sandbox::HELPER) => sandbox::helper_main(),
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
+        Some(link::process::HELPER) => wishledger_link::main(),
+        #[cfg(not(target_os = "android"))]
+        Some(link::relay::HELPER) => wishledger_link::relay_main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }

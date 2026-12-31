@@ -102,6 +102,11 @@ class Page(
             val text = runCatching { web.context.assets.open("THIRD-PARTY-LICENSES.txt").use { it.readBytes() } }.getOrNull()
             return answer(if (text == null) 404 else 200, "text/plain", emptyMap(), text ?: byteArrayOf())
         }
+        // 照片这样的内容由外壳拿着，核心没有
+        if (r.url.path?.startsWith("/held/") == true) {
+            val (kind, body) = Held.take(r.url.lastPathSegment.orEmpty()) ?: return answer(404, "text/plain", emptyMap(), byteArrayOf())
+            return answer(200, kind, mapOf("Cache-Control" to "no-store"), body)
+        }
         val got = CompletableFuture<Reply?>()
         Core.page(r.url.path ?: "/") { got.complete(it) }
         // 核心刚启动时要先打开账本

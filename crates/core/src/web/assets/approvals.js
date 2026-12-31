@@ -9,9 +9,10 @@
 import { run, status } from "/api.js";
 import { button, clipped, empty, exact, exactLines, field, fill, h, inlineOrBlock, list, message, named, turns, u, verbatim, withSpaces } from "/dom.js";
 import { rested } from "/effects.js";
+import { may, onlyThere } from "/guest.js";
 import { tile } from "/icons.js";
 import { label, settingInput, usable } from "/inputs.js";
-import { contract, optionalItems, perDay, whole } from "/permissions.js";
+import { contract, optionalItems, terms, whole } from "/permissions.js";
 import { storing } from "/secret.js";
 import { argumentName, argumentValue, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
@@ -153,14 +154,18 @@ const remaining = (p) => {
   return `还剩 ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 };
 
+/** 从别的设备来看、不能替它批准的：看得到要做什么，按钮换成这句话。 */
+const notHere = () => h("p", { class: "warning" }, `${onlyThere("批准")}，也可以在那里拒绝。`);
+
 const hidden = (special) => special && h("p", { class: "warning" }, "里面有看不见的字符，已写成 \\u{…} 的样子；原有的 \\ 写成两个。");
 
 /**
- * `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它。
+ * `apps`：各应用的名称、图标和颜色。`answered(批准没有)`：答复成了。asking.js 弹出来问时也用它，那时有 `popped`：
+ * `close()` 收起来；填设置的卡过期了，`again()` 把刚才那一下再做一次（不能替用户再做的没有它）。
  * 返回的 `is(p)`：列表里的这一份是不是这张卡上的；填设置的卡，填一次就换一份，还是同一张。
  */
-export function card(p, apps, home, rearm, answered) {
-  if (p.optional?.fill?.length > 0) return fillingCard(p, apps, rearm, answered);
+export function card(p, apps, home, rearm, answered, popped) {
+  if (p.optional?.fill?.length > 0) return fillingCard(p, apps, rearm, answered, popped);
   const from = causedBy(p, apps);
   let over = false;
   let locked = true;
@@ -193,7 +198,7 @@ export function card(p, apps, home, rearm, answered) {
         } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
-      if (way.always) more = "，以后都允许；可以在它的权限里改回";
+      if (way.always) more = from ? "，以后这样请求来的都允许；可以在它的权限里收回" : "，以后都允许；可以在它的权限里改回";
       if (optional === "give") more = "，以后你操作时它都有这个权限；可以在它的权限里收回";
       finish(allow ? `你批准了${more}` : optional === "refuse" ? "你没有给它，以后不会再问；可以在它的权限里改" : "你拒绝了");
       answered?.(allow);
@@ -219,10 +224,12 @@ export function card(p, apps, home, rearm, answered) {
 
   const body = contents(p, apps, from, home);
   const foot = h("div", { class: "card-foot" },
-    p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
-    ways?.element,
-    h("div", { class: "buttons decide" }, buttons),
-    !p.optional && h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
+    may("answer") ? [
+      p.truncated && h("p", { class: "warning" }, "内容太长，上面显示的不完整，所以不能批准，只能拒绝。"),
+      ways?.element,
+      h("div", { class: "buttons decide" }, buttons),
+      !p.optional && h("details", {}, h("summary", {}, "附上拒绝的理由"), field("会告诉对方；可以不填", note)),
+    ] : notHere(),
     details(p, apps));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": title },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), left)), body, foot, outcome);
@@ -256,11 +263,16 @@ export function card(p, apps, home, rearm, answered) {
 }
 const ENDED = "这个请求不用答复了：已经过期、作废、在别处答复过了，或者你改成了“不允许”";
 
+/** 没填完的：应用和哪一组 → 填过的几项。只在这个网页的内存里，再问同一组时接着填；密钥不留。 */
+const unfinished = new Map();
+
 /**
  * 要的权限还缺设置：先在这里填，再照填好的看要给什么，“存好并给它”一次存下。应用刚才那个请求是照没填时写的，
- * 不会做，所以不显示它的内容。填到一半的只在核心的内存里，不答复就什么都不留。
+ * 不会做，所以不显示它的内容。没答复就什么都不存，关掉、过期时填过的先记着。
  */
-function fillingCard(p, apps, rearm, answered) {
+function fillingCard(p, apps, rearm, answered, popped) {
+  const which = JSON.stringify([p.app, p.optional.name]);
+  let before = unfinished.get(which) ?? new Map();
   let over = false;
   let locked = true;
   let sending = false;
@@ -281,7 +293,7 @@ function fillingCard(p, apps, rearm, answered) {
     try {
       await what();
     } catch (e) {
-      if (["stale", "not_found"].includes(e.code)) finish(message(e));
+      if (["stale", "not_found"].includes(e.code)) ended(message(e));
       else fill(outcome, h("span", { class: "error-text" }, message(e)));
     }
     sending = false;
@@ -292,18 +304,20 @@ function fillingCard(p, apps, rearm, answered) {
     const args = { id: p.id, digest: p.digest, allow, note: "", whole_run: false, ...(optional ? { optional } : {}) };
     // 新填的密钥这时才存：钥匙串锁着时由用户选
     await (allow ? storing("answer", args) : run("answer", args));
+    unfinished.delete(which);
     finish(text);
     answered?.(allow);
   }, allow ? "正在存…" : "正在答复…");
   const ready = act(async () => {
     const values = {};
     const fresh = {};
-    for (const [s, input] of inputs) {
+    for (const [s, input, had] of inputs) {
       const given = input.given?.() ?? { id: await input.value() };
       if (given.fresh) fresh[s.key] = given.fresh;
-      else if (given.id !== (s.value ?? "") || input.touched?.()) values[s.key] = given.id;
+      else if (given.id !== had || input.touched?.()) values[s.key] = given.id;
     }
     [p] = await run("fill_optional", { id: p.id, digest: p.digest, values, secrets: fresh });
+    before = new Map();
     const empty = o().fill.filter((f) => !f.value);
     editing = empty.length > 0;
     draw();
@@ -313,9 +327,10 @@ function fillingCard(p, apps, rearm, answered) {
 
   const no = [button("不给", say(false, "你没有给它，以后不会再问；可以在它的权限里改", "refuse"), { class: "reject" })];
   const later = button("这次先不做，下次再问我", say(false, "这次没有做，填的没有留下"), { class: "link" });
-  const update = () => buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || over || sending; });
+  const update = () => over || buttons.querySelectorAll("button").forEach((b) => { b.disabled = locked || sending; });
 
   function draw() {
+    if (!may("fill_optional")) return fill(inside, h("p", {}, "填好以后，还要看它要什么权限，再决定给不给。"));
     const sends = o().items.some((e) => e.of.permission === "net.send");
     if (editing) {
       inputs = o().fill.map((f) => {
@@ -323,10 +338,10 @@ function fillingCard(p, apps, rearm, answered) {
         if (f.spec.type === "secret") {
           s.choices = usable(s, secrets);
           if (f.new_secret) s.choices = [{ id: f.value, title: "刚才粘贴的，还没有存" }, ...s.choices];
-        }
-        return [s, settingInput(s, () => {})];
+        } else if (before.has(f.key)) s.value = before.get(f.key);
+        return [s, settingInput(s, () => {}), f.value ?? ""];
       });
-      fill(inside, h("p", {}, "填好以后，先给你看它要什么权限，再决定给不给。"),
+      fill(inside, h("p", {}, before.size > 0 && "上次填的还在，接着填。", "填好以后，先给你看它要什么权限，再决定给不给。"),
         inputs.map(([s, input]) => field(u(s.spec.title), input.node, label(s))));
       fill(buttons, no, button("填好了，看它要什么", ready, { class: "approve" }), later);
     } else {
@@ -351,16 +366,37 @@ function fillingCard(p, apps, rearm, answered) {
       h("h2", { id: title }, tag(["应用", "plain"]), " ", called(p.app, apps), "要先填好设置，才能用“", u(o().title), "”"),
       h("span", { class: "meta" }, time(p.since), left), app && warnOf(app.name, p.app, apps))),
     h("form", { class: "card-body", onsubmit: (e) => e.preventDefault() }, inside),
-    h("div", { class: "card-foot" }, buttons), outcome);
+    h("div", { class: "card-foot" }, may("fill_optional") ? buttons : notHere()), outcome);
 
-  function finish(text) {
+  function finish(text, more) {
     over = true;
-    element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+    if (!more) element.style.minHeight = `${element.getBoundingClientRect().height}px`;
+    if (inside.contains(document.activeElement)) element.focus({ preventScroll: true });
     element.classList.add("over");
     left.textContent = "";
     inside.parentElement.hidden = true;
-    buttons.parentElement.hidden = true;
+    buttons.parentElement.hidden = !more;
+    fill(buttons, more);
     fill(outcome, text);
+  }
+  /** 记下填到现在的，密钥除外；返回有没有。 */
+  function keep() {
+    const all = new Map(o().fill.map((f) => [f.key, f.value ?? ""]));
+    if (editing) for (const [s, input] of inputs) if (s.spec.type !== "secret") all.set(s.key, input.value());
+    for (const f of o().fill) if (f.spec.type === "secret" || !all.get(f.key).trim()) all.delete(f.key);
+    if (all.size > 0) unfinished.set(which, all);
+    else unfinished.delete(which);
+    return all.size > 0;
+  }
+  const expired = () => Date.now() > p.expires - 1000;
+  /** 没答复就结束了。填到一半过期的，能接着填；别的只说 `why`。 */
+  function ended(why) {
+    if (!keep() || !expired()) return finish(why);
+    finish(`等了 ${Math.round((p.expires - p.since) / 60000)} 分钟，这次没有做成。`, [
+      h("p", {}, "你填的还在", o().fill.some((f) => f.spec.type === "secret") && "，密钥要重新粘贴", "。", !popped?.again && "在它的界面里再来一次，就能接着填。"),
+      popped?.again ? button("接着填", popped.again, { class: "primary" })
+        : popped ? button("知道了", popped.close)
+        : h("a", { class: "button", href: `#/open/${encodeURIComponent(p.app)}` }, "回到它的界面")]);
   }
   const tick = () => {
     if (!over) left.textContent = remaining(p);
@@ -369,7 +405,7 @@ function fillingCard(p, apps, rearm, answered) {
   editing = o().fill.some((f) => !f.value);
   draw();
   tick();
-  if (o().fill.some((f) => f.spec.type === "secret")) {
+  if (may("fill_optional") && o().fill.some((f) => f.spec.type === "secret")) {
     run("secrets").then((all) => {
       secrets = all;
       // 已经在填的不动它
@@ -382,42 +418,48 @@ function fillingCard(p, apps, rearm, answered) {
     lock: (yes) => { locked = yes; update(); },
     end: () => {
       if (over || sending) return false;
-      finish(ENDED);
+      ended(ENDED);
       return true;
     },
+    /** 收起来以前记下填到哪里。 */
+    leave: () => over || keep(),
+    /** 填到一半过期了，等用户接着填。 */
+    unfinished: () => expired() && (over ? unfinished.has(which) : keep()),
   };
 }
 
-/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。 */
+/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。
+ * 别的应用请求它提交的，“以后都允许”只管这样请求来的。 */
 function howLong(p, from, changed) {
   const s = p.send;
-  const times = perDay(s.auto);
+  const form = terms(s.auto);
   // 上面已经说了的不重复
-  const notes = s.notes.filter((x) => !x.startsWith("以后它往这里提交"));
+  const notes = s.notes.filter((x) => !/^以后.*往这里提交/s.test(x));
   const only = ["只管这个应用往 ", u(s.site), " 提交", from && ["，并且是", from(), "引起的"], "。"];
   const more = {
     run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
       h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
-    always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
-      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里改回“每次问我”。"),
-      notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), times.element),
+    always: () => h("div", { class: "risk" }, h("p", {}, "以后", from ? [from(), "请求它提交的"] : "它要提交的", "内容不会先给你看，发出去的收不回。"),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里",
+        from ? "收回。" : "改回“每次问我”。"),
+      notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), form.element),
   };
-  const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
-  const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
+  const labels = { once: "批准", run: "批准，这次运行里都允许", always: from ? "批准，以后这样请求的都允许" : "批准，以后都允许" };
+  const words = { once: "只这一次", run: "这次运行里都允许", always: from ? ["以后", from(), "请求它的都允许"] : "以后都允许" };
   let way = "once";
   const box = h("div", { "aria-live": "polite" });
   const pick = (w) => h("label", { class: "check" }, h("input", {
     type: "radio", name: `how-long-${p.id}`, value: w, checked: w === way,
     onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
-  }), words[w]);
+  }), h("span", {}, words[w]));
   return {
     element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"),
-      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && "想改次数，选“以后都允许”。"), pick("once"), pick("run"), s.always && pick("always"), box),
+      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && `想改的话，选${from ? "下面最后一项" : "“以后都允许”"}。`), pick("once"), pick("run"), s.always && pick("always"), box),
     label: () => labels[way],
     value: () => {
       if (way === "run") return { whole_run: true };
       if (way !== "always") return {};
-      const always = times.value();
+      const always = form.value();
       return always && { always };
     },
   };
@@ -484,7 +526,11 @@ const plainly = {
 };
 function told(p, apps) {
   const c = p.contract;
-  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}` : plainly[p.capability]?.(p.args ?? {});
+  const to = sendsTo(p);
+  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}`
+    // 整个网址是密钥的，“发到”那里写了
+    : p.capability === "net.send" && to?.kind === "address" ? `向 ${siteIn(to.value)} 提交内容：${p.detail.split("\n")[0]}`
+    : plainly[p.capability]?.(p.args ?? {});
   return p.summary !== same && h("p", {}, exact(p.summary));
 }
 
@@ -512,6 +558,8 @@ const places = { path: "实际位置", domain: "网站", event: "事件类型", 
 function contents(p, apps, from, home) {
   const c = p.command;
   const k = p.contract;
+  const to = sendsTo(p);
+  const items = !p.handed?.same && p.items;
   return h("div", { class: "card-body" },
     p.optional && h("p", {}, "这要用到“", u(p.optional.title), "”的权限，你还没有给它。先看这次要做什么，最后是它要的权限。"),
     from && h("p", {}, "由应用", from(), "引起，不是它自己要做的。"),
@@ -525,10 +573,11 @@ function contents(p, apps, from, home) {
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
       p.capability === "net.send" ? [
-        object("发到", exact(sendsTo(p) ? siteIn(sendsTo(p).value) : "?")),
-        object("密钥", p.args?.secret ? [sendsTo(p)?.kind === "address" && "整个网址都是密钥，名字是 ", exact(p.args.secret)] : "不带密钥"),
-        p.items && [h("h3", {}, "内容"), sendItems(p.items)],
-        h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
+        to?.kind === "address" ? object("发到", exact(siteIn(to.value)), h("span", { class: "hint" }, "（整个网址都是密钥，名字是 ", exact(p.args?.secret ?? "?"), "）"))
+          : [object("发到", exact(to ? siteIn(to.value) : "?")), object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥")],
+        p.handed && handedOver(p.handed, apps),
+        items && [h("h3", {}, "内容"), sendItems(items)],
+        h("h3", {}, items || p.handed ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
         h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
@@ -566,6 +615,17 @@ function sendItems({ items, why }) {
     : h("span", { class: "hint" }, v.kind === "group" ? (v.count > 0 ? `（${v.count} 项）` : "（没有内容）") : v.kind === "empty" ? "（空的）" : "（没有值）"));
   return h("ul", { class: "send-items" }, items.map((i) => h("li", { class: `depth-${i.depth}` },
     h("span", { class: "label" }, i.name.nth ? `第 ${i.name.nth} 个` : exact(i.name.name), "："), value(i.value))));
+}
+
+/** 应别的应用的请求提交的：那个应用交来了什么，要发的是不是就是这些。是不是，原始请求都在下面。 */
+function handedOver(x, apps) {
+  return [
+    h("h3", {}, called(x.from, apps), "交给它的"),
+    !x.ours && h("p", { class: "hint" }, "各项叫什么，是应用自己定的。"),
+    x.too_long ? h("p", {}, `太长，没有列出来，一共 ${size(x.too_long)}。`)
+      : x.fields?.length > 0 ? x.fields.map(handed) : h("p", { class: "hint" }, "没有交来内容。"),
+    h("p", {}, x.same ? "要发出去的文字就是这些，一字不差。" : "要发出去的以下面的为准，和它交来的不一定一样。"),
+  ];
 }
 
 /** 全部显示，不收起来。 */
@@ -661,9 +721,11 @@ function lateCard(x, apps, home, rearm) {
     x.done_total > 0 && h("div", { class: "warning" },
       `那次运行已经做了 ${x.done_total} 件事，重新运行会从头再来，可能再做一遍：`,
       list([...x.done.map((t) => u(t)), ...(x.done_total > x.done.length ? ["…"] : [])], "plain")),
-    x.blocked ? h("p", { class: "warning" }, "现在不能重新运行：", u(x.blocked), "。")
-      : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
-    h("div", { class: "buttons decide" }, buttons),
+    may("rerun") ? [
+      x.blocked ? h("p", { class: "warning" }, "现在不能重新运行：", u(x.blocked), "。")
+        : x.ask_again && h("p", { class: "warning" }, "不能直接批准：", u(x.ask_again), "。可以重新运行，到时再问你。"),
+      h("div", { class: "buttons decide" }, buttons),
+    ] : notHere(),
     details(p, apps, x.run_id && ["那次运行", [x.app !== p.app && ["应用", called(x.app, apps), "，"], u(x.cause)]]));
   const element = h("article", { class: "card", tabindex: "-1", "aria-labelledby": `ask-${p.id}` },
     heading(p, apps, h("span", { class: "meta" }, time(p.since), h("span", {}, "留到 ", time(x.until)))),

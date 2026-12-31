@@ -37,7 +37,7 @@ use crate::{
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
     text::{clip, is_deceptive},
     timeline::RunDetail,
-    types::{ErrorCode, Event, Reply, RequestError, RequestResult},
+    types::{ErrorCode, Event, Preview, Reply, RequestError, RequestResult},
     ui::view::{Action, UiAction, View},
 };
 
@@ -149,7 +149,7 @@ impl Reader<'_> {
         let actor = core
             .builtin(spec.actor)
             .ok_or(RequestError::failed("没有这个 actor"))?;
-        let approve = |_, _| Ok(());
+        let approve = |_: Preview| Ok(());
         let cx = Cx {
             chat: None,
             core,
@@ -166,6 +166,7 @@ impl Reader<'_> {
             sending: None,
             read: &OnceLock::new(),
             picked: None,
+            tapped: false,
             session: None,
             record_data: &|_| Ok(()),
         };
@@ -187,6 +188,7 @@ impl Reader<'_> {
             askers: vec![],
             contract: None,
             agreed: None,
+            handed: None,
             tapped: false,
             live: true,
             once: Default::default(),

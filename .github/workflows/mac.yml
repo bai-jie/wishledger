@@ -35,7 +35,9 @@ jobs:
             crates/desktop -> target
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
+      # 卡住时早点停下：任务没有结束，GitHub 不给看日志
       - run: cargo test --locked --no-fail-fast
+        timeout-minutes: 45
       - run: python3 -m unittest discover -s packaging
       - if: github.event_name == 'push'
         uses: ./.github/actions/package-macos

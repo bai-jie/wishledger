@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::{
     contents::{KEEP, LLM_USED, forget_rest, keeps, waiting_plans},
+    devices::OnDevice,
     types::{ErrorCode, RequestError, RequestResult},
 };
 
@@ -35,7 +36,11 @@ use crate::{
 /// 25：打开旧数据时会升级；设置表里记着升级前的备份。密钥可以是完整的网址，`apps` 的 `pending` 里有为它选的自动提交。
 /// 又有 `llm.ask` 的 `messages`、`stopped`，部件 `chat`。
 /// 外观多了材质、透明程度、底栏的样子等几项。清单和“允许”的规则可以有 `limits`。
-pub const FORMAT_VERSION: u32 = 25;
+/// 26：“允许”的规则、为待启用的版本选的自动提交可以有 `until`、`when`；清单和规则的限定可以有 `when`，
+/// 清单里读取网页的也可以有限定。
+/// 27：往网站提交的“允许”可以有 `by`（只管由谁请求出来的），`auto_sends` 多记它；
+/// `sends` 里请求方给的编号，键连同请求方一起算。
+pub const FORMAT_VERSION: u32 = 27;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -110,6 +115,9 @@ pub struct Record {
     /// 读不出内容的原因；有值时 `body` 是 null
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damaged: Option<String>,
+    /// 用户命令是在哪台别的设备上做的；不在记录里，导出时才填
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<OnDevice>,
 }
 
 /// 内容被用户删除之后，界面和错误信息里的说法。
@@ -292,9 +300,10 @@ CREATE TABLE IF NOT EXISTS sends(
   app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
   state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
   PRIMARY KEY(app, key)) WITHOUT ROWID;
--- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限。只留 24 小时，用来数次数
+-- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限，`asked_by` 是由谁请求出来的（JSON，见
+-- approver.rs 的 Requester）。只留 24 小时，用来数次数
 CREATE TABLE IF NOT EXISTS auto_sends(
-  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
+  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL, asked_by TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
 -- 清单写了一次运行最多提交几次的，一次一行；`origin` 是哪一次运行，和 `sends` 一样只留 30 天
 CREATE TABLE IF NOT EXISTS run_sends(
@@ -310,6 +319,22 @@ CREATE TABLE IF NOT EXISTS sent_from(
   what TEXT PRIMARY KEY, app TEXT NOT NULL, origin TEXT NOT NULL, time INTEGER NOT NULL);
 -- 附带的应用有新版，用户说这一版（内容的校验和）不再提醒，见 bundled_updates.rs
 CREATE TABLE IF NOT EXISTS muted_updates(app TEXT PRIMARY KEY, digest TEXT NOT NULL);
+-- 认得的别的设备，见 devices.rs。`key` 是设备公钥；`said` 是它自己报的名字；`removed` 是什么时候移除的，
+-- 只为以前的记录留着名字
+CREATE TABLE IF NOT EXISTS devices(
+  key TEXT PRIMARY KEY, name TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, mine INTEGER NOT NULL,
+  rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
+-- 认得的设备在网络上的哪里（`link::network::Address`），和它让这一台做什么；它还没有说过时没有
+CREATE TABLE IF NOT EXISTS device_links(device TEXT PRIMARY KEY, address TEXT NOT NULL, gives TEXT);
+-- 我的设备里帮忙连接的：在哪里、只认哪张证书（`linking::helping::Offer`）
+CREATE TABLE IF NOT EXISTS device_helps(device TEXT PRIMARY KEY, offer TEXT NOT NULL);
+-- 这一台帮忙中转了多少字节，day 是从 1970 年起的第几天；不记是谁和谁
+CREATE TABLE IF NOT EXISTS relay_days(day INTEGER PRIMARY KEY, bytes INTEGER NOT NULL);
+-- 从别的设备来的用户命令：记录的编号，和是哪一台；`request` 是它答复的请求
+CREATE TABLE IF NOT EXISTS device_commands(
+  command INTEGER PRIMARY KEY, device TEXT NOT NULL, request INTEGER);
+CREATE INDEX IF NOT EXISTS device_commands_device ON device_commands(device);
+CREATE INDEX IF NOT EXISTS device_commands_request ON device_commands(request) WHERE request IS NOT NULL;
 "#;
 
 /// 不许改记录。例外是用户删除内容（有标志时）：只能去掉东西，不能新增键、改值，
@@ -464,6 +489,7 @@ pub(crate) fn from_row(r: &Row) -> DbResult<Record> {
         body,
         refs,
         damaged,
+        device: None,
     })
 }
 
@@ -1054,6 +1080,7 @@ impl Store {
                 )?;
             }
             forget_rest(tx)?;
+            crate::devices::forget(tx)?;
             // 卸载前的记录都不在了，也就不用再分清
             tx.execute(
                 "DELETE FROM removed WHERE uninstalled < (SELECT MIN(id) FROM records)

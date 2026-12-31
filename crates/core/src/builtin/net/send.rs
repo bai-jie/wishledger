@@ -24,7 +24,7 @@ use ureq::{
 };
 use url::Url;
 
-use super::{Credential, NetActor, decode, network};
+use super::{Credential, NetActor, decode, items_now, names, network};
 use crate::{
     approver::domain_matches,
     broker::internal,
@@ -92,11 +92,12 @@ pub(crate) fn items_of(a: &NetSendArgs) -> Option<SendItems> {
     send_items::list(b.kind?, &b.body?)
 }
 
-/// 例子里写的提交，不合清单里写的限定的地方。
+/// 例子里写的提交，不合清单里写的限定的地方。`tapped`：是在界面上操作的那一步。
 pub(crate) fn beyond_limits(
     m: &Manifest,
     settings: &BTreeMap<String, String>,
     a: &NetSendArgs,
+    tapped: bool,
 ) -> Option<String> {
     let items = m.items(settings);
     let url = a.url.as_deref().and_then(|u| Url::parse(u).ok());
@@ -109,6 +110,17 @@ pub(crate) fn beyond_limits(
         .filter(|i| i.of.permission == capability::SEND)
         .filter(|i| matches!(&i.scope, Some(Scope::Domains(d)) if d.iter().any(here)))
         .collect();
+    seen(a, tapped, |s| limits::fitting(&touched, s).err())
+}
+
+/// 要发出去的里面，哪些是清单没有写死的：那几处这一次写的是什么。没写限定的、说不清的没有。
+pub(crate) fn words_of(a: &NetSendArgs, tapped: bool, items: &[&ItemNow]) -> Option<Vec<String>> {
+    seen(a, tapped, |s| limits::varying(items, s))
+}
+
+/// 照参数看要发的那一份。
+fn seen<T>(a: &NetSendArgs, tapped: bool, f: impl FnOnce(&Sent) -> Option<T>) -> Option<T> {
+    let url = a.url.as_deref().and_then(|u| Url::parse(u).ok());
     let b = body_of(a).ok()?;
     let headers: Vec<_> = (a.headers.iter().flatten())
         .map(|(k, v)| {
@@ -116,14 +128,14 @@ pub(crate) fn beyond_limits(
             (known.map_or(&**k, |h| *h), &**v)
         })
         .collect();
-    let sent = Sent {
+    f(&Sent {
+        tapped,
         method: a.method,
         url: url.as_ref(),
         headers,
         kind: b.kind,
         body: b.body.as_deref(),
-    };
-    limits::fitting(&touched, &sent).err()
+    })
 }
 
 /// 发到哪里。
@@ -247,7 +259,7 @@ impl Outgoing {
     }
 
     /// 清单的哪几条“往网站提交”管得到它，合不合那几条的限定。
-    fn fitting<'a>(&self, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
+    fn fitting<'a>(&self, cx: &Cx, items: &'a [ItemNow]) -> RequestResult<Vec<&'a ItemNow>> {
         let here = |d: &String| match &self.to {
             To::Url(_) => domain_matches(d, &self.host),
             To::Address { mark, .. } => same_address(d, mark),
@@ -259,6 +271,7 @@ impl Outgoing {
         let kind = self.headers.iter().find(|(k, _)| k == CONTENT_TYPE);
         let headers = self.headers.iter().filter(|(k, _)| k != CONTENT_TYPE);
         let sent = Sent {
+            tapped: cx.tapped,
             method: self.method,
             url: match &self.to {
                 To::Url(u) => Some(u),
@@ -318,6 +331,21 @@ impl Outgoing {
     }
 }
 
+/// 服务回了 2xx，正文里却说没有收下。没有写那一项的、看不懂的都当作收下了：宁可少发，不发两次。
+fn refused(accepted_if: Option<&BTreeMap<String, Value>>, body: &str) -> bool {
+    let alike = |a: &Value, b: &Value| match (a.as_f64(), b.as_f64()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    };
+    let Some(want) = accepted_if else {
+        return false;
+    };
+    let Ok(Value::Object(got)) = serde_json::from_str(body) else {
+        return false;
+    };
+    (want.iter()).any(|(k, v)| got.get(k).is_some_and(|x| !alike(v, x)))
+}
+
 /// 记下有没有开始写请求。TLS 握手在里面一层，不算。
 #[derive(Debug)]
 struct Watch(Arc<AtomicBool>);
@@ -361,16 +389,6 @@ impl<T: Transport> Transport for Watched<T> {
     }
 }
 
-/// 清单的各条权限；agent 没有。
-fn items_now(cx: &Cx) -> RequestResult<Vec<ItemNow>> {
-    let items = cx.app.map(|a| cx.core.items_of(a)).transpose();
-    Ok(items.map_err(internal)?.unwrap_or_default())
-}
-
-fn names(items: &[&ItemNow]) -> Vec<String> {
-    items.iter().map(|i| i.of.to_string()).collect()
-}
-
 const UNSURE: &str = "不知道有没有成功：先到那边看看有没有，不要直接再提交";
 
 impl NetActor {
@@ -407,7 +425,8 @@ impl NetActor {
             None => "，不带密钥".into(),
         };
         let items = items_now(cx);
-        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(i)) {
+        let fitting = match (items.as_ref().map_err(Clone::clone)).and_then(|i| out.fitting(cx, i))
+        {
             Ok(f) => f,
             Err(e) => return Preview::failed(summary, e).resources(resources),
         };
@@ -481,7 +500,7 @@ impl NetActor {
         }
         // 再核对一遍真正要发的
         let items = items_now(cx)?;
-        let fitting = out.fitting(&items)?;
+        let fitting = out.fitting(cx, &items)?;
         if json!(names(&fitting)) != approved.check["within"] {
             return Err(RequestError::new(
                 ErrorCode::Changed,
@@ -563,11 +582,15 @@ impl NetActor {
             .read_to_end(&mut body);
         let incomplete = read.is_err() || body.len() > max;
         body.truncate(max);
+        let body = decode(&body, content_type.as_deref());
+        if (200..300).contains(&status) && refused(a.accepted_if.as_ref(), &body) {
+            core.sent(app, &s.key, id, Outcome::No).map_err(internal)?;
+        }
         Ok(to_value(&NetSendReply {
             status,
             result: SendResult::Sent,
             location,
-            body: hide(&decode(&body, content_type.as_deref())),
+            body: hide(&body),
             content_type,
             incomplete,
         }))

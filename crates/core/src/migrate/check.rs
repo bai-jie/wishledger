@@ -9,14 +9,17 @@ use serde_json::{Value, json};
 use super::backup;
 use crate::{
     app_file::FromFile,
-    approver,
+    approver::{self, Requester},
     asking::PendingApproval,
     clock,
     command::Plan,
     contents,
     core::{app_rows, json_column},
+    devices::{DeviceRights, devices_in},
     explain::Explanation,
     ledger::{self, COLUMNS, DbResult, from_row, refused},
+    link::network::Address,
+    linking,
     llm::{LlmConfig, LlmUse},
     looks,
     mail::{self, accounts::MailAccount},
@@ -95,6 +98,8 @@ pub(super) struct Before {
     sites: BTreeSet<String>,
     /// 为待启用的版本选的“自动提交”，启用后就成了“允许”
     staged: BTreeSet<String>,
+    /// 认得的设备和各给了什么
+    devices: BTreeSet<String>,
 }
 
 impl Before {
@@ -117,6 +122,7 @@ impl Before {
             stricter,
             sites: sites(tx)?,
             staged: staged(tx)?,
+            devices: devices(tx)?,
         })
     }
 
@@ -180,6 +186,10 @@ impl Before {
         }
         app_rows(tx).map_err(|e| unreadable("apps", e))?;
         approver::rules_in(tx).map_err(|e| unreadable("rules", e))?;
+        devices_in(tx).map_err(|e| unreadable("devices", e))?;
+        each::<Address>(tx, "device_links", "address")?;
+        each::<linking::Offer>(tx, "device_helps", "offer")?;
+        each::<DeviceRights>(tx, "device_links", "gives")?;
         each::<Package>(tx, "versions", "package")?;
         each::<Plan>(tx, "plans", "body")?;
         each::<wish::Wish>(tx, "wishes", "body")?;
@@ -193,12 +203,17 @@ impl Before {
         each::<String>(tx, "model_uses", "body")?;
         each::<FromFile>(tx, "from_files", "body")?;
         each::<Glance>(tx, "glances", "body")?;
+        each::<Vec<Requester>>(tx, "auto_sends", "asked_by")?;
         each::<Vec<String>>(tx, "unanswered", "apps")?;
         each::<PendingApproval>(tx, "unanswered", "view")?;
         each::<Value>(tx, "app_data", "value")?;
         each::<Value>(tx, "brought_data", "value")?;
         each::<Value>(tx, "config", "value")?;
         one::<clock::Seen>(tx, clock::KEY)?;
+        one::<String>(tx, linking::NAME)?;
+        one::<bool>(tx, linking::OFF)?;
+        one::<u16>(tx, linking::PORT)?;
+        one::<linking::HelpingAt>(tx, linking::HELPING)?;
         one::<contents::Retention>(tx, contents::RETENTION)?;
         one::<BTreeSet<String>>(tx, contents::RECORD_INPUT)?;
         one::<BTreeSet<String>>(tx, mail::SENSITIVE)?;
@@ -224,6 +239,9 @@ impl Before {
         }
         if !staged(tx)?.is_subset(&self.staged) {
             return Err(refused("多出了启用后自动提交的网站"));
+        }
+        if !devices(tx)?.is_subset(&self.devices) {
+            return Err(refused("多认得了设备，或给它的权限变了"));
         }
         // “允许”的规则要和原来一字不差：范围、网站、次数都不会变大
         let (allowed, stricter) = rules(tx)?;
@@ -330,6 +348,16 @@ fn staged(tx: &Transaction) -> DbResult<BTreeSet<String>> {
     )?
     .query_map([], |r| r.get(0))?
     .collect()
+}
+
+/// 后来才有的表，旧的数据里可能没有。
+fn devices(tx: &Transaction) -> DbResult<BTreeSet<String>> {
+    if !tables(tx)?.iter().any(|t| t == "devices") {
+        return Ok(BTreeSet::new());
+    }
+    tx.prepare("SELECT json_array(key, mine, rights) FROM devices WHERE removed IS NULL")?
+        .query_map([], |r| r.get(0))?
+        .collect()
 }
 
 /// “允许”的规则原文，和其余的有几条。

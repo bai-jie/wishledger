@@ -3,7 +3,7 @@
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
 import { replace } from "/moves.js";
-import { limited, openAgain } from "/permissions.js";
+import { openAgain, setThrough, told } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag, unset } from "/words.js";
 
 const outcomes = {
@@ -32,8 +32,8 @@ async function overview(root) {
     const rules = all.filter((r) => !r.switch);
     const switches = all.filter((r) => r.switch);
     fill(box, rules.length === 0 ? empty("还没有规则", h("p", {}, "没有规则时，应用只能做你在权限里同意过的事；agent 执行命令会逐条问你。"),
-      h("a", { class: "button primary", href: "#/rules/add" }, "添加规则"))
-      : h("section", {}, h("div", { class: "heading" }, h("h2", {}, "你加的"), h("a", { href: "#/rules/add", "aria-label": "添加规则" }, "添加")),
+      h("a", { class: "button primary", href: "#/rules/add", needs: "add_rule" }, "添加规则"))
+      : h("section", {}, h("div", { class: "heading" }, h("h2", {}, "你加的"), h("a", { href: "#/rules/add", "aria-label": "添加规则", needs: "add_rule" }, "添加")),
       h("ul", { class: "rows" }, rules.map((r) => h("li", { class: "rule" }, tag(outcomes[kind(r.outcome)]),
         h("div", {}, describe(r), h("p", { class: "hint" }, `规则 ${r.id}`, r.note && ["：", u(r.note)])),
         action("删除", async () => {
@@ -48,20 +48,26 @@ async function overview(root) {
           if (!yes) return;
           await run("remove_rule", { id: r.id });
           await draw();
-        }, { class: "link bad", "aria-label": `删除规则 ${r.id}` })))),
+        }, { class: "link bad", "aria-label": `删除规则 ${r.id}`, needs: "remove_rule" })))),
       h("p", { class: "hint" }, "同时符合几条时，最严格的算数。")),
     switches.length > 0 && h("section", {}, h("h2", {}, "应用的权限里，你改过的"),
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
-        tag(choices[{ deny: "deny", allow: "allow" }[kind(r.outcome)] ?? "ask"]),
-        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch), limited(r.per_day)),
-        unset(r.switch.permission) !== "allow" ? action("改回每次问我", async () => {
+        tag(choices[{ deny: "deny", allow: r.expired ? "ask" : "allow" }[kind(r.outcome)] ?? "ask"]),
+        h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch),
+          r.by && h("p", { class: "hint" }, "只管应用 ", r.by.map((x, i) => [i > 0 && " 经 ", x.id ? u(x.id, "name") : "（认不出）"]), " 请求的。"),
+          r.per_day && told(r).map((x) => h("p", { class: "hint" }, x, "。"))),
+        r.by ? action(r.expired ? "删除" : "收回", async () => {
+          await setThrough({ ...r, of: r.switch });
+          await draw();
+        }, { class: "link", needs: "set_through", "aria-label": `${r.expired ? "删除" : "收回"}：${r.app} ${permissionTitle(r.switch.permission)}，${r.by.map((x) => x.id ?? "").join("、")} 请求的` })
+        : unset(r.switch.permission) !== "allow" ? action(r.expired ? "删除" : "改回每次问我", async () => {
           await run("set_permission", { app: r.app, of: r.switch, choice: "ask" });
           await draw();
-        }, { class: "link", "aria-label": `改回每次问我：${r.app} ${permissionTitle(r.switch.permission)}` })
+        }, { class: "link", "aria-label": `${r.expired ? "删除" : "改回每次问我"}：${r.app} ${permissionTitle(r.switch.permission)}`, needs: "set_permission" })
         : action("改回允许", async () => {
           await openAgain(r.app, r.switch);
           await draw();
-        }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}` })))),
+        }, { class: "link", "aria-label": `改回允许：${r.app} ${permissionTitle(r.switch.permission)}`, needs: "set_permission" })))),
       h("p", { class: "hint" }, "也能在应用页的权限旁边改；卸载应用时会一起删掉。")));
   }
 
@@ -109,7 +115,7 @@ async function adding(root) {
   };
 
   fill(root, h("a", { class: "back", href: "#/rules" }, "规则"), h("h1", {}, "添加规则"),
-    h("form", { class: "rule-form", onsubmit: (e) => e.preventDefault() },
+    h("form", { class: "rule-form", needs: "add_rule", onsubmit: (e) => e.preventDefault() },
       field("当", app), field("想要", what), field("就", outcome),
       h("details", {}, h("summary", {}, "只在某些地方、说明（可以不填）"),
         h("div", { class: "more" },

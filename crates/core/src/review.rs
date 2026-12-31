@@ -218,6 +218,32 @@ const SENSITIVE_MAIL: &str =
 
 pub(crate) const HAS_UI: &str = "打开它的界面时；在里面点按钮、勾选、提交表单时，填的内容会交给它";
 
+/// 有界面的，什么时候用得到它。
+pub(crate) fn ui_texts(m: &Manifest) -> Vec<String> {
+    let mut out: Vec<String> = m.ui.iter().map(|_| HAS_UI.into()).collect();
+    out.extend(takes_shared(m));
+    out
+}
+
+/// 能收别的 app 分享来的什么。
+pub(crate) fn takes_shared(m: &Manifest) -> Option<String> {
+    let all = &m.ui.as_ref()?.receives;
+    let what: Vec<_> = [
+        ("文字", all.iter().any(|r| r.text.is_some())),
+        ("网址", all.iter().any(|r| r.link.is_some())),
+        ("图片", all.iter().any(|r| r.image.is_some())),
+    ]
+    .into_iter()
+    .filter_map(|(what, has)| has.then_some(what))
+    .collect();
+    (!what.is_empty()).then(|| {
+        format!(
+            "手机上，在别的 app 里分享{}并选了它时：替你填进它的表单，你提交了才交给它",
+            what.join("、")
+        )
+    })
+}
+
 /// 一项权限能做什么。
 pub(crate) fn about(key: &str) -> &'static str {
     match capability::CAPABILITIES
@@ -297,7 +323,7 @@ fn lines(
         })
         .collect();
     let mut triggers: Vec<_> = trigger_texts(&a.manifest, Some(&a.config.settings));
-    triggers.extend(a.manifest.ui.iter().map(|_| HAS_UI.into()));
+    triggers.extend(ui_texts(&a.manifest));
     (permissions, triggers, provides)
 }
 
@@ -952,6 +978,7 @@ impl Core {
             (a.manifest.llm_uses).retain(|k, u| uses.get(k) != Some(u));
         }
         // 以前收紧过的换了写法、换了地方，就变回“允许”了
+        let time = self.latest_now().map_err(db)?;
         let rules = list_rules(&self.store).map_err(db)?;
         let secrets = self.secret_specs().map_err(db)?;
         let items = |m: &Manifest, s: &BTreeMap<String, String>| {
@@ -962,7 +989,7 @@ impl Core {
         let before = (old.as_ref()).map(|o| items(&o.manifest, &o.config.settings));
         let now = items(&new.manifest, settings);
         let lost = mismatches(
-            &choices_of(&rules, app),
+            &choices_of(rules.iter().filter(|r| !r.expired(time)), app),
             before.as_deref(),
             &now,
             self.home(),
@@ -1002,6 +1029,7 @@ impl Core {
         confirmed: Option<&str>,
         drafts: Secrets,
     ) -> Result<Looked, String> {
+        let time = self.latest_now().map_err(|e| e.to_string())?;
         let (package, _) = self
             .package(app, config.version)
             .map_err(|e| e.to_string())?
@@ -1110,6 +1138,7 @@ impl Core {
             pending: waiting.as_ref(),
             rules: &rules,
             secrets: &secrets,
+            now: time,
         };
         let (closed, left) = look.closed(&all_risks);
         let later = look.later(&all_risks);

@@ -1,5 +1,6 @@
 // 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误、横向溢出和布局约定，拼成一张。
 import fs from "node:fs";
+import { address } from "./data.js";
 import { layout } from "./layout.mjs";
 import { count, pressed } from "./press.mjs";
 import { NAME, launch } from "/ui/browsers.mjs";
@@ -58,7 +59,7 @@ async function worker() {
       await page.goto("about:blank");
       await page.setViewport(viewport);
       if (FEATURES.length) await page.emulateMediaFeatures(FEATURES);
-      await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${wear ? `&${wear}` : ""}${s.page}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${base}${address(s, wear ? `&${wear}` : "")}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       (await page.evaluate(() => window.showcase.problems)).forEach(say);
       await page.evaluate((simple, large) => {
@@ -80,6 +81,8 @@ async function worker() {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });
       }
+      // 小样快看得到时才画；画不出来的只有图标，等一会儿就算了
+      await page.waitForFunction(() => [...document.querySelectorAll(".sample-look")].every((e) => e.querySelector(".sample-frame") || e.getClientRects().length === 0), { polling: 50, timeout: 2000 }).catch(() => {});
       // 动画截最后的样子；一直在转的停不到最后，不管它
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
         for (const a of document.getAnimations()) try { a.finish(); } catch { /* 没有最后 */ }

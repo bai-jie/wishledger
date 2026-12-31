@@ -2,6 +2,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, handIn, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { may } from "/guest.js";
 import { icon } from "/icons.js";
 import { replace } from "/moves.js";
 import { kept, storing } from "/secret.js";
@@ -82,8 +83,8 @@ const line = ({ name, about, value, bad, href, label }) => h("li", {}, h("a", { 
   h("span", { class: "row-main" }, h("strong", {}, name), about && h("p", {}, about)),
   value && h("span", { class: `row-value ${bad ? "warn" : ""}` }, value), icon("next")));
 /** 段标题，右边是“添加”。 */
-const heading = (id, text, href, what) => h("div", { class: "heading" }, h("h2", { id }, text),
-  h("a", { href, "aria-label": `添加${what}` }, "添加"));
+const heading = (id, text, href, needs) => h("div", { class: "heading" }, h("h2", { id }, text),
+  h("a", { href, needs, "aria-label": `添加${text}` }, "添加"));
 
 /** 别处引起重画时，填了一半的留下。 */
 const keep = (name, form) => h("div", { "data-keep": name }, form);
@@ -163,7 +164,7 @@ const tryButton = (c, redraw, props) => action(tried.has(c.id) ? "再试一句" 
   tried.delete(c.id);
   tried.set(c.id, await run("try_model", { config: c.id }));
   await redraw();
-}, { "aria-label": `用${c.title}试一句`, title: "真的问一句，会花一点点钱", ...props }, "正在等它回答…");
+}, { "aria-label": `用${c.title}试一句`, title: "真的问一句，会花一点点钱", needs: "try_model", ...props }, "正在等它回答…");
 
 const outcome = (id) => {
   const t = tried.get(id);
@@ -198,7 +199,7 @@ export const place = (s) => (s.title === host(s.base_url) ? u(s.title) : [u(s.ti
 /** 应用要让模型看图片，而模型列表里说现在用的看不了：说一声。列表要等，取不到就不说。 */
 export function blind(x, data) {
   const config = x.images && data.configs.find((c) => c.id === x.config);
-  if (!config) return null;
+  if (!config || !may("list_models")) return null;
   const note = h("div", {});
   run("list_models", { service: config.service }).then((all) => {
     if (all.find((m) => m.id === config.model)?.images === false) {
@@ -216,6 +217,7 @@ function uses(data, redraw) {
     const system = !x.app && x.key !== "default";
     const pick = h("select", {
       "aria-label": `${x.app && !x.key.includes("/") ? "整个应用：" : ""}${x.title}用哪套模型配置`,
+      needs: "set_model_use",
       onchange: async () => {
         const config = pick.value || null;
         try {
@@ -284,7 +286,7 @@ function detail(data, c) {
   ].filter(Boolean).map((x, i) => [i > 0 && "，", x]);
 }
 
-const configs = (data) => h("section", { "aria-labelledby": "configs" }, heading("configs", "模型配置", page("config"), "模型配置"),
+const configs = (data) => h("section", { "aria-labelledby": "configs" }, heading("configs", "模型配置", page("config"), "set_model_config"),
   h("ul", { class: "rows" }, data.configs.map((c) => line({
     name: u(c.title), about: detail(data, c), href: page(`config/${c.id}`), label: `修改${c.title}`,
     value: data.uses.some((x) => x.config === c.id) ? undefined : "没有用到",
@@ -338,20 +340,20 @@ async function configPage(root, id) {
     old && h("p", { class: "hint" }, used.length ? ["用在：", titles(used)] : "没有用到", "。", usage(old.usage), "。"),
     old && trying(old),
     configForm({ data, old, done }),
-    old && danger(() => removeConfig(data, old, done), "删除这套配置…", `删除${old.title}`));
+    old && danger(() => removeConfig(data, old, done), "删除这套配置…", `删除${old.title}`, "remove_model_config"));
   return { title: "模型" };
 }
 
 /** 试一句，回答写在按钮下面；不碰正在填的表单。 */
 function trying(c) {
-  const box = h("div", { class: "try" });
+  const box = h("div", { class: "try", needs: "try_model" });
   const draw = () => fill(box, h("div", { class: "buttons" }, tryButton(c, draw, {})), outcome(c.id));
   draw();
   return box;
 }
 
 /** 放在一页最后的删除。 */
-const danger = (run, text, label) => h("div", { class: "folds" }, action(text, run, { class: "link bad", "aria-label": label }));
+const danger = (run, text, label, needs) => h("div", { class: "folds", needs }, action(text, run, { class: "link bad", "aria-label": label }));
 
 function input(name, props = {}) {
   return h("input", { name, autocomplete: "off", spellcheck: "false", ...props });
@@ -397,6 +399,7 @@ function configForm({ data, old, first, done }) {
   }
 
   async function fetchModels() {
+    if (!may("list_models")) return picker.only();
     const id = service.value;
     picker.waiting();
     try {
@@ -456,7 +459,7 @@ function configForm({ data, old, first, done }) {
   };
 
   fetchModels();
-  const form = h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+  const form = h("form", { needs: "set_model_config", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     data.services.length > 1 ? field("模型服务", service)
       : first && h("p", {}, "接口：", u(data.services[0].title), " ",
         h("a", { href: page(`service/${data.services[0].id}`) }, "改接口或密钥")),
@@ -593,6 +596,11 @@ function modelPicker(initial, changed, unit, seeing) {
       note = all.length ? null : "模型服务没有列出任何模型，请直接填名字。";
       draw();
     },
+    /** 从别的设备来看、不能取列表的：只看现在用的。 */
+    only() {
+      note = "现在用的模型。";
+      draw();
+    },
     failed(why) {
       note = h("span", { class: "warning" }, "拿不到模型列表：", why);
       draw();
@@ -602,7 +610,7 @@ function modelPicker(initial, changed, unit, seeing) {
 
 // ---------- 模型服务 ----------
 
-const services = (data) => h("section", { "aria-labelledby": "services" }, heading("services", "模型服务", page("service"), "模型服务"),
+const services = (data) => h("section", { "aria-labelledby": "services" }, heading("services", "模型服务", page("service"), "set_model_service"),
   h("ul", { class: "rows" }, data.services.map((s) => line({
     name: u(s.title), about: [exact(s.base_url), s.local && "，在本机或本地网络"], href: page(`service/${s.id}`), label: `修改${s.title}`,
     value: s.problem && "用不了", bad: true,
@@ -631,7 +639,7 @@ async function servicePage(root, id) {
     fill(root, back, h("h1", {}, old ? ["修改 ", u(old.title)] : "添加模型服务"),
       old && h("p", { class: "hint" }, usage(old.usage), "。上限 ", `${old.daily_cost} `, u(old.unit), `、${old.daily_calls} 次，到了就不再请求。`),
       serviceForm({ data, old, done: () => { replace(page()); } }),
-      old && danger(() => removeService(data, old), "删除这个服务…", `删除${old.title}`));
+      old && danger(() => removeService(data, old), "删除这个服务…", `删除${old.title}`, "remove_model_service"));
   }
   return { title: "模型" };
 }
@@ -694,7 +702,7 @@ function serviceForm({ data, old, done }) {
       field("24 小时内最多花（按上面的单位）", cost, "对方报告多少算多少；它不报告时按单价估算，没有单价就只有次数管用。"),
       field("24 小时内最多请求（次）", calls)));
   const limitsBox = old ? null : h("details", {}, h("summary", {}, "名称、花费上限（24 小时 1 美元）"), limits);
-  const form = h("form", { onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+  const form = h("form", { needs: "set_model_service", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     field("接口地址", url, "兼容 OpenAI 格式的，在服务商的文档里找。本机的如 http://localhost:11434/v1。"),
     key.node,
     old && field("名称（可以不填）", name, "不填就用网站。"),
@@ -798,7 +806,7 @@ function secrets(data, redraw) {
         if (!pasted) throw invalid("没有填新的值，没有改");
         await storing("set_secret", { id: s.id, title: s.title, send_to: s.send_to, value: pasted }, "换好了");
         await redraw();
-      }, { "aria-label": `换掉${s.title}的值` }),
+      }, { "aria-label": `换掉${s.title}的值`, needs: "set_secret" }),
       action("删除", async () => {
         const by = usedBy(s);
         const yes = await confirm({
@@ -811,7 +819,7 @@ function secrets(data, redraw) {
         if (!yes) return;
         await run("remove_secret", { id: s.id });
         await redraw();
-      }, { class: "link bad", "aria-label": `删除${s.title}` })));
+      }, { class: "link bad", "aria-label": `删除${s.title}`, needs: "remove_secret" })));
 
   const site = input("send_to", { placeholder: "api.example.com" });
   const name = input("secret_title", { maxlength: "100" });
@@ -833,7 +841,7 @@ function secrets(data, redraw) {
     if (!clear()) saved(form);
     await redraw();
   };
-  const form = h("form", { class: "more", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
+  const form = h("form", { class: "more", needs: "set_secret", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") },
     h("p", { class: "hint" }, "模型和应用要用的密钥，在填接口或应用的设置时就会存进来，通常不用先加。"),
     h("label", { class: "check" }, whole, "整个网址都是密钥，如 Discord、Slack 的 webhook"),
     where, field("密钥", value), field("名称（可以不填）", name),

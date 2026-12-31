@@ -7,7 +7,7 @@ use crate::{
     auto_allowed::{AgreedHow, AutoWhat, Really},
     failure::Place,
     optional::{OptionalAnswer, OptionalChoice, OptionalNow},
-    sends::PerDay,
+    sends::Always,
     timeline::Operation,
 };
 
@@ -497,7 +497,11 @@ fn sending_is_one_card_and_still_asked_each_time() {
         };
         with(|c| {
             if let Command::Answer { always, .. } = c {
-                *always = Some(PerDay { most: None });
+                *always = Some(Always {
+                    most: None,
+                    lasts: None,
+                    only_action: None,
+                });
             }
         });
         with(|c| {

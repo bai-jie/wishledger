@@ -29,6 +29,7 @@ use crate::{
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     filling::can_fill,
+    handed::Handed,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
     optional::{self, Closed, Group, NOT_GIVEN, Why},
@@ -112,6 +113,8 @@ pub struct Run {
 #[derive(Clone)]
 pub struct Asker {
     pub by: AskedBy,
+    /// 它交出来的参数；执行计划时没有
+    pub args: Arc<Value>,
     /// 它那次运行开始时的 `Core::stops`
     pub stops: u64,
 }
@@ -404,7 +407,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends, step.askers))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);
@@ -442,7 +445,7 @@ impl Core {
         if let (Some(c), Handler::Builtin(spec, actor)) = (collector, handler)
             && spec.effect == Effect::Mutating
         {
-            let (approve, record) = (|_: String, _: Vec<Resource>| Ok(()), |_: &Value| Ok(()));
+            let (approve, record) = (|_: Preview| Ok(()), |_: &Value| Ok(()));
             let cx = self.cx(step, collector, &approve, &record, &|| None);
             let kept = actor.planned(&cx, step.capability, step.args, &preview);
             let most = self.limits().run_bytes;
@@ -564,7 +567,7 @@ impl Core {
     fn preview(&self, step: &Step, handler: &Handler, c: Option<&Collector>) -> Preview {
         match handler {
             Handler::Builtin(_, actor) => {
-                let approve = |_, _| Ok(());
+                let approve = |_: Preview| Ok(());
                 let record = |_: &Value| Ok(());
                 let cx = self.cx(step, c, &approve, &record, &|| None);
                 actor.preview(&cx, step.capability, step.args)
@@ -586,7 +589,7 @@ impl Core {
         &'a self,
         step: &'a Step,
         c: Option<&'a Collector>,
-        approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
+        approve: &'a dyn Fn(Preview) -> RequestResult<()>,
         record_data: &'a dyn Fn(&Value) -> RequestResult<()>,
         cancelled: Stop<'a>,
     ) -> Cx<'a> {
@@ -607,6 +610,7 @@ impl Core {
             read: &step.read,
             picked: (step.asked.filter(|_| self.tapped(step)))
                 .and_then(|a| self.approvals.picks(a)),
+            tapped: self.tapped(step),
             session: step.session,
             record_data,
         }
@@ -634,6 +638,7 @@ impl Core {
                 .unwrap_or_default(),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
+            handed: handed_to(step),
             raw_files: (step.raw_files)
                 .filter(|_| {
                     step.capability == capability::LLM
@@ -1079,10 +1084,7 @@ impl Core {
         c: Option<&Collector>,
     ) -> RequestResult {
         self.start(step, preview)?;
-        let approve = |summary: String, resources: Vec<Resource>| {
-            let p = Preview::ok(summary, "", Value::Null).resources(resources);
-            self.decide(step, &p, Asks::Ask)
-        };
+        let approve = |p: Preview| self.decide(step, &p, Asks::Ask);
         let record = |data: &Value| {
             let p = Preview {
                 data: data.clone(),
@@ -1290,6 +1292,17 @@ impl Core {
         }
         self.execute(&step, actor, &now, None)
     }
+}
+
+/// 应别的应用的请求往网站提交：直接请求它的那个应用交出来的。执行计划时没有。
+fn handed_to(step: &Step) -> Option<Handed> {
+    let last = (step.askers.last()).filter(|_| step.capability == capability::SEND)?;
+    let agreed = step.app.contracts.get(&last.by.capability)?;
+    (!last.args.is_null()).then(|| Handed {
+        from: last.by.app_id.clone(),
+        agreed: agreed.clone(),
+        args: last.args.clone(),
+    })
 }
 
 /// 格式对的 `net.send` 的参数。

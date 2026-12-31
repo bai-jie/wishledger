@@ -520,6 +520,9 @@ types! {
         #[serde(default)]
         #[schemars(length(min = 1, max = 200))]
         once: Option<String>,
+        /// 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted_if: Option<std::collections::BTreeMap<String, Value>>,
     }
     NetSendReply {
         /// 状态码（非 2xx 也算成功的回复，由应用判断）
@@ -894,6 +897,8 @@ pub fn shorten_args_for_ledger(capability: &str, args: &mut Value) {
 pub const LLM: &str = "llm.ask";
 /// 往网站提交内容。和别的权限不同：没有选过就是“每次问我”。
 pub const SEND: &str = "net.send";
+/// 读取网页。
+pub const GET: &str = "net.get";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
@@ -1213,14 +1218,14 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
-        name: "net.get",
+        name: GET,
         title: "读取网页",
         actor: "net/main",
         description: "读取网页（GET）",
         effect: Effect::Outbound,
         undoable: false,
         scope: ScopeKind::Domains,
-        permission: "net.get",
+        permission: GET,
         done: "读取网页 {n} 次",
         milestone: "2",
         request: schema::<NetGetArgs>,

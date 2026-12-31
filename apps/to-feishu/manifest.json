@@ -1,0 +1,35 @@
+{
+  "id": "to-feishu",
+  "version": 1,
+  "name": "发到飞书",
+  "description": "别的应用要发消息时，由它发到你选的飞书群",
+  "icon": "people",
+  "color": "teal",
+  "settings": {
+    "webhook": {
+      "title": "群机器人的 webhook 地址",
+      "description": "在飞书里打开这个群的“设置 → 群机器人”，添加“自定义机器人”，复制它的 webhook 地址，粘贴到这里。安全设置里不要选“签名校验”",
+      "type": "secret",
+      "required": true,
+      "send_to": "open.feishu.cn",
+      "send_as": { "url": {} }
+    }
+  },
+  "ui": { "actor": "main" },
+  "permissions": { "net.send": [{ "setting": "webhook" }] },
+  "limits": {
+    "net.send:@webhook": {
+      "ways": [
+        {
+          "title": "往群里发一条文字",
+          "method": "POST",
+          "json": {
+            "msg_type": "text",
+            "content": { "text": { "any": "text", "title": "消息", "max": 4000 } }
+          }
+        }
+      ]
+    }
+  },
+  "provides": { "message.send@1": { "actor": "main" } }
+}

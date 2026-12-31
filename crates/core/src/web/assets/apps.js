@@ -5,10 +5,10 @@ import { menu, turnOff } from "/appbar.js";
 import { action, block, button, confirm, empty, escape, exact, failure, field, fill, h, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { replace } from "/moves.js";
+import { guest, may, onlyThere } from "/guest.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
-import { update } from "/samples.js";
 import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
 import { afterSeen } from "/approvals.js";
@@ -106,7 +106,7 @@ export async function one(root, { id }) {
         ready && more(info, redraw)),
         info.description && h("p", { class: "hint" }, u(info.description))),
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
-      info.bundled_update && newer(info),
+      info.bundled_update && newer(info, redraw),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && unwatched(info.watch_problem),
       info.failures > 0 && h("div", { class: "risk" },
@@ -119,7 +119,8 @@ export async function one(root, { id }) {
       results.has(id) && executed(results.get(id), info, redraw),
       h("div", { class: "parted app-split" },
         ready && !info.pending && entries.length > 0 && lately(entries, id),
-        h("div", { class: "parted app-does" }, info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
+        h("div", { class: "parted app-does" }, info.pending && !may("enable") ? [waitingThere(info), abilities(review, info, redraw)]
+          : info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
           : steps(info, review, settings, redraw))
           : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)]),
         setup(info, review, settings, uses && uses.row, redraw),
@@ -138,13 +139,23 @@ export async function one(root, { id }) {
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
 }
 
+/** 从别的设备来看、不能替它启用的：只说有这么一个版本。 */
+const waitingThere = (info) => h("section", { class: "steps", "aria-labelledby": "steps" },
+  h("h2", { id: "steps" }, info.active ? `有新版本，版本 ${info.pending.version}` : "还没启用"),
+  h("p", { class: "warning" }, `${onlyThere("看过、启用")}。`),
+  info.active && h("p", { class: "hint" }, `在那以前，继续用版本 ${info.active.version}。`),
+  h("div", { class: "folds" }, h("a", { class: "fold", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改")));
+
 /** 它是附带的，程序里带的比正在用的新。 */
-const newer = (info) => h("section", { class: "result app-newer", "aria-labelledby": "newer" },
+const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer", needs: "update_bundled" },
   h("h2", { id: "newer" }, `附带的有新版（版本 ${info.bundled_update.version}）`),
   h("p", {}, info.bundled_update.changed
     ? "你改过它，更新会换成附带的，改过的地方就没有了；改过的版本还在，能换回。"
     : "先给你看改了什么、要不要更多权限，你同意才换。", "设置和保存的数据都留着。"),
-  h("div", { class: "buttons" }, update(info)));
+  h("div", { class: "buttons" }, action("更新", async () => {
+    await run("update_bundled", { app: info.app });
+    await redraw();
+  }, { "aria-label": `更新${escape(info.name)}` }, "正在检查…")));
 
 /**
  * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。
@@ -214,12 +225,12 @@ function controls(info, review, redraw) {
   return [
     info.ui && info.active && h("a", { class: on && !info.pending ? "button primary" : "button", href: opening(app) }, "打开"),
     on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui || info.pending ? undefined : "primary" }, waiting()),
-    on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
+    on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), { needs: "preview" }, waiting()),
     // 差的那个一起启用：下面有，看过再点
     !on && (info.pending || !review.together) && acting("启用", async () => {
       await run("enable", { app });
       await redraw();
-    }, { class: "primary" }),
+    }, { class: "primary", needs: "enable" }),
   ];
 }
 
@@ -258,7 +269,7 @@ const bringBack = (info, review, redraw) => {
     h("div", { class: "risk" }, h("strong", {}, "它现在有一部分做不成"),
       h("p", {}, "要用的", quoted(all), all.every((o) => o.installed) ? "停用了。" : "没有装。", "它自己的权限在下面。")),
     helpers(review),
-    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))));
+    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary", needs: "enable_together" }, waiting()))));
 };
 
 /** 不常用的收在“⋯”里。 */
@@ -272,13 +283,14 @@ const more = (info, redraw) => {
     ["它做过什么", "activity", `#/timeline?app=${encodeURIComponent(app)}`],
     ["让模型修改它", "edit", `#/wish?app=${encodeURIComponent(app)}`],
     ["它是怎么做的", "code", explain(app)],
-    ["分享…", "file", sharePage(app)],
-    info.status === "enabled" && ["停用", "stop", async () => {
+    // 那台设备的页面里存不了文件
+    !guest() && ["分享…", "file", sharePage(app)],
+    info.status === "enabled" && may("disable") && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
       toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒先留着，不会响，再启用就恢复" : ""}`);
       await redraw();
     }],
-    ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
+    may("uninstall") && ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
   ].filter(Boolean));
 };
 
@@ -486,7 +498,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   // 改回原样的不算改过
   const changed = () => (inputs.some(([, i]) => i.dirty()) ? form.setAttribute("data-changed", "") : form.removeAttribute("data-changed"));
   const inputs = sorted.map((s) => [s, settingInput(s, changed)]);
-  const form = h("form", { onsubmit: (e) => e.preventDefault() },
+  const form = h("form", { needs: "set_settings", onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
       [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
       [label(s),
@@ -509,7 +521,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
   const { version } = info.pending ?? info.active;
   return h("section", { class: "settings", "data-keep": `settings ${info.app} ${version}` }, form,
-    info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
+    info.active && !info.pending && may("set_settings") && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
 }
 
 /** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */
@@ -527,19 +539,29 @@ const isMove = (i) => i.capability === "fs.move" && typeof i.args.from === "stri
   && i.preview.summary === `把 ${i.args.from} 移动到 ${i.args.to}` && !elsewhere(i);
 /** 经过符号链接等，实际位置和写的不是一处。 */
 const elsewhere = (i) => i.capability === "fs.move" && i.preview.resources.some((r, n) => !r.value.endsWith(String([i.args.from, i.args.to][n]).replace(/^~/, "")));
-function moved(items) {
+function moved(items, { move = "移到", old = "原来叫", most = items.length, heading = "h3" } = {}) {
   const to = new Map();
   for (const i of items) {
     const [folder] = parts(i.args.to);
     if (!to.has(folder)) to.set(folder, []);
     to.get(folder).push(i);
   }
-  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h("h3", {}, `移到 `, exact(folder), `，${all.length} 个`),
-    h("ul", { class: "rows" }, all.map((i) => {
-      const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
-      return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
-        h("p", { class: "hint" }, "从 ", exact(from), was !== name && ["，原来叫 ", exact(was)]));
-    }))));
+  const rows = (some) => h("ul", { class: "rows" }, some.map((i) => {
+    const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
+    return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
+      h("p", { class: "hint" }, "从 ", exact(from), was !== name && [`，${old} `, exact(was)]));
+  }));
+  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h(heading, {}, `${move} `, exact(folder), `，${all.length} 个`),
+    rows(all.slice(0, most)),
+    all.length > most && h("details", {}, h("summary", {}, `还有 ${all.length - most} 个`), rows(all.slice(most)))));
+}
+
+/** 撤销了的：移回去的按文件夹分开，和移的时候一样；别的照核心写的。`ops`：那次运行的操作；`heading`：小标题是第几级。 */
+export function takenBack(done, ops, heading) {
+  const back = new Map(ops.filter((o) => o.capability === "fs.move" && o.args).map((o) => [`把 ${o.args.to} 移回 ${o.args.from}`, o.args]));
+  const others = done.filter((x) => !back.has(x));
+  const moves = done.filter((x) => back.has(x)).map((x) => ({ args: { from: back.get(x).to, to: back.get(x).from }, undoable: true }));
+  return [moved(moves, { move: "移回", old: "刚才叫", most: 5, heading }), others.length > 0 && ul(others.map((x) => exact(x)), "plain")];
 }
 
 /** 预演中没成的，核心写成“能力：原因”。 */
@@ -577,8 +599,8 @@ function plan(p, info, redraw) {
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
-        (p.enables || n > 0) && acting(go, result, { class: "primary" }, waiting()),
-        acting("重新预演", () => preview(info.app, redraw), {}, waiting()))]);
+        (p.enables || n > 0) && acting(go, result, { class: "primary", needs: "confirm_plan" }, waiting()),
+        acting("重新预演", () => preview(info.app, redraw), { needs: "preview" }, waiting()))]);
 }
 
 /** 打开时的样子，不能点；和画出来了没有。 */
@@ -617,7 +639,7 @@ function executed(r, info, redraw) {
         results.delete(info.app);
         await redraw();
         toast(`换回版本 ${r.before} 了`);
-      })),
+      }, { needs: "rollback" })),
     h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，能撤销的在那里撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
@@ -637,7 +659,7 @@ function versionList(info, versions, redraw) {
     if (!yes) return;
     await run("rollback", { app: info.app, version: v.version });
     await redraw();
-  }, { class: "link", "aria-label": `换回版本 ${v.version}` });
+  }, { class: "link", "aria-label": `换回版本 ${v.version}`, needs: "rollback" });
   return h("section", { class: "versions" }, h("h3", {}, "版本"),
     h("ul", { class: "rows" }, versions.map((v) => h("li", { class: "version" },
       h("span", {}, `版本 ${v.version}`), time(v.installed_at),

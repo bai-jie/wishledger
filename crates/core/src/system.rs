@@ -17,14 +17,17 @@ use serde_json::{Value, json};
 
 use crate::{
     app_file::{Brought, put_back},
-    approver::{BasisKind, Decision, Rule, RuleSpec, add_rule, covers, list_rules, moved_text},
+    approver::{
+        BasisKind, Decision, ListedRule, Rule, RuleSpec, add_rule, covers, list_rules, moved_text,
+    },
     asking::{AskedInRun, Said},
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
-        fs::{FsActor, private_place},
+        fs::{FsActor, at_home, private_place},
         remind::{REMIND, drop_reminders, hold_reminders},
     },
+    bundled,
     capability::{self, FS_ADDED, FsRestoreReply, MAIL_RECEIVED, ManualEvent, to_value},
     checker, codegen,
     command::*,
@@ -32,9 +35,14 @@ use crate::{
         AppRow, Core, LoadedApp, Pending, SystemOptions, find_app, json_column, package_hash,
         package_in, update_app,
     },
+    devices::{self, DeviceKey, Sent},
     examples::{ExampleResult, Tried, run_examples},
     failure::ASKER,
     ledger::{DbResult, NewRecord, RecordType, append, field},
+    link::{
+        ask::Answers,
+        links::{Line, Links},
+    },
     locks::Guard,
     mail::{self, forget_sensitive},
     manifest::{
@@ -50,12 +58,12 @@ use crate::{
     sandbox::{self, Stop},
     secrets,
     secrets::HIDDEN,
-    sends,
+    sends::{self, Chosen},
     switches::apply_staged,
     switches::{chosen_lines, item_text},
     text::clip,
     timeline::{Operation, OperationStatus, RunDetail},
-    types::{ErrorCode, Event, Message, Reply, RequestError, RequestResult},
+    types::{ErrorCode, Event, Message, Preview, Reply, RequestError, RequestResult},
     ui::{look::look, view::UiAction},
     uninstall::{STATE_SET, is_cleared, is_gone},
     updates,
@@ -168,6 +176,7 @@ impl System {
     pub fn tick(&self) -> CommandResult<()> {
         self.core.check_clock()?;
         self.core.tick()?;
+        self.core.tick_links()?;
         self.core.settle_look()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -259,6 +268,7 @@ impl System {
     /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。
     pub fn shut_down(&self) {
         self.core.close();
+        self.core.stop_links();
         self.core.stop_answering();
         if let Err(e) = self.core.end_all_agents() {
             eprintln!("账本出错：{e}");
@@ -267,10 +277,75 @@ impl System {
     }
 
     pub fn execute(&self, command: Command) -> CommandResult {
+        self.execute_for(None, command)
+    }
+
+    /// 执行从别的设备来的用户命令：它没有那样的权限就不做，做了的记下是哪一台。
+    /// 只由 `Web::call_from` 调用，页面不能用的命令在那里已经拒绝。
+    pub(crate) fn execute_from(&self, device: &DeviceKey, command: Command) -> CommandResult {
+        let sent = Sent::new(device, &command);
+        self.execute_for(Some(&sent), command)
+    }
+
+    /// 认不认得这台设备。
+    pub(crate) fn knows_device(&self, device: &DeviceKey) -> bool {
+        self.core.knows_device(device)
+    }
+
+    /// 和别的设备之间开着的流都登记在这里，移除一台时才断得开。
+    pub fn streams(&self) -> &Arc<crate::link::streams::Streams> {
+        &self.core.streams
+    }
+
+    /// 记下的这台设备；不认得、移除了的没有。不算它在线。
+    pub(crate) fn device(&self, device: &DeviceKey) -> Option<devices::Device> {
+        self.core.device(device).ok().flatten()
+    }
+
+    /// 别的设备来问时由 `answers` 答。常驻进程开始时调用一次；网络什么时候开着由核心管。
+    pub(crate) fn serve_links(&self, answers: Arc<dyn Answers>) {
+        self.core.serve_links(answers);
+    }
+
+    /// 和别的设备之间的。没有开着就没有；关了再开是新的一份，所以每次现拿。
+    pub fn links(&self) -> Option<Arc<Links>> {
+        self.core.links()
+    }
+
+    /// 和一台设备之间的线；没有的话说为什么。
+    pub(crate) fn link_to(&self, device: &DeviceKey) -> Result<Arc<Line>, String> {
+        self.core.link_to(device)
+    }
+
+    /// 只给测试：用这几条线，不管该不该开着。
+    #[cfg(test)]
+    pub(crate) fn use_links(&self, links: Arc<Links>) {
+        self.core.use_links(links);
+    }
+
+    /// 手机上 app 打开、切到后台时调用：在后台时不连别的设备，免得费电。
+    pub fn links_asleep(&self, asleep: bool) {
+        self.core.links_asleep(asleep);
+    }
+
+    /// 这台设备现在能不能做要这种权限的事。
+    pub(crate) fn check_device(
+        &self,
+        device: &DeviceKey,
+        need: devices::Need,
+    ) -> CommandResult<()> {
+        self.core.check_device(device, need)
+    }
+
+    fn execute_for(&self, sent: Option<&Sent>, command: Command) -> CommandResult {
+        let c = &*self.core;
+        // 先查，才能碰别的；要记账的，写记录时在同一个事务里再查一次
+        if let Some(s) = sent {
+            c.check_device(s.device, s.need)?;
+        }
         if !command.is_change() {
             return self.perform(command, 0);
         }
-        let c = &*self.core;
         let import = matches!(command, Command::ImportApp { .. });
         let mut body = match &command {
             // 只留下是哪个应用；代码另存在版本表里，数据是用户的内容。文件很大，不先整个转换一遍
@@ -325,6 +400,8 @@ impl System {
                 // 授权码可能填错了格子
                 body["account"] = json!({"address": mail::servers::address(&account.address)});
             }
+            // 里面有口令
+            Command::JoinDevice { .. } => body["code"] = json!(HIDDEN),
             Command::SetSettings { app, values } => {
                 for key in c.misplaced_secrets(app, values)? {
                     body["values"][key] = json!(HIDDEN);
@@ -332,7 +409,7 @@ impl System {
             }
             _ => {}
         }
-        let running = RunningCommand::start(c, body)?;
+        let running = RunningCommand::start(c, body, sent)?;
         let id = running.id;
         let r = self.perform(command, id);
         let body = match &r {
@@ -358,6 +435,9 @@ impl System {
                 })
             }
             Command::Install { package } => Response::Installed(c.install(*package)?),
+            Command::BundledApp { app } => Response::BundledApp(Box::new(
+                bundled::info(&app).ok_or(invalid(format!("附带的应用里没有 {app}")))?,
+            )),
             Command::UpdateBundled { app } => Response::Installed(c.update_bundled(&app)?),
             Command::MuteBundled { app } => {
                 c.mute_bundled(&app)?;
@@ -375,9 +455,16 @@ impl System {
                 choice,
                 seen,
                 per_day,
+                lasts,
+                only_action,
                 active,
             } => {
-                c.set_permission(&app, &of, choice, seen.as_deref(), per_day, active)?;
+                let chosen = Chosen {
+                    per_day,
+                    lasts,
+                    only_action,
+                };
+                c.set_permission(&app, &of, choice, seen.as_deref(), chosen, active)?;
                 // 去掉的是卸载以后留下的：没有权限可列
                 if c.app(&app)?.is_none() {
                     return Ok(Response::Done);
@@ -386,6 +473,10 @@ impl System {
                     return self.perform(Command::Permissions { app, active }, parent);
                 }
                 Response::Permissions(c.permissions(&app)?.0)
+            }
+            Command::SetThrough { app, of, by, to } => {
+                c.set_through(&app, &of, &by, to)?;
+                Response::Done
             }
             Command::SetOptional { app, name, refuse } => {
                 c.set_optional(&app, &name, refuse)?;
@@ -547,7 +638,7 @@ impl System {
                 let d = c.run_detail(run)?.ok_or(not_found("没有这次运行"))?;
                 Response::Run(Box::new(d))
             }
-            Command::Rules {} => Response::Rules(list_rules(&c.store)?),
+            Command::Rules {} => Response::Rules(c.listed_rules()?),
             Command::AddRule { rule } => {
                 rule.validate().map_err(invalid)?;
                 let notice = c.rule_notice(&rule)?;
@@ -558,8 +649,9 @@ impl System {
                         id,
                         spec: rule,
                         switch: None,
-                        per_day: None,
+                        terms: None,
                         limits: None,
+                        by: vec![],
                     },
                 }
             }
@@ -581,8 +673,12 @@ impl System {
                     && c.app(app)?.is_some()
                 {
                     return Err(invalid(format!(
-                        "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里改回“允许”",
-                        item_text(of)
+                        "规则 {id} 来自应用 {app} 的权限“{}”，要到它的权限里{}",
+                        item_text(of),
+                        match rule.by.is_empty() {
+                            true => "改回“允许”",
+                            false => "收回",
+                        }
                     )));
                 }
                 c.store
@@ -668,7 +764,12 @@ impl System {
                 Response::Permissions(c.permissions(&app)?.0)
             }
             Command::SecretStore {} => Response::SecretStore(c.secret_store()?),
-            Command::UnlockSecrets {} => Response::SecretStore(c.unlock_secrets()?),
+            Command::UnlockSecrets {} => {
+                let store = c.unlock_secrets()?;
+                // 这一台自己的私钥可能也在等
+                c.settle_links();
+                Response::SecretStore(store)
+            }
             Command::MoveSecrets { to, leave_locked } => {
                 Response::SecretStore(c.move_secrets(to, leave_locked)?)
             }
@@ -852,6 +953,7 @@ impl System {
                     "id > ?1 ORDER BY id LIMIT ?2",
                     params![after, limit.min(10_000) as i64],
                 )?;
+                c.note_devices(&mut v)?;
                 if contents {
                     for r in &mut v {
                         // 已清理的保留引用
@@ -924,6 +1026,55 @@ impl System {
             Command::SetAppLook { app, look } => {
                 Response::LookNow(Box::new(c.set_app_look(&app, look)?))
             }
+            Command::Devices {} => Response::Devices(Box::new(c.devices_info()?)),
+            Command::RenameDevice { device, name } => {
+                c.rename_device(&device, &name)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::SetDeviceRights { device, rights } => {
+                c.set_device_rights(&device, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::RemoveDevice { device } => {
+                c.remove_device(&device)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::NameThisDevice { name } => {
+                c.name_this_device(&name)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::SetLinking { on } => {
+                c.set_linking(on)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::SetIdentity { new } => {
+                c.set_identity(new)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::StartPairing {} => Response::Pairing(Box::new(c.start_pairing()?)),
+            Command::JoinDevice { code, mine } => {
+                c.join_device(&code, mine)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::Pairing {} => Response::Pairing(Box::new(c.pairing_now()?)),
+            Command::AcceptPairing {
+                device,
+                name,
+                mine,
+                rights,
+            } => {
+                c.accept_pairing(device, name, mine, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::HelpOthers { address, port } => {
+                Response::Helping(Box::new(c.help_others(&address, port)?))
+            }
+            Command::StopHelping {} => Response::Helping(Box::new(c.stop_helping()?)),
+            Command::HelpingNow {} => Response::Helping(Box::new(c.helping_now()?)),
+            Command::StopPairing {} => {
+                c.stop_pairing();
+                Response::Pairing(Box::new(c.pairing_now()?))
+            }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
                 json_schema: codegen::json_schema(),
@@ -939,10 +1090,23 @@ struct RunningCommand<'a> {
 }
 
 impl<'a> RunningCommand<'a> {
-    fn start(core: &'a Core, body: Value) -> CommandResult<Self> {
+    /// `sent`：从别的设备来的，这时还有权限才写。
+    fn start(core: &'a Core, body: Value, sent: Option<&Sent>) -> CommandResult<Self> {
         // 拿着锁写记录：删除内容时不会看到一条还没登记的
         let mut all = core.commands.lock().unwrap_or_else(|e| e.into_inner());
-        let id = core.append(NewRecord::new(RecordType::Command, body))?;
+        let id = core.store.tx(|tx| {
+            let now = core.now();
+            if let Some(s) = sent
+                && let Err(e) = devices::allowed(tx, now, s.device, s.need)?
+            {
+                return Ok(Err(e));
+            }
+            let id = append(tx, now, NewRecord::new(RecordType::Command, body))?;
+            if let Some(s) = sent {
+                devices::note(tx, id, s)?;
+            }
+            Ok(Ok(id))
+        })??;
         all.insert(id);
         Ok(Self { core, id })
     }
@@ -975,6 +1139,15 @@ impl Core {
         }
         self.app(app)?
             .ok_or_else(|| not_found(format!("没有安装应用 {app}")))
+    }
+
+    fn listed_rules(&self) -> DbResult<Vec<ListedRule>> {
+        let now = self.latest_now()?;
+        let listed = |rule: Rule| ListedRule {
+            expired: rule.expired(now),
+            rule,
+        };
+        Ok((list_rules(&self.store)?.into_iter()).map(listed).collect())
     }
 
     /// 添加规则时要让用户知道的：内容会发给谁，规则现在有没有用。
@@ -1599,6 +1772,7 @@ impl Core {
         let askers: Vec<_> = (item.askers.iter())
             .map(|by| Asker {
                 by: by.clone(),
+                args: Arc::default(),
                 stops: match by.app_id == main.id() {
                     true => stops,
                     false => self.stops(&by.app_id),
@@ -1881,14 +2055,8 @@ impl Core {
             .ok_or(format!("{folder} 的实际路径里有不能用的字符"))
     }
 
-    /// 个人文件夹里的写成 `~/…`。`real` 是实际路径，不是有效的 UTF-8 时返回 None。
     fn shown(&self, real: &Path) -> Option<String> {
-        let home = self.home().canonicalize().unwrap_or(self.home().into());
-        match real.strip_prefix(&home) {
-            Ok(rest) if rest.as_os_str().is_empty() => Some("~".into()),
-            Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
-            Err(_) => real.to_str().map(str::to_string),
-        }
+        at_home(real, self.home())
     }
 
     /// 用户选来给应用读的文件夹：要存在，而且不在私密位置里，免得到运行时才发现读不到。
@@ -2186,6 +2354,7 @@ impl Core {
             }
         }
         // 这次运行自动新建、现在已空的目录
+        let mut removed = vec![];
         if !result.done.is_empty()
             && let Some(fs) = &self.fs_actor()
         {
@@ -2196,9 +2365,10 @@ impl Core {
                 .flatten()
                 .filter_map(|d| d.as_str().map(str::to_string))
                 .collect();
-            result.removed_dirs = fs.remove_empty_dirs(&dirs);
+            removed = fs.remove_empty_dirs(&dirs);
+            result.removed_dirs = removed.iter().map(|d| fs.shown(d)).collect();
         }
-        let summary = json!({"removed_dirs": result.removed_dirs});
+        let summary = json!({"removed_dirs": removed});
         let body = json!({"status": "succeeded", "result": null, "details": summary});
         self.append(
             NewRecord::new(RecordType::RunEnd, body)
@@ -2247,7 +2417,7 @@ impl Core {
                 .store
                 .tx(|tx| is_cleared(tx, &o.app_id, o.request_id))
                 .map_err(RequestError::failed)?;
-        let approve = |_, _| Ok(());
+        let approve = |_: Preview| Ok(());
         let cx = Cx {
             chat: None,
             core: self,
@@ -2264,6 +2434,7 @@ impl Core {
             sending: None,
             read: &OnceLock::new(),
             picked: None,
+            tapped: false,
             session: None,
             record_data: &|_| Ok(()),
         };
@@ -2311,11 +2482,11 @@ impl Core {
         let (name, description) =
             manifest(config).map_or((a.app.clone(), String::new()), |m| (m.name, m.description));
         let used = a.active.as_ref().or(config);
-        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], false), |m| {
+        let (when, triggers, ui) = manifest(used).map_or((vec![], vec![], None), |m| {
             let when = used.map(|c| trigger_texts(&m, Some(&c.settings)));
             let mut on = m.triggers;
             on.retain(|t| used.is_some_and(|c| t.is_on(&c.settings)));
-            (when.unwrap_or_default(), on, m.ui.is_some())
+            (when.unwrap_or_default(), on, m.ui)
         });
         let asks_models = manifest(config).is_some_and(|m| !m.llm_uses.is_empty());
         let next_run = match a.enabled && a.paused.is_none() {
@@ -2374,7 +2545,7 @@ impl Core {
             }
         };
         let bundled_update = self.bundled_update(&a)?;
-        let (glance, glance_stale) = self.glance(&a, ui && a.active.is_some())?;
+        let (glance, glance_stale) = self.glance(&a, ui.is_some() && a.active.is_some())?;
         Ok(AppInfo {
             name,
             description,
@@ -2384,7 +2555,8 @@ impl Core {
             next_run,
             reminders,
             watch_problem,
-            ui,
+            ui: ui.is_some(),
+            receives: ui.map(|u| u.receives).unwrap_or_default(),
             glance,
             glance_stale,
             status: if a.active.is_none() {
@@ -2487,6 +2659,15 @@ impl Core {
 
     fn problems(&self) -> CommandResult<Vec<Problem>> {
         let mut out = vec![];
+        if let Some(why) = self.helping_problem()? {
+            out.push(Problem {
+                kind: ProblemKind::Stuck,
+                app: None,
+                text: format!("别的设备现在不能经这一台连接：{why}"),
+                run_id: None,
+                failure: None,
+            });
+        }
         for a in self.apps()? {
             let mut moved = vec![];
             for c in (a.active.iter()).chain(a.pending.as_ref().map(|p| &p.config)) {
@@ -2503,7 +2684,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text,
                     run_id: None,
                     failure: None,
@@ -2511,7 +2692,7 @@ impl Core {
             }
             out.extend(moved.into_iter().map(|(folder, now)| Problem {
                 kind: ProblemKind::Stuck,
-                app: a.app.clone(),
+                app: Some(a.app.clone()),
                 text: moved_text(&folder, &now),
                 run_id: None,
                 failure: None,
@@ -2519,7 +2700,7 @@ impl Core {
             if let Some(r) = &a.paused {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("已暂停：{r}"),
                     run_id: None,
                     failure: None,
@@ -2531,7 +2712,7 @@ impl Core {
             {
                 out.push(Problem {
                     kind: ProblemKind::Stuck,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text,
                     run_id: None,
                     failure: None,
@@ -2542,7 +2723,7 @@ impl Core {
                 let e = e.lines().next().unwrap_or_default();
                 out.push(Problem {
                     kind: ProblemKind::Failing,
-                    app: a.app.clone(),
+                    app: Some(a.app.clone()),
                     text: format!("连续失败 {} 次，最近一次：{e}", a.failures),
                     run_id: a.last_failed_run,
                     failure: match a.last_failed_run {
@@ -2555,7 +2736,7 @@ impl Core {
         for (app, n) in self.unanswered_count()? {
             out.push(Problem {
                 kind: ProblemKind::Unanswered,
-                app,
+                app: Some(app),
                 text: format!("有 {n} 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次"),
                 run_id: None,
                 failure: None,
@@ -2574,7 +2755,7 @@ impl Core {
                 if Some(o.request_id) == r.request_id && o.status == OperationStatus::Unknown {
                     out.push(Problem {
                         kind: ProblemKind::Unknown,
-                        app: o.app_id,
+                        app: Some(o.app_id),
                         text: format!("核对不出是否已执行：{}", o.summary),
                         run_id: Some(run),
                         failure: None,

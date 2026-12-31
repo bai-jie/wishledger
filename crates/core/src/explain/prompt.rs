@@ -9,7 +9,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     capability::{self, to_value},
     manifest::Package,
-    review::trigger_texts,
+    review::{takes_shared, trigger_texts},
     text::{clip, is_deceptive, is_invisible},
     wish::prompt::fence,
 };
@@ -129,6 +129,9 @@ pub fn prompt(
     if p.manifest.ui.is_some() {
         out += "- 有自己的界面：用户打开时由 `view` 描述样子，只能看它自己存的数据；用户在里面点按钮、勾选、提交表单时，才由 `act` 做事\n\
                 - `act` 返回的文字会马上显示在界面上；它抛出 `InputError` 是告诉用户填得不对，不算出错；出错了也显示在界面上，不会自动再做一次\n";
+    }
+    if let Some(t) = takes_shared(&p.manifest) {
+        let _ = writeln!(out, "- {t}");
     }
     if facts.is_empty() {
         out += "- 没有申请任何权限\n";

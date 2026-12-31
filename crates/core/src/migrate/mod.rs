@@ -17,6 +17,8 @@
 pub(crate) mod backup;
 mod check;
 mod v25;
+mod v26;
+mod v27;
 
 use std::path::Path;
 
@@ -27,7 +29,7 @@ use crate::ledger::{self, DbResult, FORMAT_VERSION, refused};
 type Step = fn(&Transaction) -> DbResult<()>;
 
 /// 升到哪一版 → 怎么升。
-const STEPS: &[(u32, Step)] = &[(25, v25::up)];
+const STEPS: &[(u32, Step)] = &[(25, v25::up), (26, v26::up), (27, v27::up)];
 
 /// 能升的最旧的格式。
 pub(crate) const OLDEST: u32 = STEPS[0].0 - 1;
@@ -139,7 +141,7 @@ pub(crate) mod tests {
 
     type Change = &'static str;
 
-    /// 当作某一步还做了这些 SQL，再走完整个升级。
+    /// 当作最后一步还做了这些 SQL，再走完整个升级。
     fn with(path: &Path, sql: Change) -> DbResult<()> {
         let mut conn = Connection::open(path)?;
         let tx = conn.transaction()?;
@@ -147,6 +149,9 @@ pub(crate) mod tests {
         let before = check::Before::of(&tx, from)?;
         for (kind, name) in own_schema(&tx)? {
             tx.execute_batch(&format!("DROP {kind} \"{name}\""))?;
+        }
+        for (_, step) in STEPS {
+            step(&tx)?;
         }
         tx.execute_batch(sql)?;
         tx.execute("UPDATE records SET format_version = ?1", [FORMAT_VERSION])?;
@@ -203,6 +208,10 @@ pub(crate) mod tests {
                 "多出了“允许”的规则",
             ),
             (
+                "UPDATE rules SET body = json_set(body, '$.until', 9999999999999) WHERE json_extract(body, '$.outcome') = 'allow'",
+                "多出了“允许”的规则",
+            ),
+            (
                 "DELETE FROM rules WHERE json_extract(body, '$.outcome') = 'deny'",
                 "少了“不允许”",
             ),
@@ -221,6 +230,13 @@ pub(crate) mod tests {
             (
                 "UPDATE model_services SET body = json_set(body, '$.base_url', 'https://b.example.com/v1')",
                 "密钥能发给的网站变了",
+            ),
+            (
+                "CREATE TABLE devices(
+                   key TEXT PRIMARY KEY, name TEXT NOT NULL, said TEXT NOT NULL, kind TEXT NOT NULL, mine INTEGER NOT NULL,
+                   rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
+                 INSERT INTO devices VALUES(printf('%064d', 1), 'a', 'a', 'phone', 1, 'operate', 1, 1, NULL)",
+                "多认得了设备",
             ),
         ] {
             let e = ok(sql).expect_err(sql);

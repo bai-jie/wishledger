@@ -94,6 +94,8 @@ wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl n
 
 Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 没有字可读，但大半是图片的页（另加了页码、公章也行），可以和照片、截图一样交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
 
+要把消息发到 Discord 或飞书，先装附带的“发到 Discord”或“发到飞书”，填好频道、群的 webhook 网址；许愿时直接说“……发到 Discord”就行，默认每次发之前都先给你看。
+
 想和模型聊天，用附带的“聊天”（`apps/chat`）；许愿时也可以要“陪我练英语”这样能一句接一句说的应用。
 
 写文件也一样要你选文件夹，只能写几种纯文本，每次写了什么都能看到、能撤销。样例 `apps/quick-notes`（随手记）在文件末尾一行行地加。
@@ -228,6 +230,10 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
 
+### 在 VPS 上帮其他设备互相连接
+
+设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙，照 [docs/vps.md](docs/vps.md) 做。
+
 ### 安装（Mac）
 
 要 macOS 14 或更新。**还没有在 Mac 上试过。** 装好 Rust 和 Xcode 命令行工具（`xcode-select --install`），在 Mac 上编译、打包；或下载试用版（只有 Apple 芯片的，Intel 的要自己编译）：
@@ -266,7 +272,7 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 
 ## 开发
 
-- `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/desktop`：桌面版，单独一个工作区；`android/`：安卓版的外壳；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`apps/`：样例应用。
+- `crates/core`：全部逻辑，入口 `System::execute(Command)`；`crates/cli`：命令行；`crates/desktop`：桌面版，单独一个工作区；`android/`：安卓版的外壳；`crates/engine`：应用沙箱里的 JS 引擎，单独编译成 WASM；`crates/link`：设备互联的网络进程，里面是 iroh，怎么试见 `tests/link/README.md`；`apps/`：样例应用。
 - 检查：`cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test`
 - 测试联网的应用：调试版（不含发布的程序）认 `WISHLEDGER_TEST_SITE=127.0.0.1:端口`，应用要去的网站全都换成本机这个假的，`tests/ui/run.py` 用它。
 - 试“过了几天会怎样”：调试版认 `WISHLEDGER_TEST_DAYS_AHEAD=天数`，程序的时间快这么多天，系统时间不动。
@@ -279,13 +285,14 @@ nix develop $src            # 带好 Rust 等工具的开发环境
 - 试用版：`release.yml` 在 `main` 的 CI 结束后运行，用 `package.yml` 打包 Linux 和安卓的；Mac 的由 `mac.yml` 检查通过后在同一台机器上打好，它结束后 `release.yml` 再运行一次，取来补上，两边先后都行；该不该发、说明怎么写、清理哪些旧的都在 `packaging/dev_release.py`。只改了文档的不发。某一版缺 Mac 的包时，在 GitHub 上重跑那个提交的 Mac 检查，成功后会自动补进那一版并改好说明；只能补还留着的版本，要在 30 天内重跑。
 - 换图标：改 `packaging/icon.py` 开头的“图形”，再运行 `python3 packaging/icon.py`（要 Pillow），网页、安卓、桌面版的图标一起换；不要直接改生成的文件，测试会核对。
 - 许可证：各安装包里的 `THIRD-PARTY-LICENSES.txt` 由 `packaging/licenses.py` 在打包时生成；新的依赖许可证不认识或缺原文时会失败，照它说的补。
-- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误、横向溢出和不合布局约定的地方（见 `docs/interaction.md` 的“布局”），约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
+- 展示页：`python3 tests/ui/showcase.py`，打开它给的网址，不用编译、不启动常驻进程，就能看每个界面的各种状态（换宽度、深浅色；网址 `#状态编号` 直接指到一个状态），改了前端刷新就行。`--shots 输出目录` 给全部状态截图、拼成一张，并列出脚本错误、横向溢出和不合布局约定的地方（见 `docs/interaction.md` 的“布局”），约一分钟，要 Docker；再加 `--frames` 就不截图，改量滚动、换页每帧要多久；加 `--cost` 是量手机宽度、处理器放慢时，滚动、换页、拖动的每一帧做了多少事，用来和改之前比。示意数据在 `tests/ui/showcase/states/`，由 `cargo test` 核对没有过时。
 - 改了许愿的提示词或部件，想知道做出来的界面好不好看：`tests/ui/looks.py`，同样几句愿望用新旧两个程序各做一遍，截图并排放，会花模型的钱。
 - 界面的端到端测试要 Docker 和带 chromium、puppeteer-core 的镜像，不在 `cargo test` 里：`cargo build && python3 tests/ui/run.py [输出目录]`，分成几份同时跑，约 5 分钟，都花在真的等批准过期上（`UI_FAST=1` 跳过）；内存不够时一份接一份，约 14 分钟。`UI_PART=许愿` 只跑一份。加了一步，要放进 `e2e.mjs` 末尾 `PARTS` 的某一份里，没跑到的会报失败。说明见脚本开头。`UI_BROWSER=webkit`（或 `firefox`）用别的浏览器走同一遍，`showcase.py --shots` 也认；要先按 `tests/ui/browsers.Containerfile` 开头的命令做一个镜像。改了样式、焦点、滚动或很长的内容，三种都跑一遍。
 - 改了 `crates/engine` 要运行 `crates/engine/build.sh`，把新的 `engine.wasm` 一起提交（要 rustup，会下载约 100 MB 的 wasi-sdk）；平时构建不需要。`engine.yml` 会重新编译一遍，核对提交的文件逐字节相同。
 - 类型检查用 tsrs（TypeScript 7 的 Rust 移植）。升级时各个 `tsrs_*` 一起改，并从 `tsrs_core` 的包里重新复制 `crates/core/licenses/tsrs/`。
 - “PDF 读取”里的中文编码表：Adobe-GB1 的编号整理自 Adobe 的 [cmap-resources](https://github.com/adobe-type-tools/cmap-resources)（`UniGB-UTF16-H`、`GBK-EUC-H`，BSD-3-Clause，许可证在 `crates/core/licenses/adobe-cmap/`），GB 2312 和 GBK 的字是照国家标准排的。不要用 poppler-data 的 `cidToUnicode`，那是 GPL 的。
 - 能力只在 `crates/core/src/capability.rs` 定义。改了之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated`，更新 `apps/wishledger.d.ts`、`apps/schema.json` 和 `docs/capabilities.md` 的表格。
+- “现成的应用”里的小样：编的数据在 `apps/<应用>/look.json`，用上面那条命令画进 `crates/core/src/web/assets/sample-looks.json`；附带的应用改了界面也要重画，测试会核对。用画布的没有 `look.json`，照样子画在 `samples.js`。新加附带的应用，要在 `bundled.rs` 的 `SHELVES` 里放进一类。
 
 ## 文档
 

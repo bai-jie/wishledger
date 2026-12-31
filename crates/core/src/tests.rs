@@ -42,6 +42,8 @@ mod contents;
 mod contracts;
 /// 数据在哪、占多大。
 mod data_place;
+/// 别的设备能做什么，账本里记是哪一台。
+mod devices;
 /// 删除内容之后，哪里都找不到原文。
 mod erasure;
 /// 解释应用。
@@ -81,7 +83,13 @@ mod pictures;
 mod updates;
 
 mod providers;
+/// 只能读哪些地址，重定向的每一跳也核对。
+mod reading;
+/// 手机上别的 app 分享来的，能放进哪张表单。
+mod receives;
 mod remind;
+/// “现成的应用”里的小样。
+mod sample_looks;
 /// 密钥库和带密钥的请求。
 mod secrets;
 /// 往网站提交内容：不经同意不发，不发两次。
@@ -116,7 +124,7 @@ mod write_files;
 struct Env {
     root: tempfile::TempDir,
     options: SystemOptions,
-    system: Option<System>,
+    system: Option<Arc<System>>,
     notes: Arc<Mutex<Vec<Notification>>>,
     clock: Arc<AtomicI64>,
 }
@@ -175,7 +183,7 @@ impl Env {
         Self {
             root,
             options: o,
-            system: Some(system),
+            system: Some(Arc::new(system)),
             notes,
             clock,
         }
@@ -186,7 +194,7 @@ impl Env {
     fn restart(&mut self) {
         self.sys().wait_idle();
         self.system = None;
-        self.system = Some(System::open(self.options.clone()).unwrap());
+        self.system = Some(Arc::new(System::open(self.options.clone()).unwrap()));
     }
     /// 过了几天，常驻进程一直开着。
     fn days_pass(&self, days: usize) {
@@ -774,13 +782,15 @@ fn samples_pass_their_examples() {
         "quick-notes",
         "notes-digest",
         "word-digest",
+        "to-discord",
+        "to-feishu",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" | "chat" => 1,
+            "page-watch" | "page-digest" | "chat" | "to-discord" | "to-feishu" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
@@ -852,13 +862,11 @@ fn tidy_preview_confirm_undo() {
     assert!(e.dl("new.jpg").exists() && e.dl("图片/b.png").exists());
     let u = e.undo(r.run_id);
     assert_eq!(u.done.len(), 2);
-    assert_eq!(
-        u.removed_dirs,
-        [e.dl("安装包")
-            .canonicalize()
-            .unwrap_or(e.options.home.join("Downloads/安装包"))
-            .display()
-            .to_string()]
+    assert_eq!(u.removed_dirs, ["~/Downloads/安装包"], "写给用户看的不写全");
+    assert!(
+        u.done
+            .contains(&"把 ~/Downloads/安装包/app.dmg 移回 ~/Downloads/app.dmg".into()),
+        "{u:?}"
     );
     assert!(e.dl("a.jpg").exists() && !e.dl("安装包").exists() && e.dl("图片").exists());
     let again = e.fail(Command::UndoRun { run: r.run_id });
@@ -2349,6 +2357,7 @@ fn prompt_fences_untrusted_data() {
         askers: vec![],
         contract: None,
         agreed: None,
+        handed: None,
         tapped: false,
         live: false,
         once: Default::default(),

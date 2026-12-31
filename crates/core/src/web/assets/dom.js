@@ -3,6 +3,7 @@
 
 import { deceptive, invisible } from "/characters.js";
 import { colors } from "/code-colors.js";
+import { may, onlyThere } from "/guest.js";
 import { moving, pull, small } from "/touch.js";
 
 const within = (ranges, c) => {
@@ -27,6 +28,10 @@ export function escape(text) {
   return out;
 }
 
+/** 外来的文字，替用户放进输入框：换行统一，去掉控制字符、双向控制符这些看不见的。 */
+export const plain = (text) => [...text.replace(/\r\n?|[\u2028\u2029]/g, "\n")]
+  .filter((c) => c === "\n" || c === "\t" || !within(deceptive, c.codePointAt(0))).join("");
+
 /** 给人逐字核对的文字，和 text.rs 的 exact 相同：每行一项，以及有没有看不见的字符。 */
 export function exactLines(text) {
   const special = [...text].some((c) => c !== "\n" && within(invisible, c.codePointAt(0)));
@@ -41,17 +46,31 @@ export function exactLines(text) {
   return { lines, special };
 }
 
-/** 建一个元素。`onclick` 之类是函数，其余是属性；子项是元素、文字或数组，文字会转义。 */
-export function h(tag, props = {}, ...children) {
+/**
+ * 建一个元素。`onclick` 之类是函数，其余是属性；子项是元素、文字或数组，文字会转义。
+ * `needs`：它是用来做哪个用户命令的。从别的设备来看、又不能做的（guest.js）：整张表单和输入框只能看，别的不显示。
+ */
+export function h(tag, props, ...children) {
+  const { needs, ...all } = props ?? {};
   const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
+  for (const [k, v] of Object.entries(all)) {
     if (v === undefined || v === null || v === false) continue;
     if (typeof v === "function") e.addEventListener(k.slice(2), v);
     else if (k === "value") e.value = v;
     else e.setAttribute(k, v === true ? "" : escape(v));
   }
   append(e, children);
+  if (needs && !may(needs)) lock(e, tag);
   return e;
+}
+const inputs = ["input", "select", "textarea"];
+function lock(e, tag) {
+  if (inputs.includes(tag)) return e.setAttribute("disabled", "");
+  if (tag !== "form") return e.setAttribute("hidden", "");
+  const all = (which) => Element.prototype.querySelectorAll.call(e, which);
+  for (const x of all(inputs.join())) x.setAttribute("disabled", "");
+  for (const x of all("button")) x.setAttribute("hidden", "");
+  add.call(e, h("p", { class: "hint" }, `${onlyThere("改")}。`));
 }
 
 // 表单里的字段名会盖住表单自己的方法（有个字段叫 append，form.append 就成了那个输入框），
@@ -326,7 +345,7 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
       b.removeAttribute("aria-busy");
     }
   }, props);
-  return h("span", { class: "action" }, b, note);
+  return h("span", { class: "action", needs: props.needs }, b, note);
 }
 
 export const message = (e) => {
@@ -347,20 +366,24 @@ export function dismissable(d) {
       e.stopPropagation();
     } else if (outside && e.detail > 0) d.close();
   }, true);
-  pull(d, () => d, () => {
+  pull(d, () => d, (_, how) => {
+    // 从松手的地方，照松手时的速度接着往下
+    if (moving()) [d.style.transitionDuration, d.style.transitionTimingFunction] = [`${how.duration}ms`, how.easing];
     d.style.transform = "";
     d.close();
   });
 }
+/** 关掉了的，等它退下去再拿掉；这时还看得见，但已经点不到。 */
+export async function sink(d) {
+  d.inert = true;
+  await Promise.allSettled(d.getAnimations().map((a) => a.finished));
+  d.remove();
+}
 /** 弹出对话框，关掉后调用 `closed`。手机上从底部升起。 */
 export function raise(d, closed) {
-  const sheet = small();
   d.addEventListener("close", () => {
     closed?.();
-    if (!sheet || !moving()) return d.remove();
-    // 退下去的时候还看得见，但已经点不到
-    d.inert = true;
-    setTimeout(() => d.remove(), 240);
+    sink(d);
   });
   dismissable(d);
   document.body.append(d);
@@ -370,16 +393,16 @@ export function raise(d, closed) {
 /** 说给手指听（phone.js）：done 做好了，error 没做成。 */
 export const feel = (kind) => document.dispatchEvent(new CustomEvent("feel", { detail: kind }));
 
-/** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。 */
-export function confirm({ title, body, ok, danger = false, check, ready = () => true }) {
+/** 要用户再确认一次的对话框。`body` 说清后果；返回是否同意。`told`：已经做完了，只是告诉他，没有“取消”。 */
+export function confirm({ title, body, ok, danger = false, check, ready = () => true, told }) {
   return new Promise((resolve) => {
     const agreed = check && h("input", { type: "checkbox", onchange: () => { yes.disabled = !agreed.checked; } });
-    const yes = button(ok, () => { if (ready()) d.close("yes"); }, { class: danger ? "danger" : "primary", disabled: !!check });
+    const yes = button(ok, () => { if (ready()) d.close("yes"); }, { class: danger ? "danger" : "primary", disabled: !!check, autofocus: !!told });
     const d = h("dialog", { "aria-labelledby": "dialog-title" },
       h("h2", { id: "dialog-title" }, title),
       h("div", { class: "dialog-body" }, body),
       check && h("label", { class: "check" }, agreed, check),
-      h("div", { class: "buttons" }, button("取消", () => d.close(), { autofocus: true }), yes));
+      h("div", { class: "buttons" }, !told && button("取消", () => d.close(), { autofocus: true }), yes));
     raise(d, () => resolve(d.returnValue === "yes"));
   });
 }

@@ -15,6 +15,7 @@ fn manifest(limits: Value) -> Result<Manifest, String> {
             "net.get": ["example.com"]},
         "limits": limits,
         "triggers": [{"event": "manual", "actor": "main"}],
+        "ui": {"actor": "main"},
     });
     let m: Manifest = serde_json::from_value(m).map_err(|e| e.to_string())?;
     m.validate().map(|_| m)
@@ -42,15 +43,25 @@ fn now(way: Value) -> LimitsNow {
     now_with(key, json!({"ways": [way], "per_run": 2}), &settings())
 }
 
+/// 不是用户刚操作的。
+fn admit(l: &LimitsNow, s: Sent) -> Result<(), String> {
+    match l {
+        LimitsNow::Send(l) => l.admit(&s),
+        LimitsNow::Get(_) => panic!("是读取网页的"),
+    }
+}
+
 /// 往 `url` 用 POST 发 JSON 原文。
 fn post(l: &LimitsNow, url: &str, json: &str) -> Result<(), String> {
-    l.admit(&Sent {
+    let s = Sent {
+        tapped: false,
         method: SendMethod::Post,
         url: Some(&Url::parse(url).unwrap()),
         headers: vec![],
         kind: Some("application/json"),
         body: Some(json),
-    })
+    };
+    admit(l, s)
 }
 
 const PAGES: &str = "https://api.example.com/v1/pages";
@@ -332,13 +343,15 @@ fn query_headers_and_forms() {
         "headers": {"Notion-Version": "2022-06-28"},
         "form": {"to": "me", "text": {"any": "text", "title": "内容", "max": 3}}}));
     let send = |q: &str, headers: Vec<(&str, &str)>, body: &str| {
-        l.admit(&Sent {
+        let s = Sent {
+            tapped: false,
             method: SendMethod::Put,
             url: Some(&Url::parse(&format!("https://api.example.com/x{q}")).unwrap()),
             headers,
             kind: Some("application/x-www-form-urlencoded"),
             body: Some(body),
-        })
+        };
+        admit(&l, s)
     };
     let v = || vec![("Notion-Version", "2022-06-28")];
     let good = "to=me&text=a+b";
@@ -377,13 +390,15 @@ fn the_method_and_kind_of_body() {
     let l = now(json!({"title": "记", "method": "POST", "path": "/x", "text": "好"}));
     let url = Url::parse("https://api.example.com/x").unwrap();
     let send = |method, kind, body| {
-        l.admit(&Sent {
+        let s = Sent {
+            tapped: false,
             method,
             url: Some(&url),
             headers: vec![],
             kind,
             body,
-        })
+        };
+        admit(&l, s)
     };
     let plain = Some("text/plain; charset=utf-8");
     send(SendMethod::Post, plain, Some("好")).unwrap();
@@ -393,13 +408,15 @@ fn the_method_and_kind_of_body() {
     assert!(send(SendMethod::Post, None, None).is_err());
     let l = now(json!({"title": "删", "method": "DELETE", "path": "/x"}));
     let gone = |kind, body| {
-        l.admit(&Sent {
+        let s = Sent {
+            tapped: false,
             method: SendMethod::Delete,
             url: Some(&url),
             headers: vec![],
             kind,
             body,
-        })
+        };
+        admit(&l, s)
     };
     gone(None, None).unwrap();
     assert!(gone(plain, Some("好")).is_err());
@@ -423,13 +440,15 @@ fn whole_addresses() {
     assert!(post(&l, "https://my.example.org/in/abc?k=1&k=2", r#"{"a":2}"#).is_err());
     let secret = now_with("net.send:@webhook", json!({"ways": [way]}), &settings());
     let send = |l: &LimitsNow, url: Option<&Url>, body| {
-        l.admit(&Sent {
+        let s = Sent {
+            tapped: false,
             method: SendMethod::Post,
             url,
             headers: vec![],
             kind: Some("application/json"),
             body: Some(body),
-        })
+        };
+        admit(l, s)
     };
     send(&secret, None, good).unwrap();
     assert!(send(&secret, None, r#"{"a":2}"#).is_err());
@@ -597,4 +616,244 @@ fn what_the_user_reads() {
     ] {
         assert!(t.full.contains(x), "{x}\n{}", t.full);
     }
+}
+
+/// 只在用户操作时：不是他刚操作的，内容合得上也不行；启用时第一句就说。
+#[test]
+fn only_when_the_user_acts() {
+    let key = "net.send:api.example.com";
+    let limits = |when: Value| {
+        let way = json!({"title": "记", "method": "POST", "path": "/v1/pages", "json": {}});
+        let mut l = json!({"ways": [way]});
+        if !when.is_null() {
+            l["when"] = when;
+        }
+        l
+    };
+    let only = now_with(key, limits(json!("action")), &settings());
+    let LimitsNow::Send(l) = &only else { panic!() };
+    let url = Url::parse(PAGES).unwrap();
+    let send = |tapped, body| {
+        l.admit(&Sent {
+            tapped,
+            method: SendMethod::Post,
+            url: Some(&url),
+            headers: vec![],
+            kind: Some("application/json"),
+            body: Some(body),
+        })
+    };
+    send(true, "{}").unwrap();
+    assert!(send(true, "{\"a\":1}").is_err());
+    let e = send(false, "{}").unwrap_err();
+    assert!(e.starts_with(OVER) && e.contains("不是用户刚操作的"), "{e}");
+
+    // 加上它是变小，去掉它是变大
+    let free = now_with(key, limits(Value::Null), &settings());
+    assert!(only.within(&free) && only.within(&only) && !free.within(&only));
+    assert!(only.needs_tap() && !free.needs_tap());
+
+    let m = manifest(json!({key: limits(json!("action"))})).unwrap();
+    let t = told(&m, &settings(), &m.limits[key]);
+    assert_eq!(t.lines[0], "只在你操作时提交；它自己运行时提交不了。");
+    // 认不出的不能当没写
+    for bad in ["alone", "Action", ""] {
+        let e = manifest(json!({key: limits(json!(bad))})).unwrap_err();
+        assert!(e.contains("when") || e.contains("variant"), "{e}");
+    }
+    let mut m = m;
+    m.ui = None;
+    assert!(m.validate().unwrap_err().contains("要有界面"));
+}
+
+const PAGE: &str = "net.get:example.com";
+
+/// 读 `url` 行不行；不行的说明里要有限定的字样。
+fn read(limits: &Value, s: &BTreeMap<String, String>, url: &str) -> Result<(), String> {
+    let m = manifest(json!({PAGE: limits})).unwrap();
+    let items = m.items(s);
+    let r = reading(&items, &Url::parse(url).unwrap());
+    r.map(|all| assert_eq!(all.len(), 1))
+        .inspect_err(|e| assert!(e.starts_with(OVER), "{e}"))
+}
+
+#[test]
+fn only_the_declared_pages_are_read() {
+    let l = json!({"paths": ["/repos/{repo}/releases", "/users/*"], "query": {
+        "page": {"optional": {"any": "number", "title": "第几页", "max": 9}},
+        "sort": {"optional": "new"}}});
+    let at = |p: &str| read(&l, &settings(), &format!("https://example.com{p}"));
+    for p in [
+        "/repos/me/notes/releases",
+        "/repos/me/notes/releases?page=2&sort=new",
+        "/repos/x/../me/notes/releases?#x",
+        "/users/a-b.c",
+        "/users/%61?sort=new",
+    ] {
+        at(p).unwrap_or_else(|e| panic!("{p}：{e}"));
+    }
+    for p in [
+        "/",
+        "/repos/me/notes",
+        "/repos/me/notes/releases/",
+        "/repos/me/notes/releases/1",
+        "/repos/you/notes/releases",
+        "/repos/me%2Fnotes/releases",
+        "/repos//me/notes/releases",
+        "/users/",
+        "/users/a/b",
+        "/users/..%2Fb",
+        "/users/%252e%252e",
+        "/users/a;b",
+        "/users/%E4%B9%B0",
+        "/users/a?page=10",
+        "/users/a?page=x",
+        "/users/a?page=1&page=2",
+        "/users/a?page=1;x=2",
+        "/users/a?sort=old",
+        "/users/a?q=带出去的",
+        "/users/a?%zz",
+    ] {
+        assert!(at(p).is_err(), "{p}");
+    }
+    // 没有写 query：不能带参数
+    let bare = json!({"paths": ["/x"]});
+    let at = |p: &str| read(&bare, &settings(), &format!("https://example.com{p}"));
+    at("/x").unwrap();
+    at("/x?").unwrap();
+    assert!(at("/x?a=1").is_err() && at("/x?a").is_err());
+    // 设置没有填、填的不能用
+    for repo in ["", "..", "a//b", "../x"] {
+        let s = [("repo".to_string(), repo.to_string())].into();
+        for p in [
+            "/repos/releases",
+            "/repos/x/releases",
+            "/repos/%7Brepo%7D/releases",
+        ] {
+            let e = read(&l, &s, &format!("https://example.com{p}")).unwrap_err();
+            assert!(e.contains("路径"), "{repo:?} {p} {e}");
+        }
+    }
+}
+
+/// 同一个网站有几条时，合得上一条就行，也只靠那一条；没写限定的那条什么都合。别的网站不归它管。
+#[test]
+fn reading_goes_by_the_entry_that_fits() {
+    let m: Manifest = serde_json::from_value(json!({
+        "id": "a", "version": 1, "name": "a", "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"net.get": ["*.example.com", "api.example.com", "other.org"]},
+        "limits": {"net.get:*.example.com": {"paths": ["/a"]}, "net.get:api.example.com": {"paths": ["/b"]}},
+    }))
+    .unwrap();
+    m.validate().unwrap();
+    let items = m.items(&BTreeMap::new());
+    let of = |url: &str| -> Result<Vec<String>, String> {
+        let all = reading(&items, &Url::parse(url).unwrap())?;
+        Ok(all.iter().map(|i| i.of.to_string()).collect())
+    };
+    assert_eq!(
+        of("https://api.example.com/a").unwrap(),
+        ["net.get:*.example.com"]
+    );
+    assert_eq!(
+        of("https://api.example.com./b").unwrap(),
+        ["net.get:api.example.com"]
+    );
+    assert!(of("https://api.example.com/c").is_err());
+    assert!(of("https://www.example.com/b").is_err());
+    assert_eq!(
+        of("https://other.org/x?y=1").unwrap(),
+        ["net.get:other.org"]
+    );
+    assert!(of("https://none.org/x").unwrap().is_empty(), "由权限去拒绝");
+}
+
+#[test]
+fn reading_less_keeps_what_was_agreed() {
+    let of = |v: Value| now_with(PAGE, v, &settings());
+    let page = |max: u32| json!({"p": {"any": "number", "title": "页", "max": max}});
+    let old = of(json!({"paths": ["/a", "/b/*"], "query": page(9)}));
+    for new in [
+        json!({"paths": ["/a", "/b/*"], "query": page(9)}),
+        json!({"paths": ["/b/*"], "query": page(9)}),
+        json!({"paths": ["/b/*", "/a"], "query": page(1)}),
+    ] {
+        assert!(of(new.clone()).within(&old), "{new}");
+    }
+    for new in [
+        json!({"paths": ["/a", "/c"], "query": page(9)}),
+        json!({"paths": ["/*"], "query": page(9)}),
+        json!({"paths": ["/a"], "query": page(10)}),
+        json!({"paths": ["/a"], "query": {}}),
+    ] {
+        assert!(!of(new.clone()).within(&old), "{new}");
+    }
+    let send = now(json!({"title": "x", "method": "POST", "path": "/a"}));
+    assert!(!send.within(&old) && !old.within(&send));
+}
+
+#[test]
+fn what_the_user_reads_about_pages() {
+    let say = |l: Value| {
+        let m = manifest(json!({PAGE: l})).unwrap();
+        told(&m, &settings(), &m.limits[PAGE])
+    };
+    let t = say(
+        json!({"paths": ["/repos/{repo}/releases", "/users/*"], "query": {
+        "page": {"optional": {"any": "number", "title": "第几页", "max": 9}}, "k": "〔任意〕"}}),
+    );
+    assert_eq!(
+        t.lines,
+        [
+            "只能读这些地址：/repos/{repo}/releases、/users/*。每次变的：路径里的 *（最多 100 个字母、数字）、\
+          “第几页”（数字，0 到 9）。其余写死。按你填的：“仓库”（me/notes）。"
+        ]
+    );
+    for x in [
+        "GET /repos/{repo}/releases\nGET /users/*\n",
+        "\"k\": \"〔任意〕\"",
+    ] {
+        assert!(t.full.contains(x), "{}", t.full);
+    }
+    let t = say(json!({"paths": ["/x"]}));
+    assert_eq!(
+        (t.lines, &*t.full),
+        (vec!["只能读这些地址：/x。不能带参数。".to_string()], "")
+    );
+    let t = say(json!({"paths": ["/x"], "query": {"k": "1"}}));
+    assert_eq!(t.lines, ["只能读这些地址：/x。参数全部写死。"]);
+}
+
+#[test]
+fn pages_written_wrong_are_refused() {
+    for (l, why) in [
+        (json!({"paths": []}), "1 到 20"),
+        (json!({"paths": vec!["/x"; 21]}), "1 到 20"),
+        (json!({"paths": ["x"]}), "以 / 开头"),
+        (json!({"paths": ["/x?a=1"]}), "特殊字符"),
+        (json!({"paths": ["/a*"]}), "整整一段"),
+        (json!({"paths": ["/{none}"]}), "不存在的设置"),
+        (json!({"paths": ["/{token}"]}), "密钥"),
+        (json!({"paths": ["/x"], "query": {"a": 1}}), "都是文字"),
+        (
+            json!({"paths": ["/x"], "query": {"a": {"setting": "token"}}}),
+            "密钥",
+        ),
+        (
+            json!({"paths": ["/x"], "query": {"a": "长".repeat(50_000)}}),
+            "50 KB",
+        ),
+        (json!({"paths": ["/x"], "when": "action"}), "when"),
+        (json!({"paths": ["/x"], "ways": []}), "要写 paths"),
+        (json!({}), "要写 paths"),
+        (
+            json!({"ways": [{"title": "x", "method": "POST", "path": "/"}]}),
+            "要写 paths",
+        ),
+    ] {
+        let e = manifest(json!({PAGE: l})).unwrap_err();
+        assert!(e.contains(why), "{l}：{e}");
+    }
+    let e = manifest(json!({"net.send:api.example.com": {"paths": ["/x"]}})).unwrap_err();
+    assert!(e.contains("要写 ways"), "{e}");
 }

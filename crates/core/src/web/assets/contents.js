@@ -13,7 +13,7 @@ export const ERASED = "内容已由你删除";
 
 /** “记录发给模型的完整内容”的开关。`app` 不写是许愿的。 */
 export function recordInput(app, on, hint) {
-  const box = h("input", { type: "checkbox", name: "record-input", checked: on });
+  const box = h("input", { type: "checkbox", name: "record-input", checked: on, needs: "set_record_input" });
   const note = h("span", { class: "hint", role: "status" });
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -45,7 +45,7 @@ function skipped(r) {
 export async function deleteContents(what, title, also) {
   const r = await run("check_delete_contents", { what });
   if (r.records === 0) {
-    await confirm({ title: "没有可以删除的内容", body: [skipped(r) || h("p", {}, "范围里的内容都已经删除了。")], ok: "知道了" });
+    await confirm({ title: "没有可以删除的内容", body: [skipped(r) || h("p", {}, "范围里的内容都已经删除了。")], ok: "知道了", told: true });
     return null;
   }
   const yes = await confirm({
@@ -68,7 +68,7 @@ export async function deleteContents(what, title, also) {
 const DAYS = [[7, "7 天"], [30, "30 天"], [90, "90 天"], [365, "一年"], ["", "永不按时间清理"]];
 const SIZES = [[200, "200 MB"], [1024, "1 GB"], [5120, "5 GB"], [20480, "20 GB"], ["", "不限"]];
 
-const pick = (name, all, now, other) => h("select", { name },
+const pick = (name, all, now, other) => h("select", { name, needs: "set_content_retention" },
   [...all, ...(all.some(([v]) => v === (now ?? "")) ? [] : [[now, other(now)]])]
     .map(([v, t]) => h("option", { value: v, selected: v === (now ?? "") }, t)));
 
@@ -114,7 +114,7 @@ export async function keeping() {
       field("多久以后自动清理", days), field("一共最多占", most), note,
       s.waits_until && s.days !== null && h("p", { class: "hint" },
         "离上次运行隔了很久，也可能是系统时间不对。过期的内容先不清理，等到 ", time(s.waits_until), " 时间还是没有改回去，再照常清理。"),
-      h("div", { class: "buttons" }, action("保存", save)));
+      h("div", { class: "buttons" }, action("保存", save, { needs: "set_content_retention" })));
   }
   await draw();
   return box;
@@ -136,5 +136,5 @@ export async function deleting(ages) {
     if (r) fill(outcome, h("p", {}, `删除了 ${counts(r)}的内容，约 ${size(r.bytes)}。`), skipped(r));
   };
   return [field("谁的", app), field("多久以前的", days),
-    h("div", { class: "buttons" }, action("删除内容…", remove, { class: "danger-outline" })), outcome];
+    h("div", { class: "buttons" }, action("删除内容…", remove, { class: "danger-outline", needs: "delete_contents" })), outcome];
 }

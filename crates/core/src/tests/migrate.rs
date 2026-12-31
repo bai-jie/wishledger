@@ -5,16 +5,22 @@
 //! `TMPDIR=/tmp WISHLEDGER_OLD_DATA=目录 cargo test -p wishledger-core make_old_data -- --ignored`
 
 use super::{
+    devices,
     models::Fake,
-    switches::choose,
+    optional::{self, Say},
+    sends,
+    switches::{change, choose},
     ui::{act, ui_package},
     *,
 };
 use crate::{
     approver::{ASK_USER, Choice},
     command::AppStatus::{Disabled, Enabled, NotEnabledYet},
+    contents::ContentScope,
+    devices::DeviceRights,
     ledger::{FORMAT_VERSION, Store},
     secrets::SecretValue,
+    sends::{Lasts, PerDay},
 };
 
 /// 每样来一点：应用（启用、停用、等着确认新版本、只有界面、别人来做的能力）、运行、撤销、没等到答复的、
@@ -49,6 +55,7 @@ fn lived_in() -> Env {
     let e = Env::with(|o| {
         o.net.test_server = Some(site.addr);
         o.can_answer = true;
+        o.limits.run_time = Duration::from_secs(20);
         o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
     });
     let page = |path: &str, body: &str| {
@@ -231,18 +238,185 @@ fn lived_in() -> Env {
         days: Some(60),
         max_mb: Some(500),
     });
+    since_25(&e);
+    since_26(&e);
     e
 }
 
-/// 用格式 24 时的代码做的那一份，解开在新的临时目录里。
+/// 格式 25 起有的：限定、自动提交的次数、启用前选好的、用到时才要的权限（给了的、不给的）。
+fn since_25(e: &Env) {
+    let key = "net.send:a.example.com";
+    let limits = json!({key: {"per_run": 3, "ways": [{"title": "记一条", "method": "POST", "path": "/hook",
+        "json": {"to": "me", "text": {"any": "text", "title": "内容", "max": 20}}}]}});
+    let m = json!({"triggers": [{"event": "timer", "every": "1h", "actor": "main"}],
+        "permissions": {"net.send": ["a.example.com"]}, "limits": limits});
+    let body = "if ((message as any).source !== 'manual/main') return;
+        return (await net.send({ url: 'http://a.example.com/hook', method: 'POST', json: { to: 'me', text: '有限定的' } })).result;";
+    let allow = |app: &str, most: Option<u32>| {
+        let items = e.permissions(app).items;
+        let seen = items.into_iter().find(|i| i.key == key).unwrap().seen;
+        let mut c = change(app, key, Choice::Allow, seen);
+        if let Command::SetPermission { per_day, .. } = &mut c {
+            *per_day = Some(PerDay { most });
+        }
+        e.run(c);
+    };
+    e.enable(package("limited", 1, m.clone(), &actor(body)));
+    allow("limited", Some(5));
+    assert_eq!(says(&e.trigger("limited")), "sent");
+    e.install(package("chosen", 1, m, &actor(body)));
+    allow("chosen", None);
+    e.enable(optional::app(1, json!({})));
+    assert_eq!(optional::click(e, "list", &[Say::Give]).0, "ok");
+    let (said, asked) = optional::click(e, "post", &[Say::Refuse]);
+    assert!(said.starts_with("denied") && asked == 1, "{said}");
+}
+
+const HOURLY: &str = r#"[{"event": "timer", "every": "1h", "actor": "main"}]"#;
+
+/// 格式 26 起有的：有期限的、只在用户操作时的“允许”，为待启用的版本选的期限，读取网页的限定。
+/// `relay` 替 `asker` 这几个提交：那时“允许”不分是谁请求的，所以不问；编号也不分是谁给的。认得的别的设备。
+fn since_26(e: &Env) {
+    let key = "net.send:a.example.com";
+    let allow = |app: &str, most: Option<u32>, lasts: Lasts, only_action: Option<bool>| {
+        let items = e.permissions(app).items;
+        let seen = items.into_iter().find(|i| i.key == key).unwrap().seen;
+        let mut c = change(app, key, Choice::Allow, seen);
+        if let Command::SetPermission {
+            per_day,
+            lasts: l,
+            only_action: o,
+            ..
+        } = &mut c
+        {
+            (*per_day, *l, *o) = (Some(PerDay { most }), Some(lasts), only_action);
+        }
+        e.run(c);
+    };
+    let hourly: Value = serde_json::from_str(HOURLY).unwrap();
+    let send = "const send = async (text: string, once?: string) => {
+          try { return (await net.send({ url: 'http://a.example.com/hook', method: 'POST', text, ...(once ? { once } : {}) })).result; }
+          catch (e: any) { return e.code; } };
+        const by_hand = (m: Message) => (m as any).source === 'manual/main';";
+    let sends = |more: Value| {
+        let mut m = json!({"triggers": hourly, "permissions": {"net.send": ["a.example.com"]}});
+        (m.as_object_mut().unwrap()).extend(more.as_object().unwrap().clone());
+        m
+    };
+    let main = |body: &str| {
+        format!("{send} export default async function main(message: Message) {{ {body} }}")
+    };
+
+    let provides = json!({"relay.say": {"actor": "main", "description": "替你说一句",
+        "request": {"type": "object"}, "reply": {}}});
+    let body = "const a = message.args as any;
+        if (message.kind === 'request') return await send(a.text, a.own ? '它编的' : a.once);
+        if (by_hand(message)) return await send('自己的');";
+    let m = sends(json!({"provides": provides}));
+    e.enable(package("relay", 1, m, &main(body)));
+    allow("relay", Some(9), Lasts::Month, None);
+    assert_eq!(says(&e.trigger("relay")), "sent");
+    let m = json!({"triggers": hourly, "permissions": {"relay.say": true}});
+    let body = |all: Value| {
+        format!(
+            "const out: string[] = [];
+            for (const a of {all}) out.push(String(await request('relay.say@1', a)));
+            return out.join(' ');"
+        )
+    };
+    let said = body(
+        json!([{"text": "转交的"}, {"text": "有编号的", "once": "n1"},
+        {"text": "另一件", "own": true}]),
+    );
+    let said = main(&format!("if (!by_hand(message)) return; {said}"));
+    e.enable(package("asker", 1, m.clone(), &said));
+    assert_eq!(says(&e.trigger("asker")), "sent sent sent");
+    // 删了内容，查不出编号是谁给的
+    let one = body(json!([{"text": "删掉的", "once": "w1"}]));
+    let said = main(&format!("if (!by_hand(message)) return; {one}"));
+    e.enable(package("wiped", 1, m.clone(), &said));
+    let d = e.trigger("wiped");
+    assert_eq!(says(&d), "sent");
+    e.run(Command::DeleteContents {
+        what: ContentScope::Run(d.entry.run_id.unwrap()),
+    });
+    // 隔着一个应用，编号原样转交
+    let provides = json!({"mid.say": {"actor": "main", "description": "转交一句",
+        "request": {"type": "object"}, "reply": {}}});
+    let through = json!({"provides": provides, "permissions": {"relay.say": true}});
+    let said = main(
+        "if (message.kind === 'request') return await request('relay.say@1', message.args as any);",
+    );
+    e.enable(package("mid", 1, through, &said));
+    let far = json!({"triggers": hourly, "permissions": {"mid.say": true}});
+    let said = main(
+        "if (by_hand(message)) return await request('mid.say@1', { text: '隔了一层', once: 'f1' });",
+    );
+    e.enable(package("far", 1, far, &said));
+    assert_eq!(says(&e.trigger("far")), "sent");
+    // 预演好了，还没有确认
+    let said = main(&body(
+        json!([{"text": "转交的"}, {"text": "有编号的", "once": "n2"}]),
+    ));
+    e.install(package("planned", 1, m, &said));
+    e.confirm_permissions("planned");
+    assert_eq!(e.preview("planned").items.len(), 2);
+
+    let view =
+        "export async function view(): Promise<View> { return { type: 'text', text: '有' }; }
+        export async function act() { return await send('点的'); }";
+    let body = main("if (by_hand(message)) return await send('自己的');");
+    let m = sends(json!({"ui": {"actor": "main"}}));
+    e.enable(package("clicked", 1, m, &format!("{body} {view}")));
+    allow("clicked", None, Lasts::Always, Some(true));
+    e.install(package("later", 1, sends(json!({})), &body));
+    allow("later", None, Lasts::Week, None);
+
+    let m = json!({"triggers": hourly, "permissions": {"net.get": ["a.example.com"]},
+        "limits": {"net.get:a.example.com": {"paths": ["/page"]}}});
+    let body = "if (!by_hand(message)) return; const out: string[] = [];
+        for (const p of ['/page', '/hook']) try { out.push(String((await net.get({ url: `http://a.example.com${p}` })).status)); }
+          catch (e: any) { out.push(e.code); }
+        return out.join(' ');";
+    e.enable(package("reader", 1, m, &main(body)));
+    assert_eq!(says(&e.trigger("reader")), "200 invalid_args");
+
+    // 认得的设备，和从它来的一个用户命令
+    let phone = devices::new(devices::PHONE, "我的手机", DeviceRights::Operate);
+    e.sys().core().add_device(phone).unwrap();
+    let c = Command::Trigger {
+        app: "reader".into(),
+    };
+    e.sys().execute_from(&devices::PHONE, c).unwrap();
+}
+
+/// 能升的最旧的那一份。
 pub fn old_data() -> tempfile::TempDir {
+    made_by(24)
+}
+
+/// 用这一格式时的代码做的那一份，解开在新的临时目录里。
+fn made_by(format: u32) -> tempfile::TempDir {
+    let (z, secrets): (&[u8], &str) = match format {
+        24 => (
+            include_bytes!("migrate/format-24/ledger.db.z"),
+            include_str!("migrate/format-24/secrets.json"),
+        ),
+        25 => (
+            include_bytes!("migrate/format-25/ledger.db.z"),
+            include_str!("migrate/format-25/secrets.json"),
+        ),
+        26 => (
+            include_bytes!("migrate/format-26/ledger.db.z"),
+            include_str!("migrate/format-26/secrets.json"),
+        ),
+        _ => panic!("没有这一份"),
+    };
     let root = tempfile::tempdir().unwrap();
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();
-    let z = include_bytes!("migrate/format-24/ledger.db.z");
     let all = miniz_oxide::inflate::decompress_to_vec_zlib(z).unwrap();
     fs::write(data.join("ledger.db"), all).unwrap();
-    let secrets = include_str!("migrate/format-24/secrets.json");
     fs::write(data.join("secrets.json"), secrets).unwrap();
     fs::write(data.join("lock"), "").unwrap();
     root
@@ -320,31 +494,83 @@ fn storage(e: &Env) -> Option<crate::migrate::backup::UpgradeBackup> {
     }
 }
 
-/// 升级后应该有的：多几张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
-fn upgraded(before: &BTreeMap<String, Vec<String>>) -> BTreeMap<String, Vec<String>> {
-    let mut after = before.clone();
+/// 从 24 升上来应该有的：多几张空表，只少一份还没确认、要往网站提交的计划，它要重新预演。
+fn upgraded(before: &Dump) -> Dump {
+    let mut after = from_25(before);
     let plans = after.get_mut("plans").unwrap();
     let all = plans.len();
     plans.retain(|p| !p.contains("'ready'"));
     assert_eq!(plans.len(), all - 1);
-    for new in [
-        "run_sends",
-        "optional",
-        "muted_updates",
-        "mail_accounts",
-        "mail_watches",
-    ] {
+    for new in ["run_sends", "optional", "muted_updates"] {
         after.insert(new.into(), vec![]);
     }
     after
 }
 
+/// 从 25 升上来应该有的：多几张空表；自动提交过的以前不分是谁请求的，都算应用自己的。
+fn from_25(before: &Dump) -> Dump {
+    let mut after = before.clone();
+    for t in OF_DEVICES
+        .into_iter()
+        .chain(["mail_accounts", "mail_watches"])
+    {
+        after.insert(t.into(), vec![]);
+    }
+    let sent = after.get_mut("auto_sends").unwrap();
+    assert!(!sent.is_empty());
+    sent.iter_mut().for_each(|r| r.push_str("|'[]'"));
+    after
+}
+
+/// 格式 26 陆续多的几张表，只多表不加格式号：先做的那份数据里没有后来的几张。
+const OF_DEVICES: [&str; 5] = [
+    "devices",
+    "device_commands",
+    "device_links",
+    "device_helps",
+    "relay_days",
+];
+
+/// 从 26 升上来应该有的：别的应用给的编号，连同给它的应用一起认；替别的应用提交、写了编号、
+/// 还没确认的计划要重新预演。应用自己编的，和删了内容、查不出是谁给的，都不变。
+fn from_26(before: &Dump) -> Dump {
+    let mut after = from_25(before);
+    for t in OF_DEVICES {
+        if let Some(rows) = before.get(t) {
+            assert_eq!(rows.len(), 1, "{t}");
+            after.insert(t.into(), rows.clone());
+        }
+    }
+    assert!(before.contains_key("device_commands"));
+    let plans = after.get_mut("plans").unwrap();
+    let all = plans.len();
+    plans.retain(|p| !p.contains("'ready'") || !p.contains("relay.say@1"));
+    assert_eq!(plans.len(), all - 1);
+    let sends = after.get_mut("sends").unwrap();
+    let hash = crate::review::hash;
+    for (n, by) in [("n1", "asker"), ("f1", "far")] {
+        let old = hash(&json!(["POST", "http://a.example.com/hook", n]));
+        let row = sends.iter_mut().find(|r| r.contains(&old)).unwrap();
+        *row = row.replace(&old, &hash(&json!([old, by])));
+    }
+    sends.sort();
+    after
+}
+
 #[test]
 fn nothing_is_lost() {
-    let root = old_data();
+    nothing_is_lost_from(24, upgraded);
+    nothing_is_lost_from(25, from_25);
+    nothing_is_lost_from(26, from_26);
+}
+
+type Dump = BTreeMap<String, Vec<String>>;
+
+fn nothing_is_lost_from(from: u32, upgraded: fn(&Dump) -> Dump) {
+    let root = made_by(from);
     let before = dump(&ledger(&root));
     let after = upgraded(&before);
-    assert_eq!(version(&ledger(&root)), 24);
+    assert_eq!(version(&ledger(&root)), from);
     let told = AtomicUsize::new(0);
     let tell = || {
         told.fetch_add(1, Ordering::SeqCst);
@@ -365,11 +591,11 @@ fn nothing_is_lost() {
     c.execute("DELETE FROM records", []).unwrap_err();
 
     // 备份是完整的一份，只有自己能读；换回去就和升级前一样
-    let copy = backups(&root).join("ledger-24.db");
+    let copy = backups(&root).join(format!("ledger-{from}.db"));
     assert_eq!((mode(&backups(&root)), mode(&copy)), (0o700, 0o600));
     assert_eq!(fs::read_dir(backups(&root)).unwrap().count(), 1);
-    assert_eq!((version(&copy), dump(&copy)), (24, before.clone()));
-    let again = old_data();
+    assert_eq!((version(&copy), dump(&copy)), (from, before.clone()));
+    let again = made_by(from);
     fs::copy(&copy, ledger(&again)).unwrap();
     upgrade(&again).unwrap();
     assert_eq!(dump(&ledger(&again)), after);
@@ -421,7 +647,7 @@ fn everything_works_afterwards() {
         panic!()
     };
     assert_eq!(rules.len(), 5);
-    let sends = rules.iter().filter(|r| r.per_day.is_some());
+    let sends = (rules.iter().map(|r| &r.rule)).filter(|r| r.terms.is_some());
     let sends: Vec<_> = sends
         .map(|r| (r.spec.app.as_deref().unwrap(), &r.spec.domains[..]))
         .collect();
@@ -471,6 +697,87 @@ fn everything_works_afterwards() {
     // 没有写限定的应用、那时选的“以后都允许”照旧，不问就能提交
     let d = e.trigger("poster");
     assert!(says(&d).starts_with("sent already_sent "), "{}", says(&d));
+}
+
+/// 格式 25 起有的都照旧：限定、次数、启用前选好的、用到时才要的权限给了的和不给的。那时没有期限，就是一直。
+#[test]
+fn what_was_agreed_since_25_still_holds() {
+    let root = made_by(25);
+    let site = site();
+    (site.pages.lock().unwrap()).insert("/hook".into(), html("收到了"));
+    let e = open(&root, |o| {
+        o.net.test_server = Some(site.addr);
+        can_answer(o);
+    });
+    let look = |app: &str| {
+        let i = e.permissions(app).items;
+        let i = i.into_iter().find(|i| i.key == "net.send:a.example.com");
+        let i = i.unwrap();
+        let a = i.auto.unwrap();
+        assert_eq!(
+            (a.terms.until, a.terms.when, a.expired),
+            (None, None, false)
+        );
+        (i.choice, a.terms.per_day.most)
+    };
+    e.days_pass(40);
+    assert_eq!(look("limited"), (Choice::Allow, Some(5)));
+    assert_eq!(look("chosen"), (Choice::Allow, None));
+    assert_eq!(says(&e.trigger("limited")), "sent");
+    e.finish_pending("chosen");
+    assert_eq!(look("chosen"), (Choice::Allow, None));
+    assert_eq!(says(&e.trigger("chosen")), "sent");
+    assert_eq!(optional::click(&e, "list", &[]), optional::got("ok", 0));
+    let (said, asked) = optional::click(&e, "post", &[]);
+    assert!(said.starts_with("denied") && asked == 0, "{said}");
+    assert!(e.records(RecordType::Unreadable).is_empty());
+}
+
+/// 格式 26 起有的都照旧：期限、只在用户操作时、启用前选好的、读取网页的限定、认得的设备。
+/// 替别的应用提交的，那时跟着应用自己的“允许”不问，现在要问；它们给过编号的认得出来，不再发。
+#[test]
+fn what_was_agreed_since_26_still_holds() {
+    let root = made_by(26);
+    let site = site();
+    for path in ["/hook", "/page"] {
+        (site.pages.lock().unwrap()).insert(path.into(), html("收到了"));
+    }
+    let e = open(&root, |o| {
+        o.net.test_server = Some(site.addr);
+        can_answer(o);
+    });
+    let look = |app: &str| {
+        let i = e.permissions(app).items;
+        let mut i = i.into_iter();
+        let i = i.find(|i| i.key == "net.send:a.example.com").unwrap();
+        assert!(i.through.is_empty());
+        let t = i.auto.unwrap().terms;
+        (
+            i.choice,
+            t.per_day.most,
+            t.until.is_some(),
+            t.when.is_some(),
+        )
+    };
+    assert_eq!(look("relay"), (Choice::Allow, Some(9), true, false));
+    assert_eq!(look("clicked"), (Choice::Allow, None, false, true));
+    assert_eq!(look("later"), (Choice::Allow, None, true, false));
+    let go = |app: &str| {
+        let (d, asked) = sends::run_and_answer(&e, app, false);
+        (says(&d).to_string(), asked.len())
+    };
+    let said = |s: &str, asked| (s.to_string(), asked);
+    assert_eq!(go("relay"), said("sent", 0));
+    assert_eq!(go("asker"), said("denied already_sent already_sent", 1));
+    assert_eq!(go("far"), said("already_sent", 0));
+    assert_eq!(go("wiped"), said("denied", 1), "查不出是谁给的，先问");
+    assert_eq!(go("reader"), said("200 invalid_args", 0));
+    assert_eq!(e.app("planned").next_step, Some(NextStep::Preview));
+    assert_eq!(e.preview("planned").items.len(), 2);
+    let known = e.sys().core().devices().unwrap();
+    let known: Vec<_> = known.iter().map(|d| (&*d.name, d.rights)).collect();
+    assert_eq!(known, [("我的手机", DeviceRights::Operate)]);
+    assert!(e.records(RecordType::Unreadable).is_empty());
 }
 
 /// 升级前提交过的，重新运行时认得出来：成功的不再发，不知道的先问；写没写 `once` 都一样。

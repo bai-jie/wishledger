@@ -5,13 +5,13 @@ use std::{fmt::Write, io::IsTerminal};
 use wishledger_core::{
     Command, Response,
     agent::AGENT,
-    approver::{Choice, Outcome},
+    approver::{Choice, Outcome, Requester},
     auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat},
     contract::{Contract, ContractField},
     manifest::PermissionItem,
     optional::{OptionalChoice, OptionalNow},
-    sends::PerDay,
-    switches::PermissionEntry,
+    sends::{Always, Lasts, PerDay, Terms},
+    switches::{PermissionEntry, Through},
 };
 
 use crate::{
@@ -61,19 +61,75 @@ pub fn refuse(s: &str) -> Result<bool, String> {
     }
 }
 
-pub fn per_day(s: &str) -> Result<PerDay, String> {
-    let most = match s {
-        "unlimited" => None,
-        n => Some(
-            n.parse()
-                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）"))?,
-        ),
-    };
-    Ok(PerDay { most })
+/// 往网站提交的选 allow 时，自动提交到什么程度。没写的照现在的。
+#[derive(clap::Args)]
+pub struct AutoArgs {
+    /// 往网站提交的选 allow 时：24 小时内最多自动提交几次，或 unlimited（不限）；到了就先问你。默认 20
+    #[arg(long, requires = "set", value_name = "次数|unlimited")]
+    per_day: Option<String>,
+    /// 往网站提交的选 allow 时：自动提交多久，从现在算起；到期就回到每次问你。默认 always（一直）
+    #[arg(long, requires = "set", value_name = "always|day|week|month")]
+    lasts: Option<String>,
+    /// 往网站提交的选 allow 时：action 只在你操作它时直接提交，它自己运行时先问你；any 都直接提交。默认 any
+    #[arg(long, requires = "set", value_name = "any|action")]
+    when: Option<String>,
+    /// 只改别的应用请求它时直接提交的那一条，写请求方：ask 是收回，allow 是改次数、期限
+    #[arg(long = "for", requires = "set", value_name = "请求方")]
+    by: Option<String>,
 }
 
-/// 自动提交的上限。
-pub fn limit(n: &PerDay) -> String {
+impl AutoArgs {
+    fn per_day(&self) -> Result<Option<PerDay>, String> {
+        let one = |s: &String| match s.as_str() {
+            "unlimited" => Ok(PerDay { most: None }),
+            n => (n.parse().map(|n| PerDay { most: Some(n) }))
+                .map_err(|_| format!("{s:?} 要写成一个数，或 unlimited（不限）")),
+        };
+        self.per_day.as_ref().map(one).transpose()
+    }
+
+    fn lasts(&self) -> Result<Option<Lasts>, String> {
+        let one = |s: &String| {
+            Ok(match s.as_str() {
+                "always" => Lasts::Always,
+                "day" => Lasts::Day,
+                "week" => Lasts::Week,
+                "month" => Lasts::Month,
+                _ => {
+                    return Err(format!(
+                        "{s:?} 要写成 always（一直）、day（一天）、week（一周）或 month（一个月）"
+                    ));
+                }
+            })
+        };
+        self.lasts.as_ref().map(one).transpose()
+    }
+
+    fn only_action(&self) -> Result<Option<bool>, String> {
+        let one = |s: &String| match s.as_str() {
+            "any" => Ok(false),
+            "action" => Ok(true),
+            _ => Err(format!("{s:?} 要写成 any 或 action（只在你操作它时）")),
+        };
+        self.when.as_ref().map(one).transpose()
+    }
+}
+
+/// 自动提交到什么程度。
+pub fn terms(t: &Terms) -> String {
+    let mut out = times(&t.per_day);
+    if let Some(until) = t.until {
+        let _ = write!(out, "；到 {} 为止", show::time(until));
+    }
+    if t.when.is_some() {
+        out += ONLY_ACTION;
+    }
+    out
+}
+
+const ONLY_ACTION: &str = "；只在你操作它时直接提交，它自己运行时先问你";
+
+fn times(n: &PerDay) -> String {
     match n.most {
         Some(n) => format!("24 小时内最多自动提交 {n} 次，到了就先问你"),
         None => "自动提交不限次数".into(),
@@ -97,18 +153,139 @@ pub fn of_app(app: &str) -> String {
     }
 }
 
+/// 命令行里怎样写由谁请求：`应用/能力`，几层的用逗号隔开。
+fn chain(by: &[Requester]) -> String {
+    let one = |r: &Requester| match r {
+        Requester::App { id, capability } => format!("{id}/{capability}"),
+        Requester::Unknown => "?".into(),
+    };
+    by.iter().map(one).collect::<Vec<_>>().join(",")
+}
+
+/// `--for` 写的是哪一条。只有一条是这几个应用的，可以不写能力。
+fn asked_for<'a>(all: &[&'a Through], who: &str) -> Result<&'a Through, String> {
+    let apps = |t: &Through| {
+        let all = chain(&t.by);
+        let ids = all.split(',').filter_map(|x| x.split('/').next());
+        ids.collect::<Vec<_>>().join(",")
+    };
+    if let Some(t) = all.iter().find(|t| chain(&t.by) == who) {
+        return Ok(t);
+    }
+    let found: Vec<_> = all.iter().filter(|t| apps(t) == who).collect();
+    match found[..] {
+        [t] => Ok(t),
+        [] => Err(format!("没有允许过 {who:?} 请求它时直接提交")),
+        _ => {
+            let all: Vec<_> = found.iter().map(|t| chain(&t.by)).collect();
+            Err(format!("有几条，要连能力一起写：{}", all.join("、")))
+        }
+    }
+}
+
+/// `--for`：别的应用请求它时直接提交的那一条。
+fn set_through(
+    c: &Client,
+    app: String,
+    of: PermissionItem,
+    to: Choice,
+    auto: &AutoArgs,
+    who: &str,
+) -> Result<Command, String> {
+    let Response::Permissions(r) = c.run(Command::Permissions {
+        app: app.clone(),
+        active: true,
+    })?
+    else {
+        return Err(UNEXPECTED.into());
+    };
+    let all: Vec<_> = (r.items.iter().filter(|e| e.of == of))
+        .flat_map(|e| &e.through)
+        .collect();
+    let t = asked_for(&all, who)?;
+    if auto.when.is_some() {
+        return Err("--when 只管它自己要提交的，不能和 --for 一起写".into());
+    }
+    Ok(Command::SetThrough {
+        app,
+        of,
+        by: t.by.clone(),
+        to: match to {
+            Choice::Ask => None,
+            Choice::Allow => Some(Always {
+                most: auto.per_day()?.unwrap_or(t.auto.terms.per_day).most,
+                lasts: auto.lasts()?,
+                only_action: None,
+            }),
+            Choice::Deny => {
+                return Err(
+                    "和 --for 一起只能写 ask（收回）或 allow（改次数、期限）；谁请求都不让它提交，就去掉 --for"
+                        .into(),
+                );
+            }
+        },
+    })
+}
+
+/// 只管由谁请求出来的；应用自己要提交的为空。
+fn requested(by: &[Requester], names: &[String]) -> String {
+    let who: Vec<_> = (names.iter().zip(by))
+        .map(|(name, r)| match r {
+            Requester::App { id, .. } => show::named(name, id),
+            Requester::Unknown => esc(name),
+        })
+        .collect();
+    match who.is_empty() {
+        true => String::new(),
+        false => format!("{} 请求时，", who.join(" 经 ")),
+    }
+}
+
+/// 别的应用请求它时直接提交的，和怎样收回。
+fn through(t: &Through) -> String {
+    let mut out = format!(
+        "{}{} 直接提交到 {}：{}；已经 {} 次",
+        requested(&t.by, &t.who),
+        show::named(&t.name, &t.app),
+        esc(&t.sites.join("、")),
+        terms(&t.auto.terms),
+        t.auto.used
+    );
+    if let Some(why) = &t.ended {
+        let _ = write!(out, "\n        现在不算数了：{}", esc(why));
+    }
+    let _ = write!(out, "\n        收回：{}", take_back(&t.app, &t.of, &t.by));
+    out
+}
+
+fn take_back(app: &str, of: &PermissionItem, by: &[Requester]) -> String {
+    let by = match by.is_empty() {
+        true => String::new(),
+        false => format!(" --for {}", quoted(&chain(by))),
+    };
+    format!(
+        "wishledger permissions {} --set {} ask{by}",
+        esc(app),
+        quoted(&of.to_string())
+    )
+}
+
 /// 要直接执行的命令；用户没有同意就返回 None。
 pub fn set(
     c: &Client,
     app: String,
     key: &str,
     to: &str,
-    per_day: Option<PerDay>,
+    auto: &AutoArgs,
     yes: bool,
     json: bool,
 ) -> Result<Option<Command>, String> {
     let to = choice(to)?;
+    let (per_day, lasts, only_action) = (auto.per_day()?, auto.lasts()?, auto.only_action()?);
     let of = PermissionItem::from(key);
+    if let Some(who) = &auto.by {
+        return set_through(c, app, of, to, auto, who).map(Some);
+    }
     let mut entry: Option<PermissionEntry> = None;
     // 待启用的版本里没有的，可能在正在用的版本里
     for active in [false, true] {
@@ -132,6 +309,8 @@ pub fn set(
         choice: to,
         seen: entry.as_ref().and_then(|e| e.seen.clone()),
         per_day,
+        lasts,
+        only_action,
         active: false,
     };
     let Some(e) = entry else {
@@ -151,7 +330,8 @@ pub fn set(
         }
         return Ok(Some(command));
     }
-    if e.choice == Choice::Allow && per_day.is_none() || yes {
+    let same = per_day.is_none() && lasts.is_none() && only_action.is_none();
+    if e.choice == Choice::Allow && same || yes {
         return Ok(Some(command));
     }
     // 本来就不是“允许”的，谈不上放回
@@ -165,8 +345,22 @@ pub fn set(
         e.choice.title()
     );
     if let Some(a) = &e.auto {
-        let n = per_day.unwrap_or(a.per_day);
-        let _ = write!(text, "\n{}。", limit(&n));
+        let n = per_day.unwrap_or(a.terms.per_day);
+        let _ = write!(text, "\n{}", times(&n));
+        let still = a.terms.until.filter(|_| !a.expired);
+        match (lasts, still) {
+            (Some(Lasts::Day), _) => text += "；从现在起一天，之后每次问你",
+            (Some(Lasts::Week), _) => text += "；从现在起一周，之后每次问你",
+            (Some(Lasts::Month), _) => text += "；从现在起 30 天，之后每次问你",
+            (None, Some(t)) => {
+                let _ = write!(text, "；到 {} 为止", show::time(t));
+            }
+            _ => {}
+        }
+        if only_action.unwrap_or(a.terms.when.is_some()) {
+            text += ONLY_ACTION;
+        }
+        text += "。";
         if n.most.is_none() {
             let _ = write!(
                 text,
@@ -184,7 +378,7 @@ pub fn set(
         for o in &e.opens {
             let _ = write!(text, "\n  - {}", esc(o));
         }
-        text += &whole(&e.send_full);
+        text += &whole(&e.allows_full);
     }
     let text = clean(&text);
     if json || !std::io::stdin().is_terminal() {
@@ -205,13 +399,13 @@ pub fn name(e: &PermissionEntry) -> String {
     format!("{}{scope}", esc(&e.title))
 }
 
-/// 往网站提交的全文：写死的内容都在里面。
+/// 限定的全文：写死的内容都在里面。
 pub fn whole(full: &str) -> String {
     match full.is_empty() {
         true => String::new(),
         false => {
             let lines = full.lines().map(|l| format!("\n    {}", esc(l)));
-            format!("\n能提交的全文：{}", lines.collect::<String>())
+            format!("\n限定的全文：{}", lines.collect::<String>())
         }
     }
 }
@@ -240,7 +434,7 @@ pub fn optional(app: &str, all: &[OptionalNow], entries: &[PermissionEntry]) -> 
         let _ = writeln!(out, "      {alone}");
         for e in entries.iter().filter(|e| g.items.contains(&e.key)) {
             let _ = writeln!(out, "      {}", name(e));
-            for s in &e.can_send {
+            for s in &e.allows {
                 let _ = writeln!(out, "        {}", esc(s));
             }
         }
@@ -275,10 +469,17 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
             ""
         };
         let _ = writeln!(out, "  - [{}] {}{added}", e.choice.title(), name(e));
-        if let (Some(a), Choice::Allow) = (&e.auto, e.choice) {
-            let _ = writeln!(out, "      {}；已经 {} 次", limit(&a.per_day), a.used);
+        match (&e.auto, e.auto.as_ref().and_then(|a| a.terms.until)) {
+            (Some(a), _) if e.choice == Choice::Allow => {
+                let _ = writeln!(out, "      {}；已经 {} 次", terms(&a.terms), a.used);
+            }
+            (Some(a), Some(t)) if a.expired => {
+                let t = show::time(t);
+                let _ = writeln!(out, "      你允许它自动提交到 {t}，已到期，现在每次问你");
+            }
+            _ => {}
         }
-        for s in &e.can_send {
+        for s in &e.allows {
             let _ = writeln!(out, "      {}", esc(s));
         }
         if before != e.of.permission {
@@ -301,6 +502,9 @@ pub fn entries(app: &str, all: &[PermissionEntry]) -> String {
         }
         for s in &e.stricter {
             let _ = writeln!(out, "      {}", esc(&s.text));
+        }
+        for t in &e.through {
+            let _ = writeln!(out, "      {}", through(t));
         }
         match &e.fixed {
             Some(why) => {
@@ -442,22 +646,25 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
         AutoWhat::Send {
             app,
             name,
-            key,
+            of,
             site,
             auto,
             can_send,
+            by,
+            who,
             ..
         } => (
             format!(
-                "{} 往 {} 提交内容，{}{}",
+                "{}{} 往 {} 提交内容，{}{}",
+                requested(by, who),
                 show::named(name, app),
                 esc(site),
-                limit(&auto.per_day),
+                terms(&auto.terms),
                 (can_send.iter())
                     .map(|s| format!("\n    {}", esc(s)))
                     .collect::<String>()
             ),
-            format!("wishledger permissions {app} --set {} ask", quoted(key)),
+            take_back(app, of, by),
         ),
         AutoWhat::Permission {
             key,
@@ -552,5 +759,64 @@ pub fn auto(a: &AutoAllowed) -> String {
     match lists.iter().all(|x| x.is_empty()) && a.apps.is_empty() {
         true => "没有不问你就会做的".into(),
         false => out,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wishledger_core::switches::AutoSends;
+
+    fn through(by: &[(&str, &str)]) -> Through {
+        let one = |(id, capability): &(&str, &str)| Requester::App {
+            id: (*id).into(),
+            capability: (*capability).into(),
+        };
+        Through {
+            app: "relay".into(),
+            name: "代发".into(),
+            of: "net.send:a.example.com".into(),
+            by: by.iter().map(one).collect(),
+            who: by.iter().map(|(id, _)| format!("应用{id}")).collect(),
+            sites: vec!["a.example.com".into()],
+            ended: None,
+            auto: AutoSends {
+                terms: Terms::default(),
+                expired: false,
+                alone: false,
+                can_limit: false,
+                used: 3,
+                notice: 5000,
+            },
+        }
+    }
+
+    #[test]
+    fn whose_requests_can_be_written_short_when_it_is_clear() {
+        let all = [
+            through(&[("live", "message.send@1")]),
+            through(&[("far", "mid.say@1"), ("mid", "message.send@1")]),
+            through(&[("two", "a.b@1")]),
+            through(&[("two", "a.c@1")]),
+        ];
+        let all: Vec<_> = all.iter().collect();
+        let find = |who: &str| asked_for(&all, who).map(|t| chain(&t.by));
+        for t in &all {
+            assert_eq!(find(&chain(&t.by)), Ok(chain(&t.by)), "写全的总能找到");
+        }
+        assert_eq!(find("live"), Ok("live/message.send@1".into()));
+        let far = "far/mid.say@1,mid/message.send@1";
+        assert_eq!(find("far,mid"), Ok(far.into()));
+        let x = find("two").unwrap_err();
+        assert!(x.contains("two/a.b@1、two/a.c@1"), "{x}");
+        for who in ["mid", "far", "live/a.b@1", "", "nobody"] {
+            assert!(find(who).unwrap_err().contains("没有允许过"), "{who}");
+        }
+        // 列出来的命令照抄就是那一条
+        let text = super::through(all[1]);
+        assert!(text.contains("请求时，"), "{text}");
+        let command =
+            format!("wishledger permissions relay --set net.send:a.example.com ask --for '{far}'");
+        assert!(text.contains(&command), "{text}");
     }
 }

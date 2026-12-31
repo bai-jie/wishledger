@@ -8,16 +8,18 @@ use std::{
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use url::Url;
 
 use crate::{
     builtin::net::send::beyond_limits,
     capability::{
-        self, MAIL_ATTACHMENT, MAIL_LIST, MAIL_READ, MAIL_RECEIVED, check_schema, event_problem,
-        format_problems, to_value,
+        self, MAIL_ATTACHMENT, MAIL_LIST, MAIL_READ, MAIL_RECEIVED, NetGetArgs, check_schema,
+        event_problem, format_problems, to_value,
     },
     contract_file::{ContractExample, ContractFile},
     core::Limits,
     helper::Helper,
+    limits::{self, LimitSpec},
     manifest::{Example, ExampleRequest, Package, SettingKind},
     optional, picking,
     runs::Context,
@@ -134,7 +136,7 @@ pub fn run_examples(
         let time = walker.time_left();
         if time.is_some() && !e.steps.is_empty() {
             let bad: Vec<_> = (e.steps.iter())
-                .flat_map(|s| bad_formats(package, e, &s.requests))
+                .flat_map(|s| bad_formats(package, e, &s.requests, true))
                 .chain(too_many(package, e.steps.iter().map(|s| &s.requests)))
                 .collect();
             match bad.is_empty() {
@@ -228,18 +230,30 @@ fn wrong_reply(c: &ContractFile, same: Option<&ContractExample>, reply: &Value) 
     })
 }
 
-/// 请求和回复里不符合格式的地方。
-fn bad_formats(package: &Package, e: &Example, requests: &[ExampleRequest]) -> Vec<String> {
-    let mut settings = package.manifest.default_settings();
+/// 请求和回复里不符合格式的地方。`tapped`：在界面上操作的一步。
+fn bad_formats(
+    package: &Package,
+    e: &Example,
+    requests: &[ExampleRequest],
+    tapped: bool,
+) -> Vec<String> {
+    let m = &package.manifest;
+    let mut settings = m.default_settings();
     settings.extend(e.settings.clone());
     // 超出限定的真运行时会被拒绝
-    let beyond = (requests.iter())
-        .filter(|r| r.capability == capability::SEND)
-        .filter_map(|r| {
-            let a = capability::parse(&r.args).ok()?;
-            let why = beyond_limits(&package.manifest, &settings, &a)?;
-            Some(format!("net.send：{why}"))
-        });
+    let beyond = requests.iter().filter_map(|r| {
+        let why = match r.capability.as_str() {
+            capability::SEND => {
+                beyond_limits(m, &settings, &capability::parse(&r.args).ok()?, tapped)?
+            }
+            capability::GET => {
+                let a: NetGetArgs = capability::parse(&r.args).ok()?;
+                limits::reading(&m.items(&settings), &Url::parse(&a.url).ok()?).err()?
+            }
+            _ => return None,
+        };
+        Some(format!("{}：{why}", r.capability))
+    });
     requests
         .iter()
         .flat_map(|r| {
@@ -265,12 +279,12 @@ fn too_many<'a>(
     package: &Package,
     runs: impl Iterator<Item = &'a Vec<ExampleRequest>>,
 ) -> Option<String> {
-    let mut all = package.manifest.limits.values();
+    let mut all = (package.manifest.limits.values()).filter(|l| matches!(l, LimitSpec::Send(_)));
     // 只有一条时才说得准算在哪一条上
     let (Some(l), None) = (all.next(), all.next()) else {
         return None;
     };
-    let most = l.per_run?;
+    let most = l.per_run()?;
     // 以前提交过的不再提交，不算
     let again =
         |r: &ExampleRequest| matches!(&r.reply, Reply::Ok(v) if v["result"] == "already_sent");
@@ -314,7 +328,7 @@ fn run_example(
         return (vec![format!("例子里的 message：{p}")], None);
     }
     // 格式不对时先不跑：一次说全，也免得引出一串“多出的请求”
-    let mut bad = bad_formats(package, e, &e.requests);
+    let mut bad = bad_formats(package, e, &e.requests, false);
     bad.extend(too_many(package, std::iter::once(&e.requests)));
     // 这里是它自己运行，或别的应用请求它；用户点出来的写在 steps 里
     bad.extend((e.requests.iter()).find_map(|r| {

@@ -11,15 +11,18 @@ use crate::{
     asking::PendingApproval,
     auto_allowed::{AgreedHow, AutoWhat, Really},
     secrets::SecretValue,
-    sends::PerDay,
+    sends::{Always, PerDay},
     switches::AutoSends,
     timeline::{Operation, TimelineEntry},
 };
 
 mod addresses;
+mod handed;
 mod limits;
+pub(super) mod others;
+mod terms;
 
-const KEY: &str = "net.send:a.example.com";
+pub(super) const KEY: &str = "net.send:a.example.com";
 
 fn online(s: &Site, f: impl FnOnce(&mut SystemOptions)) -> Env {
     Env::with(|o| {
@@ -69,7 +72,7 @@ fn sent(d: &RunDetail) -> Vec<&Operation> {
 }
 
 /// 触发，对每个待批准的照 `allow` 答复。
-fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
+pub(super) fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
     std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger(app));
         let mut seen: Vec<PendingApproval> = vec![];
@@ -203,8 +206,10 @@ fn only_the_user_can_agree() {
     let Response::Rules(all) = e.run(Command::Rules {}) else {
         panic!()
     };
-    let llm = all.iter().find(|r| r.spec.outcome == ask(ASK_LLM)).unwrap();
-    e.run(Command::RemoveRule { id: llm.id });
+    let llm = (all.iter().map(|r| &r.rule)).find(|r| r.spec.outcome == ask(ASK_LLM));
+    e.run(Command::RemoveRule {
+        id: llm.unwrap().id,
+    });
 
     // 只有这时不再问
     let (d, asked) = run_and_answer(&e, "post", true);
@@ -256,6 +261,8 @@ fn allowing_is_for_the_sites_that_were_seen() {
         choice: Choice::Allow,
         seen: None,
         per_day: None,
+        lasts: None,
+        only_action: None,
         active: false,
     };
     assert_eq!(e.fail(blind).code, CommandErrorCode::Stale);
@@ -520,6 +527,87 @@ fn a_refusal_can_be_tried_again() {
     }
 }
 
+/// 服务回了 200，正文里说没有收下：编号不占用。没说的、看不懂的都算收下了。
+#[test]
+fn a_refusal_may_be_said_only_in_the_body() {
+    let s = site();
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} return tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', text: 'x',
+          once: context.settings.once, accepted_if: {{ code: 0 }} }}));"
+    );
+    let mut p = sender("post", &body);
+    let once = json!({"once": {"title": "编号", "required": true}});
+    p.manifest.settings = serde_json::from_value(once).unwrap();
+    e.install(p);
+    let set = |once: &str| {
+        e.run(Command::SetSettings {
+            app: "post".into(),
+            values: [("once".to_string(), once.to_string())].into(),
+        });
+    };
+    set("一");
+    e.finish_pending("post");
+    choose(&e, "post", KEY, Choice::Allow);
+    let (mut n, mut now) = (0, "一");
+    for (once, status, got, says_) in [
+        (
+            "一",
+            "200 OK",
+            "{\"code\":19024}",
+            "sent 200  {\"code\":19024}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":\"0\"}",
+            "sent 200  {\"code\":\"0\"}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":0.0,\"x\":1}",
+            "sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "",
+            "already_sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        ("二", "200 OK", "{}", "sent 200  {}"),
+        ("二", "200 OK", "", "already_sent 200  {}"),
+        ("三", "200 OK", "好", "sent 200  好"),
+        ("三", "200 OK", "", "already_sent 200  好"),
+        (
+            "四",
+            "201 Created",
+            "[{\"code\":1}]",
+            "sent 201  [{\"code\":1}]",
+        ),
+        ("四", "200 OK", "", "already_sent 201  [{\"code\":1}]"),
+        // 出错的不看正文：不知道做了没有
+        (
+            "五",
+            "500 Internal Server Error",
+            "{\"code\":1}",
+            "sent 500  {\"code\":1}",
+        ),
+        ("五", "200 OK", "", "denied: 没有得到允许"),
+    ] {
+        if once != now {
+            set(once);
+            e.finish_pending("post");
+            now = once;
+        }
+        page(&s, "/hook", &answer(status, got));
+        let (d, _) = run_and_answer(&e, "post", false);
+        assert!(says(&d).starts_with(says_), "{once} {got}：{}", says(&d));
+        n += usize::from(says_.starts_with("sent"));
+        assert_eq!(hits(&s), n, "{once} {got}");
+    }
+}
+
 /// 没等到答复，之后批准并重新运行：前面发过的不再发。
 #[test]
 fn a_rerun_does_not_send_twice() {
@@ -636,14 +724,23 @@ fn many(id: &str, n: u32) -> Package {
     sender(id, &body)
 }
 
-const ONCE: (bool, Option<PerDay>) = (false, None);
-const RUN: (bool, Option<PerDay>) = (true, None);
+const ONCE: (bool, Option<Always>) = (false, None);
+const RUN: (bool, Option<Always>) = (true, None);
 
-fn always(most: Option<u32>) -> (bool, Option<PerDay>) {
-    (false, Some(PerDay { most }))
+pub(super) fn always(most: Option<u32>) -> (bool, Option<Always>) {
+    (false, Some(every(most)))
 }
 
-fn agree(p: &PendingApproval, (whole_run, always): (bool, Option<PerDay>)) -> Command {
+/// 以后都允许，只选了次数。
+fn every(most: Option<u32>) -> Always {
+    Always {
+        most,
+        lasts: None,
+        only_action: None,
+    }
+}
+
+fn agree(p: &PendingApproval, (whole_run, always): (bool, Option<Always>)) -> Command {
     Command::Answer {
         id: p.id,
         digest: p.digest.clone(),
@@ -659,10 +756,18 @@ fn agree(p: &PendingApproval, (whole_run, always): (bool, Option<PerDay>)) -> Co
 fn run_and_agree(
     e: &Env,
     app: &str,
-    ways: &[(bool, Option<PerDay>)],
+    ways: &[(bool, Option<Always>)],
+) -> (RunDetail, Vec<PendingApproval>) {
+    agree_during(e, || e.trigger(app), ways)
+}
+
+fn agree_during(
+    e: &Env,
+    run: impl FnOnce() -> RunDetail + Send,
+    ways: &[(bool, Option<Always>)],
 ) -> (RunDetail, Vec<PendingApproval>) {
     std::thread::scope(|s| {
-        let t = s.spawn(|| e.trigger(app));
+        let t = s.spawn(run);
         let mut seen: Vec<PendingApproval> = vec![];
         while !t.is_finished() {
             for p in pending(e) {
@@ -741,7 +846,7 @@ fn agreeing_from_now_on() {
     page(&s, "/hook", &answer("200 OK", ""));
     let mut e = online(&s, |o| o.limits.many_sends = 9);
     e.enable(many("post", 5));
-    assert_eq!(auto(&e, "post").per_day.most, Some(20), "默认的");
+    assert_eq!(auto(&e, "post").terms.per_day.most, Some(20), "默认的");
     let (d, asked) = run_and_agree(&e, "post", &[always(Some(3)), ONCE]);
     assert_eq!(says(&d), "sent sent sent sent sent");
     assert_eq!(asked.len(), 2, "第 1 条是批准的，自动 3 条，第 5 条再问");
@@ -764,7 +869,7 @@ fn agreeing_from_now_on() {
     let i = i.iter().find(|i| i.key == KEY).unwrap();
     assert_eq!(i.choice, Choice::Allow);
     let now = auto(&e, "post");
-    assert_eq!((now.per_day.most, now.used), (Some(3), 3));
+    assert_eq!((now.terms.per_day.most, now.used), (Some(3), 3));
 
     // 重启、改系统时间都不会清掉次数
     e.restart();
@@ -793,6 +898,8 @@ fn agreeing_from_now_on() {
         choice: Choice::Allow,
         seen: None,
         per_day: Some(PerDay { most }),
+        lasts: None,
+        only_action: None,
         active: false,
     };
     e.run(set(Some(4)));
@@ -854,6 +961,8 @@ fn a_runaway_sender_is_stopped_by_the_general_limits() {
             choice: Choice::Allow,
             seen,
             per_day: Some(PerDay { most: None }),
+            lasts: None,
+            only_action: None,
             active: false,
         });
     };
@@ -917,7 +1026,7 @@ fn what_cannot_be_agreed_to() {
         let run = t.spawn(|| e.trigger("post"));
         let p = wait_pending(&e);
         let mut bad = vec![
-            agree(&p, (true, Some(PerDay { most: Some(1) }))),
+            agree(&p, (true, Some(every(Some(1))))),
             agree(&p, always(Some(0))),
             agree(&p, always(Some(1_000_001))),
         ];
@@ -978,7 +1087,7 @@ fn what_cannot_be_agreed_to() {
 
     // 漏写次数不能当成不限
     let x = json!({"command": "answer", "id": 1, "digest": "x", "allow": true, "always": {}});
-    assert!(serde_json::from_value::<PerDay>(x["always"].clone()).is_err());
+    assert!(serde_json::from_value::<Always>(x["always"].clone()).is_err());
 }
 
 /// 模型的审批规则和“以后都允许”一起时，模型同意的也算次数；几个一起来不会超过。
@@ -1001,6 +1110,8 @@ fn counting_with_a_model_and_all_at_once() {
         choice: Choice::Allow,
         seen,
         per_day: Some(PerDay { most: Some(2) }),
+        lasts: None,
+        only_action: None,
         active: false,
     });
     let (d, asked) = run_and_agree(&e, "post", &[]);
@@ -1016,6 +1127,8 @@ fn counting_with_a_model_and_all_at_once() {
         choice: Choice::Allow,
         seen,
         per_day: Some(PerDay { most: Some(1) }),
+        lasts: None,
+        only_action: None,
         active: false,
     });
     e.run(Command::AddRule {
@@ -1160,17 +1273,18 @@ fn both_ends_are_checked_when_another_app_asks() {
         (asked.len(), asked[0].askers.clone()),
         (1, vec!["ask".to_string()])
     );
-    // 那一头不允许
-    choose(&e, "post", KEY, Choice::Allow);
+    // 提交的那一头以后都允许，请求的那一头不允许
+    let (d, asked) = run_and_agree(&e, "ask", &[always(None)]);
+    assert!(says(&d).starts_with("sent") && asked.len() == 1);
     choose(&e, "ask", "post.send@1", Choice::Deny);
     e.trigger("ask");
-    assert_eq!(hits(&s), 1);
+    assert_eq!(hits(&s), 2);
     choose(&e, "ask", "post.send@1", Choice::Allow);
     e.trigger("ask");
-    assert_eq!(hits(&s), 2, "两头都允许");
+    assert_eq!(hits(&s), 3, "两头都允许");
     choose(&e, "post", KEY, Choice::Deny);
     assert!(says(&e.trigger("ask")).contains("没有得到允许"));
-    assert_eq!(hits(&s), 2);
+    assert_eq!(hits(&s), 3);
 }
 
 #[test]
@@ -1264,7 +1378,7 @@ fn sends_agreed_to_are_listed() {
     let AutoWhat::Send { site: at, auto, .. } = &i.what else {
         panic!()
     };
-    assert_eq!((&**at, auto.per_day.most), ("a.example.com", Some(2)));
+    assert_eq!((&**at, auto.terms.per_day.most), ("a.example.com", Some(2)));
     assert_eq!((i.really, i.how), (Really::Auto, AgreedHow::Approving));
     let now = e.clock.load(Ordering::SeqCst);
     assert_eq!((i.since, i.used.last, i.used.day), (Some(now), None, 0));
@@ -1288,6 +1402,8 @@ fn sends_agreed_to_are_listed() {
         choice,
         seen: None,
         per_day: most.map(|most| PerDay { most }),
+        lasts: None,
+        only_action: None,
         active: false,
     };
     e.clock.fetch_add(1000, Ordering::SeqCst);

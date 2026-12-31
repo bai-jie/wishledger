@@ -11,7 +11,7 @@ use std::{
 use rusqlite::Transaction;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::{
     builtin::fs::{chosen_place, moved_to, resolve_scope},
@@ -20,6 +20,7 @@ use crate::{
     contract_value::{self, RawFiles, Shown},
     core::find_app,
     failure::ASKER,
+    handed::Handed,
     ledger::{DbResult, Store},
     limits::LimitsNow,
     mail::Place,
@@ -30,7 +31,7 @@ use crate::{
     optional::{Closed, Group, OptionalChoice, Why, is_on, kept_in, of_group},
     picking,
     secrets::{same_address, site_in, site_shown},
-    sends::PerDay,
+    sends::{ALONE, ASKS, EXPIRED, FOR_OTHERS, Terms},
     types::{Preview, Resource},
 };
 
@@ -81,20 +82,50 @@ pub struct Rule {
     /// 只能在权限那里改，不能当规则添加、删除
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switch: Option<PermissionItem>,
-    /// 往网站提交的开关选了“允许”时，24 小时内最多自动提交几次
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub per_day: Option<PerDay>,
+    /// 往网站提交的开关选了“允许”时，自动提交到什么程度
+    #[serde(flatten)]
+    pub terms: Option<Terms>,
     /// 选“允许”时清单里写的限定；没有写的是空的
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsNow>,
+    /// 只管这一串请求出来的提交，见 `Requester`；空的见 `covers`
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub by: Vec<Requester>,
 }
 
-/// 往网站提交的选了“允许”时一起记的：看到的是哪些网站、什么限定，最多自动提交几次。
+/// 一次提交是由谁一层层请求出来的，这是其中一层。整串从最先引起的排到直接请求它的，
+/// 一字不差才算同一串，所以只会多问。
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Requester {
+    /// 一个应用请求了这种能力。不记版本：它更新以后照旧算，和它自己的“允许”一样
+    App { id: String, capability: String },
+    /// 认不出的。真的一串里绝不会有，所以有它的规则谁也管不到
+    #[serde(other)]
+    #[schemars(skip)]
+    Unknown,
+}
+
+/// 列出来的一条规则。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ListedRule {
+    #[serde(flatten)]
+    pub rule: Rule,
+    /// 自动提交的期限到了，现在每次都问
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expired: bool,
+}
+
+/// 往网站提交的选了“允许”时一起记的：看到的是哪些网站、什么限定，自动提交到什么程度，
+/// 只管由谁请求出来的（空的是它自己要提交的）。
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Opened {
     pub sites: Vec<String>,
-    pub per_day: Option<PerDay>,
+    pub terms: Option<Terms>,
     pub limits: Option<LimitsNow>,
+    pub by: Vec<Requester>,
 }
 
 /// 一条权限选了什么（权限开关）。没选过的是哪个，见 `Choice::unset`。
@@ -149,17 +180,19 @@ impl Rule {
     }
 
     /// 权限开关现在算什么。往网站提交的“允许”只对选的时候看到的网站有效：
-    /// 设置换了别的网站、别的网址，就回到每次都问。清单里写的限定变了也一样，除非只是数字变小。
-    pub(crate) fn choice_for(&self, i: &ItemNow) -> Choice {
+    /// 设置换了别的网站、别的网址，就回到每次都问。清单里写的限定变了也一样，除非是变小；
+    /// 到期了也一样。`now`：见 `Core::latest_now`。
+    pub(crate) fn choice_for(&self, i: &ItemNow, now: i64) -> Choice {
         let unset = Choice::unset(&i.of.permission);
         match (self.choice(), &i.scope) {
-            (Choice::Allow, Some(Scope::Domains(now))) if unset != Choice::Allow => {
+            (Choice::Allow, Some(Scope::Domains(sites))) if unset != Choice::Allow => {
                 let limits = match (&i.limits, &self.limits) {
                     (None, None) => true,
                     (Some(now), Some(then)) => now.within(then),
                     _ => false,
                 };
-                match limits && now.iter().all(|d| self.spec.domains.contains(d)) {
+                let same = limits && sites.iter().all(|d| self.spec.domains.contains(d));
+                match same && !self.expired(now) {
                     true => Choice::Allow,
                     false => unset,
                 }
@@ -167,6 +200,46 @@ impl Rule {
             (Choice::Allow, _) => unset,
             (c, _) => c,
         }
+    }
+
+    /// 这个开关管不管由 `by` 请求出来的。没写 `by` 的，收紧了的谁请求都管；
+    /// “允许”只管应用自己要提交的，因为选的时候没有看到别的应用会交来什么。
+    pub(crate) fn covers(&self, by: &[Requester]) -> bool {
+        match self.by.is_empty() {
+            true => by.is_empty() || self.choice() != Choice::Allow,
+            false => self.by == by,
+        }
+    }
+
+    /// 自动提交的期限到了。
+    pub(crate) fn expired(&self, now: i64) -> bool {
+        self.terms.is_some_and(|t| t.expired(now))
+    }
+
+    /// 往网站提交的开关选了“允许”，这一次为什么还是要问用户；不用问的为空。`by`：由谁请求出来的。
+    pub(crate) fn why_ask(
+        &self,
+        i: &ItemNow,
+        now: i64,
+        tapped: bool,
+        by: &[Requester],
+    ) -> Option<&'static str> {
+        match self.choice_for(i, now) {
+            _ if !self.covers(by) => Some(FOR_OTHERS),
+            Choice::Allow if self.terms.is_some_and(|t| t.when.is_some()) && !tapped => Some(ALONE),
+            Choice::Allow => None,
+            _ if self.choice() == Choice::Allow && self.expired(now) => Some(EXPIRED),
+            _ => Some(ASKS),
+        }
+    }
+
+    /// 同意时一起记的：次数、期限、什么时候才算，和限定。
+    fn know(&mut self, terms: Map<String, Value>, limits: Option<Value>) -> serde_json::Result<()> {
+        if !terms.is_empty() {
+            self.terms = Some(serde_json::from_value(terms.into())?);
+        }
+        self.limits = limits.map(serde_json::from_value).transpose()?;
+        Ok(())
     }
 }
 
@@ -259,6 +332,9 @@ pub struct DecideRequest {
     /// 约定的全文，用来说明每一项参数
     #[serde(skip)]
     pub agreed: Option<std::sync::Arc<Agreed>>,
+    /// 应别的应用的请求往网站提交时，那个应用交出来了什么；只给用户看
+    #[serde(skip)]
+    pub(crate) handed: Option<Handed>,
     /// 这次运行里原样读过的文件、看过的图片，用来认出交出的是哪一个
     #[serde(skip)]
     pub raw_files: RawFiles,
@@ -274,6 +350,11 @@ pub struct DecideRequest {
 }
 
 impl DecideRequest {
+    /// 由谁一层层请求出来的，“允许”按它分开算。
+    pub(crate) fn by(&self) -> Vec<Requester> {
+        self.askers.iter().map(Requester::from).collect()
+    }
+
     /// 照约定列出交出的内容；内置能力只有发图片给模型时有。
     pub(crate) fn shown(&self) -> Option<Shown> {
         if self.capability == capability::LLM {
@@ -323,6 +404,24 @@ pub struct AskedBy {
     pub capability: String,
 }
 
+/// 一串都是谁，从最先引起的写起。
+pub fn requesters(by: &[Requester]) -> String {
+    let id = |r: &Requester| match r {
+        Requester::App { id, .. } => id.clone(),
+        Requester::Unknown => "（认不出）".into(),
+    };
+    by.iter().map(id).collect::<Vec<_>>().join(" 经 ")
+}
+
+impl From<&AskedBy> for Requester {
+    fn from(a: &AskedBy) -> Self {
+        Self::App {
+            id: a.app_id.clone(),
+            capability: a.capability.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum BasisKind {
@@ -334,6 +433,8 @@ pub enum BasisKind {
     Rule,
     /// 用户在权限那里选的“每次问我”或“不允许”
     Switch,
+    /// 批准往网站提交时，用户选了这个应用请求它的以后都允许（`Rule::by`）
+    Through,
     /// 用到时才要的权限：没有给，或刚问过
     Optional,
     /// 用户直接下的命令（撤销）
@@ -470,6 +571,8 @@ impl Decision {
 pub struct Approver<'a> {
     pub store: &'a Store,
     pub home: &'a Path,
+    /// 看有没有到期用，见 `Core::latest_now`
+    pub now: i64,
 }
 
 pub fn domain_matches(scope: &str, domain: &str) -> bool {
@@ -489,14 +592,33 @@ pub(crate) fn rules_in(tx: &Transaction) -> DbResult<Vec<Rule>> {
     let read = |id: i64, body: &str| -> serde_json::Result<Rule> {
         let mut spec: Value = serde_json::from_str(body)?;
         let mut take = |k: &str| spec.as_object_mut().and_then(|o| o.remove(k));
-        let (switch, per_day, limits) = (take("switch"), take("per_day"), take("limits"));
-        Ok(Rule {
+        let (switch, limits, by) = (take("switch"), take("limits"), take("by"));
+        let terms = ["per_day", "since", "until", "when"];
+        let terms = terms.map(|k| Some((k.to_string(), take(k)?)));
+        let mut rule = Rule {
             id,
             spec: serde_json::from_value(spec)?,
             switch: switch.map(serde_json::from_value).transpose()?,
-            per_day: per_day.map(serde_json::from_value).transpose()?,
-            limits: limits.map(serde_json::from_value).transpose()?,
-        })
+            terms: None,
+            limits: None,
+            by: vec![],
+        };
+        let allows = rule.choice() == Choice::Allow;
+        if let Some(by) = by {
+            let known = |by: &Vec<_>| !by.is_empty() && !by.contains(&Requester::Unknown);
+            // 认不出的：放开的谁也不管，收紧的谁都管
+            rule.by = match serde_json::from_value(by) {
+                Ok(by) if known(&by) => by,
+                _ if allows => vec![Requester::Unknown],
+                _ => vec![],
+            };
+        }
+        // 有一样认不出，就不知道当时同意了什么：当作没有同意过
+        let known = rule.know(terms.into_iter().flatten().collect(), limits);
+        if known.is_err() && allows {
+            rule.spec.outcome = Choice::Ask.outcome();
+        }
+        Ok(rule)
     };
     tx.prepare_cached("SELECT id, body FROM rules ORDER BY id")?
         .query_map([], |r| {
@@ -520,11 +642,16 @@ pub(crate) fn add_rule(
     let mut body = capability::to_value(spec);
     if let Some((s, opened)) = switch {
         body["switch"] = capability::to_value(s);
-        if let Some(n) = &opened.per_day {
-            body["per_day"] = capability::to_value(n);
+        if let (Some(t), Some(body)) = (&opened.terms, body.as_object_mut())
+            && let Value::Object(t) = capability::to_value(t)
+        {
+            body.extend(t);
         }
         if let Some(l) = &opened.limits {
             body["limits"] = capability::to_value(l);
+        }
+        if !opened.by.is_empty() {
+            body["by"] = capability::to_value(&opened.by);
         }
     }
     tx.execute("INSERT INTO rules(body) VALUES(?1)", [body.to_string()])?;
@@ -703,8 +830,9 @@ impl Approver<'_> {
         let key = capability::permission_of(&q.capability);
         let mut permissions = Permissions::new();
         for i in open {
-            // 往网站提交的，还要合得上那一条的限定；问模型的，要是那一个用途
-            let narrow = [capability::SEND, capability::LLM].contains(&&*i.of.permission);
+            // 往网站提交的、读取网页的，还要合得上那一条的限定；问模型的，要是那一个用途
+            let narrow = [capability::SEND, capability::GET, capability::LLM];
+            let narrow = narrow.contains(&&*i.of.permission);
             if narrow && i.of.permission == key && !self.touches(i, q) {
                 continue;
             }
@@ -754,8 +882,8 @@ impl Approver<'_> {
         if !secret && i.of.permission != capability::permission_of(&q.capability) {
             return false;
         }
-        // 同一个网站有几条时，只算限定合得上的（net/main 预演时核对过）
-        if i.of.permission == capability::SEND
+        // 同一个网站有几条时，只算限定合得上的（net/main 核对过，重定向的每一跳也是）
+        if [capability::SEND, capability::GET].contains(&&*i.of.permission)
             && let Some(within) = q.preview.check["within"].as_array()
             && !within.iter().any(|x| *x == i.of.to_string())
         {
@@ -783,12 +911,17 @@ impl Approver<'_> {
         q.items.iter().filter(|i| self.touches(i, q)).collect()
     }
 
-    /// 这条规则管不管这个请求；是权限开关的话，也给出它现在的范围。
-    fn matches<'q>(&self, r: &Rule, q: &'q DecideRequest) -> Option<Option<&'q ItemNow>> {
+    /// 这条规则管不管这个请求；是权限开关的话，也给出它现在的范围。`by`：由谁请求出来的。
+    fn matches<'q>(
+        &self,
+        r: &Rule,
+        q: &'q DecideRequest,
+        by: &[Requester],
+    ) -> Option<Option<&'q ItemNow>> {
         let Some(of) = &r.switch else {
             return self.rule_matches(&r.spec, q).then_some(None);
         };
-        if r.spec.app.as_ref() != Some(&q.app_id) {
+        if r.spec.app.as_ref() != Some(&q.app_id) || !r.by.is_empty() && r.by != by {
             return None;
         }
         // 关掉提醒以后，做完的事仍然要能取消，不然重新允许后会响（D590）
@@ -884,6 +1017,12 @@ impl Approver<'_> {
             return Ok(Verdict::Final(Decision::by(false, c.basis())));
         }
         let basis = |rule: &Rule, switch: Option<&ItemNow>| match switch {
+            Some(i) if !rule.by.is_empty() => Basis {
+                kind: BasisKind::Through,
+                rule_id: Some(rule.id),
+                text: format!("应用 {} 请求它时，你选了“以后都允许”", requesters(&rule.by)),
+                detail: i.shown.clone(),
+            },
             Some(i) => Basis {
                 kind: BasisKind::Switch,
                 rule_id: Some(rule.id),
@@ -914,11 +1053,13 @@ impl Approver<'_> {
         let mut ask: Option<ToAsk> = None;
         let mut asking = BTreeSet::new();
         let mut allow = None;
-        // 往网站提交的：用户在开关里选了“允许”的那几条
+        // 往网站提交的：用户在开关里选了“允许”的那几条；选过、这一次却要问的，为什么
         let mut opened: Vec<(&PermissionItem, Basis)> = vec![];
+        let mut why = ASKS;
+        let by = q.by();
         let command = q.workdir.as_deref().filter(|_| q.capability == "cmd.run");
         for rule in rules {
-            let matched = self.matches(&rule, q);
+            let matched = self.matches(&rule, q, &by);
             if matched.is_none() {
                 // 管文件的规则，对能碰到那些文件的命令也有效
                 let reach = command.and_then(|w| self.reach(&rule, &q.app_id, w));
@@ -964,10 +1105,12 @@ impl Approver<'_> {
                     }
                 }
                 Outcome::Allow => match matched.flatten() {
-                    Some(i) if rule.choice_for(i) == Choice::Allow => {
-                        opened.push((&i.of, basis(&rule, Some(i))));
-                    }
-                    Some(_) => {}
+                    Some(i) => match rule.why_ask(i, self.now, q.tapped, &by) {
+                        None => opened.push((&i.of, basis(&rule, Some(i)))),
+                        // 专为这一串选过的，原因更说得清
+                        Some(FOR_OTHERS) if why != ASKS => {}
+                        Some(w) => why = w,
+                    },
                     None => {
                         allow.get_or_insert(basis(&rule, None));
                     }
@@ -975,7 +1118,7 @@ impl Approver<'_> {
             }
         }
         if q.capability == capability::SEND {
-            return Ok(self.check_send(q, base, ask, asking, opened));
+            return Ok(self.check_send(q, base, ask, asking, opened, why));
         }
         Ok(match (ask, allow) {
             (Some(a), _) => Verdict::Ask(ToAsk { rules: asking, ..a }),
@@ -1008,6 +1151,7 @@ impl Approver<'_> {
         ask: Option<ToAsk>,
         rules: BTreeSet<i64>,
         opened: Vec<(&PermissionItem, Basis)>,
+        why: &str,
     ) -> Verdict {
         let again = crate::sends::again(&q.preview.data).is_some();
         let touched: Vec<_> = (self.touched(q).into_iter())
@@ -1028,7 +1172,7 @@ impl Approver<'_> {
                 rules,
                 ..ToAsk::user(match again {
                     true => "以前提交过一次，不知道有没有成功，再提交要先问你",
-                    false => crate::sends::ASKS,
+                    false => why,
                 })
             }),
         }

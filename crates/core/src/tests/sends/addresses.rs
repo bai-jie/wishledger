@@ -79,13 +79,15 @@ fn allow(e: &Env, most: Option<u32>, active: bool) -> CommandResult {
         choice: Choice::Allow,
         seen: look(e, active).seen,
         per_day: Some(PerDay { most }),
+        lasts: None,
+        only_action: None,
         active,
     })
 }
 
 fn rules(e: &Env) -> Vec<crate::approver::Rule> {
     match e.run(Command::Rules {}) {
-        Response::Rules(r) => r,
+        Response::Rules(r) => r.into_iter().map(|r| r.rule).collect(),
         r => panic!("{r:?}"),
     }
 }
@@ -667,7 +669,7 @@ fn choosing_before_enabling_works() {
     assert!(rules(&e).is_empty(), "还没启用，什么也没放开");
     e.finish_pending("hook");
     assert_eq!(rules(&e).len(), 1);
-    assert_eq!(look(&e, true).auto.unwrap().per_day.most, Some(2));
+    assert_eq!(look(&e, true).auto.unwrap().terms.per_day.most, Some(2));
     for want in [0, 0, 1] {
         assert_eq!(run_and_agree(&e, "hook", &[]).1.len(), want);
     }

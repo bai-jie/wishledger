@@ -15,23 +15,26 @@ use serde_json::Value;
 use crate::{
     agent::{AgentSpec, AgentStarted},
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
-    approver::{Choice, Rule, RuleSpec},
+    approver::{Choice, ListedRule, Requester, Rule, RuleSpec},
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
+    bundled::BundledInfo,
     bundled_updates::BundledUpdate,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
+    devices::{DeviceKey, DeviceRights},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
     home::Home,
     ledger::Record,
+    linking::{DevicesInfo, HelpingNow, PairingNow},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     mail::accounts::{MailAccounts, MailInfo, MailSettings},
-    manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
+    manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
@@ -41,7 +44,7 @@ use crate::{
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
-    sends::PerDay,
+    sends::{Always, Lasts, PerDay},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -67,6 +70,10 @@ pub enum Command {
     /// 安装一个版本，成为待启用版本；例子不通过则拒绝
     Install {
         package: Box<Package>,
+    },
+    /// 附带的一个应用，装之前看它是什么、要什么
+    BundledApp {
+        app: String,
     },
     /// 附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变
     UpdateBundled {
@@ -94,9 +101,26 @@ pub enum Command {
         /// 往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次
         #[serde(default)]
         per_day: Option<PerDay>,
+        /// 往网站提交的选“允许”时：自动提交多久，从现在算起。不写就照现在的；没有选过、已经到期的是一直
+        #[serde(default)]
+        lasts: Option<Lasts>,
+        /// 往网站提交的选“允许”时：只在用户操作它时直接提交，它自己运行时先问。不写就照现在的，没有选过是不分
+        #[serde(default)]
+        only_action: Option<bool>,
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
+    },
+    /// 你在批准时选过：别的应用请求 `app` 时，以后都直接提交。改次数、期限，或收回（以后每次问）。马上生效。
+    /// 这里不能给，要在批准的时候看着内容给
+    SetThrough {
+        app: String,
+        of: PermissionItem,
+        /// 由谁请求出来的，照权限里列的写
+        by: Vec<Requester>,
+        /// 改成怎样，没写的几样照旧；不写就是收回
+        #[serde(default)]
+        to: Option<Always>,
     },
     /// 一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。
     /// 这里不能给，要在用到时看着内容给
@@ -502,7 +526,7 @@ pub enum Command {
         whole_run: bool,
         /// 批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”
         #[serde(default)]
-        always: Option<PerDay>,
+        always: Option<Always>,
         /// 问的是用到时才要的权限时：“给它”和批准一起用，“不给”和拒绝一起用；不写就只算这一次
         #[serde(default)]
         optional: Option<OptionalAnswer>,
@@ -792,6 +816,65 @@ pub enum Command {
         app: String,
         look: AppLook,
     },
+    /// “我的设备”：这一台叫什么，认得的别的设备各怎样，见 devices.rs、linking/
+    Devices {},
+    /// 给这一台起个名字，配对时别的设备看到它
+    NameThisDevice {
+        name: String,
+    },
+    /// 打开、关掉“和我的其他设备连接”
+    SetLinking {
+        on: bool,
+    },
+    /// 数据是从另一台机器复制来的，或这一台的私钥打不开了。
+    /// `new`：换一份新的，都要重新配对；否则接着用，原来那台不再用了
+    SetIdentity {
+        new: bool,
+    },
+    /// 显示一个配对码，等另一台来扫
+    StartPairing {},
+    /// 扫了、贴了另一台的配对码。那台上同意了才返回，可能要几分钟；进度用 `Pairing` 看
+    JoinDevice {
+        code: SecretValue,
+        /// 是我的设备；否则是别人的
+        mine: bool,
+    },
+    /// 配对到哪一步了
+    Pairing {},
+    /// 同意和扫了码的那台配对。都是用户看过、选过的
+    AcceptPairing {
+        device: DeviceKey,
+        name: String,
+        mine: bool,
+        rights: DeviceRights,
+    },
+    /// 停下配对，也就是不同意
+    StopPairing {},
+    /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
+    HelpOthers {
+        /// 公网 IP 或域名
+        address: String,
+        /// TCP 和 UDP 都用它
+        port: u16,
+    },
+    /// 不再帮忙连接。已经直连着的不受影响
+    StopHelping {},
+    /// 帮忙连接现在怎样
+    HelpingNow {},
+    /// 给一台设备改个名字
+    RenameDevice {
+        device: DeviceKey,
+        name: String,
+    },
+    /// 改一台设备在这一台上能做什么，马上生效
+    SetDeviceRights {
+        device: DeviceKey,
+        rights: DeviceRights,
+    },
+    /// 移除一台设备：马上不再认得它，再要用得重新配对。它做过的事还在
+    RemoveDevice {
+        device: DeviceKey,
+    },
     /// 应用作者和 AI 用的类型声明
     Types {},
 }
@@ -813,6 +896,7 @@ impl Command {
                 | UpdateBundled { .. }
                 | MuteBundled { .. }
                 | SetPermission { .. }
+                | SetThrough { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
@@ -878,6 +962,16 @@ impl Command {
                 | ResetLook {}
                 | SetAppLook { .. }
                 | PinApps { .. }
+                | RenameDevice { .. }
+                | SetDeviceRights { .. }
+                | RemoveDevice { .. }
+                | NameThisDevice { .. }
+                | SetLinking { .. }
+                | SetIdentity { .. }
+                | JoinDevice { .. }
+                | AcceptPairing { .. }
+                | HelpOthers { .. }
+                | StopHelping {}
         )
     }
 }
@@ -922,6 +1016,9 @@ pub struct AppInfo {
     pub triggers: Vec<String>,
     /// 有自己的界面：同一个版本
     pub ui: bool,
+    /// 它的界面能收别的 app 分享来的什么：同一个版本
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receives: Vec<Receive>,
     /// 应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glance: Option<Glance>,
@@ -1135,7 +1232,8 @@ pub enum ProblemKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub kind: ProblemKind,
-    pub app: String,
+    /// 哪个应用的；没有的是这一台帮忙连接的事
+    pub app: Option<String>,
     pub text: String,
     pub run_id: Option<i64>,
     /// 连续失败的，最近一次的原因
@@ -1176,6 +1274,7 @@ pub enum Response {
     AppDataValue(AppDataValue),
     AppFile(Box<AppFile>),
     AppFileInfo(Box<FileInfo>),
+    BundledApp(Box<BundledInfo>),
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
@@ -1231,7 +1330,7 @@ pub enum Response {
     AgentWorkdirs(Vec<String>),
     /// 对 agent 的请求的回复
     Reply(Reply),
-    Rules(Vec<Rule>),
+    Rules(Vec<ListedRule>),
     RuleAdded {
         rule: Rule,
         /// 要让用户知道的后果，如内容会发给云端
@@ -1260,6 +1359,9 @@ pub enum Response {
     LookPreview(Box<LookPreview>),
     LookWish(Box<LookWish>),
     LookNow(Box<LookNow>),
+    Devices(Box<DevicesInfo>),
+    Pairing(Box<PairingNow>),
+    Helping(Box<HelpingNow>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,
@@ -1280,6 +1382,10 @@ pub enum CommandErrorCode {
     CannotDraw,
     /// 钥匙串锁着、没有回应等，密钥没有存。可以解锁后再试，或改成存明文
     KeyringUnavailable,
+    /// 从别的设备来的：这台没有给它那样的权限，或这件事只能在这一台上做
+    NotGranted,
+    /// 从别的设备来的：不认得那台，可能已经移除
+    UnknownDevice,
     Internal,
 }
 

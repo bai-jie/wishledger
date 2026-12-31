@@ -249,6 +249,8 @@ declare namespace net {
     headers?: Record<string, string> | null;
     /** 这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key */
     once?: string | null;
+    /** 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定 */
+    accepted_if?: {} | null;
   }, options?: RequestOptions): Promise<{
     /** 状态码（非 2xx 也算成功的回复，由应用判断） */
     status: number;
@@ -648,6 +650,14 @@ type View = {
   alt: string;
   /** 图下面的话 */
   caption?: string | null;
+} | /** 二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么 */ {
+  type: "qr";
+  /** 扫出来的文字，最多 1000 字节（汉字一个算 3 字节） */
+  text: string;
+  /** 扫了会怎样，如 "扫一扫，连家里的 Wi-Fi" */
+  label: string;
+  /** 下面补充的一句，如 Wi-Fi 的名称 */
+  note?: string | null;
 } | {
   type: "list";
   /** 这一组的标题，如日期 */
@@ -861,6 +871,8 @@ type Field = {
   label: string;
   /** file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]` */
   kind: FieldKind;
+  /** 只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读 */
+  photo?: boolean;
   /** 一开始填着的 */
   value?: string | null;
   required?: boolean;

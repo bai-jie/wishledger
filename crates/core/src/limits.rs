@@ -1,14 +1,18 @@
-//! 往网站提交的限定：清单的 `limits` 里照真正要发的样子写明只能提交什么，超出的一律拒绝。
+//! 限定：清单的 `limits` 里写明一条权限只能做什么，超出的一律拒绝。往网站提交的在这里，
+//! 读取网页的在 `get.rs`，用同一套写法和匹配。
 //!
-//! 只看真正要发的那一份（`Sent`，由 `builtin/net/send.rs` 给出），正文从要发的字节重新解析
+//! 提交的照真正要发的样子写，只看真正要发的那一份（`Sent`，由 `builtin/net/send.rs` 给出），正文从要发的字节重新解析
 //! （重复的名字算不合格），不听应用怎么说。没写进来的字段、参数、请求头都不能有。
+//! 是不是用户刚操作的（`Sent::tapped`）只由 broker 说。
 //! 用户选“以后都允许”时，规则里连同代入设置后的限定一起记（`LimitsNow`），变了就不算
 //! （`within`）。
+
+mod get;
 
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::Error as _};
 use serde_json::{Map, Number, Value, json};
 use url::Url;
 
@@ -20,15 +24,50 @@ use crate::{
     text::{is_deceptive, is_invisible},
 };
 
+pub use get::GetLimits;
+pub(crate) use get::reading;
+
+/// 一条权限只能做什么：往网站提交的写 `ways`，读取网页的写 `paths`。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum LimitSpec {
+    Send(SendLimits),
+    Get(GetLimits),
+}
+
+/// 自己看是哪一种，写错时才说得清是哪里错。
+impl<'de> Deserialize<'de> for LimitSpec {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = Value::deserialize(d)?;
+        match (v.get("ways").is_some(), v.get("paths").is_some()) {
+            (true, false) => serde_json::from_value(v).map(Self::Send),
+            (false, true) => serde_json::from_value(v).map(Self::Get),
+            _ => return Err(D::Error::custom(WHICH)),
+        }
+        .map_err(D::Error::custom)
+    }
+}
+
 /// 应用能往这里提交什么。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SendLimits {
+    /// 不写就是它自己运行时也能提交
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
     /// 几种提交，合乎一种就行
     pub ways: Vec<SendWay>,
     /// 一次运行最多提交几次
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_run: Option<u32>,
+}
+
+/// 什么时候才提交。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum When {
+    /// 只在用户刚在它的界面里操作时。它自己运行、别的应用请求它、重新运行都不算
+    Action,
 }
 
 /// 一种提交，照真正要发的样子写。值里可以写 {"setting": 设置名}、{"any": …}、{"each": …}、{"optional": …}
@@ -57,7 +96,17 @@ pub struct SendWay {
 
 /// 代入设置以后的限定。没填的设置留着原来的写法，什么也合不上。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-pub struct LimitsNow {
+#[serde(untagged)]
+pub enum LimitsNow {
+    Send(SendNow),
+    Get(GetLimits),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SendNow {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
     pub ways: Vec<WayNow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_run: Option<u32>,
@@ -73,6 +122,8 @@ pub struct WayNow {
 
 /// 真正要发出的一份。
 pub(crate) struct Sent<'a> {
+    /// 用户刚操作引起的，见 `Broker::tapped`
+    pub tapped: bool,
     pub method: SendMethod,
     /// 整个网址是密钥的没有
     pub url: Option<&'a Url>,
@@ -83,6 +134,8 @@ pub(crate) struct Sent<'a> {
 }
 
 pub(crate) const OVER: &str = "超出清单里写的限定";
+const WHICH: &str = "往网站提交的要写 ways，读取网页的要写 paths";
+const NOT_TAPPED: &str = "只在用户操作时提交，这一次不是用户刚操作的";
 const MAX_WAYS: usize = 10;
 const MAX_RUN: u32 = 1000;
 /// 限定写成 JSON 最多多少字节，一层套一层最多几层。
@@ -235,6 +288,45 @@ impl Shape {
             Self::List(all) => all.iter().for_each(|s| s.settings(out)),
             Self::Map(all) => all.values().for_each(|s| s.settings(out)),
             _ => {}
+        }
+    }
+
+    /// 每次都一样。
+    fn is_fixed(&self) -> bool {
+        match self {
+            Self::Fixed(_) => true,
+            Self::List(all) => all.iter().all(Self::is_fixed),
+            Self::Map(all) => all.values().all(Self::is_fixed),
+            _ => false,
+        }
+    }
+
+    /// 会变的几处这一次写的是什么，放进 `out`；先要 `fits` 过。
+    /// 有没有、有几个本身就说明了什么的，说不清，没有。
+    fn varying(&self, v: &Tree, out: &mut Vec<String>) -> Option<()> {
+        if self.is_fixed() {
+            return Some(());
+        }
+        match (self, v) {
+            (Self::Optional(s), v) if !s.is_fixed() => s.varying(v, out),
+            (Self::Each { of, .. }, Tree::List(all)) if !of.is_fixed() => {
+                all.iter().try_for_each(|v| of.varying(v, out))
+            }
+            (Self::List(want), Tree::List(all)) => {
+                (want.iter().zip(all)).try_for_each(|(s, v)| s.varying(v, out))
+            }
+            (Self::Map(want), Tree::Map(all)) => {
+                (all.iter()).try_for_each(|(k, v)| want.get(k)?.varying(v, out))
+            }
+            (Self::Text { .. } | Self::OneOf { .. }, Tree::Text(s)) => {
+                out.push(s.clone());
+                Some(())
+            }
+            (Self::Number { .. } | Self::OneOf { .. }, Tree::Number(n)) => {
+                out.push(n.to_string());
+                Some(())
+            }
+            _ => None,
         }
     }
 
@@ -440,6 +532,34 @@ fn setting_in(segment: &str) -> Option<&str> {
     segment.strip_prefix('{')?.strip_suffix('}')
 }
 
+/// 路径写得对不对；用到的设置放进 `used`。
+fn check_path<'a>(path: &'a str, used: &mut Vec<&'a str>) -> Result<(), String> {
+    segments(path)?;
+    for s in path.split('/') {
+        match setting_in(s) {
+            Some(x) => used.push(x),
+            None if s != "*" && s.contains(['*', '{', '}']) => {
+                return Err("* 和 {设置名} 要占整整一段".into());
+            }
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+/// 路径代入设置；没填的、放进去会变成别的路径的留着原来的写法。
+fn path_now(path: &str, get: &dyn Fn(&str) -> Option<String>) -> String {
+    let one = |s: &str| {
+        let value = setting_in(s).and_then(get)?;
+        let parts: Vec<_> = value.split('/').map(encode).collect();
+        let path = parts.join("/");
+        let ok = !parts.iter().any(String::is_empty);
+        (ok && segments(&format!("/{path}")).is_ok()).then_some(path)
+    };
+    let all = path.split('/').map(|s| one(s).unwrap_or(s.into()));
+    all.collect::<Vec<_>>().join("/")
+}
+
 fn fits_path(want: &str, got: &str) -> Result<(), String> {
     let got = segments(got)?;
     let want: Vec<&str> = want.strip_prefix('/').unwrap_or(want).split('/').collect();
@@ -569,19 +689,7 @@ impl SendWay {
                 return Err("要写 path，如 \"/v1/pages\"".into());
             }
             None => {}
-            Some(p) => {
-                let all = segments(p).map_err(|e| format!("path：{e}"))?;
-                for s in &all {
-                    match setting_in(s) {
-                        Some(x) => used.push(x),
-                        None if s != "*" && s.contains(['*', '{', '}']) => {
-                            return Err("path 里的 * 和 {设置名} 要占整整一段".into());
-                        }
-                        None => {}
-                    }
-                }
-                return used_settings(m, &used);
-            }
+            Some(p) => check_path(p, &mut used).map_err(|e| format!("path：{e}"))?,
         }
         used_settings(m, &used)
     }
@@ -592,21 +700,10 @@ impl SendWay {
         let map = |m: &BTreeMap<String, Value>| -> BTreeMap<_, _> {
             m.iter().map(|(k, v)| (k.clone(), value(v))).collect()
         };
-        let path = |p: &String| {
-            let one = |s: &str| {
-                let value = setting_in(s).and_then(get)?;
-                let parts: Vec<_> = value.split('/').map(encode).collect();
-                let path = parts.join("/");
-                let ok = !parts.iter().any(String::is_empty);
-                (ok && segments(&format!("/{path}")).is_ok()).then_some(path)
-            };
-            let all = p.split('/').map(|s| one(s).unwrap_or(s.into()));
-            all.collect::<Vec<_>>().join("/")
-        };
         Self {
             title: self.title.clone(),
             method: self.method,
-            path: self.path.as_ref().map(path),
+            path: self.path.as_ref().map(|p| path_now(p, get)),
             query: map(&self.query),
             headers: map(&self.headers),
             json: self.json.as_ref().map(value),
@@ -647,17 +744,73 @@ fn fill(v: &Value, get: &dyn Fn(&str) -> Option<String>) -> Value {
     }
 }
 
+fn check_size(l: &impl Serialize) -> Result<(), String> {
+    match to_value(l).to_string().len() > MAX_BYTES {
+        true => Err(format!("写成 JSON 超过 {} KB", MAX_BYTES / 1000)),
+        false => Ok(()),
+    }
+}
+
+impl LimitSpec {
+    fn validate(&self, m: &Manifest, of: &PermissionItem) -> Result<(), String> {
+        match (self, of.permission.as_str()) {
+            (Self::Send(l), capability::SEND) => l.validate(m, of),
+            (Self::Get(l), capability::GET) => l.validate(m),
+            _ => Err(WHICH.into()),
+        }
+    }
+
+    pub(crate) fn now(
+        &self,
+        of: &PermissionItem,
+        settings: &BTreeMap<String, String>,
+    ) -> LimitsNow {
+        let get = |k: &str| settings.get(k).filter(|v| !v.is_empty()).cloned();
+        match self {
+            Self::Send(l) => LimitsNow::Send(l.now(of, &get)),
+            Self::Get(l) => LimitsNow::Get(l.now(&get)),
+        }
+    }
+
+    /// 用到的设置。
+    pub(crate) fn uses(&self) -> Vec<String> {
+        let (paths, shapes): (Vec<&String>, Vec<Shape>) = match self {
+            Self::Send(l) => {
+                let shapes = l.ways.iter().flat_map(|w| w.shapes().unwrap_or_default());
+                let paths = l.ways.iter().filter_map(|w| w.path.as_ref());
+                (paths.collect(), shapes.map(|(_, s)| s).collect())
+            }
+            Self::Get(l) => (l.paths.iter().collect(), l.shape().into_iter().collect()),
+        };
+        let mut out: Vec<_> = (paths.iter())
+            .flat_map(|p| p.split('/'))
+            .filter_map(setting_in)
+            .collect();
+        shapes.iter().for_each(|s| s.settings(&mut out));
+        out.into_iter().map(String::from).collect()
+    }
+
+    /// 一次运行最多提交几次。
+    pub(crate) fn per_run(&self) -> Option<u32> {
+        match self {
+            Self::Send(l) => l.per_run,
+            Self::Get(_) => None,
+        }
+    }
+}
+
 impl SendLimits {
-    pub(crate) fn validate(&self, m: &Manifest, of: &PermissionItem) -> Result<(), String> {
+    fn validate(&self, m: &Manifest, of: &PermissionItem) -> Result<(), String> {
+        if self.when.is_some() && m.ui.is_none() {
+            return Err("when 写了 \"action\"，就要有界面（ui）让用户操作".into());
+        }
         if self.ways.is_empty() || self.ways.len() > MAX_WAYS {
             return Err(format!("ways 要有 1 到 {MAX_WAYS} 种"));
         }
         if self.per_run.is_some_and(|n| n == 0 || n > MAX_RUN) {
             return Err(format!("per_run 要写 1 到 {MAX_RUN}"));
         }
-        if to_value(self).to_string().len() > MAX_BYTES {
-            return Err(format!("写成 JSON 超过 {} KB", MAX_BYTES / 1000));
-        }
+        check_size(self)?;
         let setting = match &of.item {
             Some(ScopeItem::Setting { setting }) => m.settings.get(setting),
             _ => None,
@@ -670,22 +823,18 @@ impl SendLimits {
         Ok(())
     }
 
-    pub(crate) fn now(
-        &self,
-        of: &PermissionItem,
-        settings: &BTreeMap<String, String>,
-    ) -> LimitsNow {
-        let get = |k: &str| settings.get(k).filter(|v| !v.is_empty()).cloned();
+    fn now(&self, of: &PermissionItem, get: &dyn Fn(&str) -> Option<String>) -> SendNow {
         let url = match &of.item {
             Some(ScopeItem::Setting { setting }) => get(setting)
                 .and_then(|v| Url::parse(&v).ok())
                 .map(|u| plain_url(&u)),
             _ => None,
         };
-        LimitsNow {
+        SendNow {
+            when: self.when,
             ways: (self.ways.iter())
                 .map(|w| WayNow {
-                    way: w.now(&get),
+                    way: w.now(get),
                     url: url.clone().filter(|_| w.path.is_none()),
                 })
                 .collect(),
@@ -700,26 +849,34 @@ fn plain_url(u: &Url) -> String {
     u.to_string()
 }
 
-impl SendLimits {
-    /// 用到的设置。
-    pub(crate) fn uses(&self) -> Vec<String> {
-        let mut out = vec![];
-        for w in &self.ways {
-            let path = w.path.iter().flat_map(|p| p.split('/'));
-            out.extend(path.filter_map(setting_in).map(String::from));
-            for (_, s) in w.shapes().unwrap_or_default() {
-                let mut used = vec![];
-                s.settings(&mut used);
-                out.extend(used.into_iter().map(String::from));
-            }
+impl LimitsNow {
+    /// 不比 `old` 大。说不准的都不算。
+    pub(crate) fn within(&self, old: &Self) -> bool {
+        match (self, old) {
+            (Self::Send(a), Self::Send(b)) => a.within(b),
+            (Self::Get(a), Self::Get(b)) => a.within(b),
+            _ => false,
         }
-        out
+    }
+
+    /// 一次运行最多提交几次。
+    pub(crate) fn per_run(&self) -> Option<u32> {
+        match self {
+            Self::Send(l) => l.per_run,
+            Self::Get(_) => None,
+        }
+    }
+
+    /// 清单写了只在用户操作时提交：它自己运行时做不成，之后重新运行也不行。
+    pub(crate) fn needs_tap(&self) -> bool {
+        matches!(self, Self::Send(l) if l.when.is_some())
     }
 }
 
-impl LimitsNow {
-    /// 只有数字比 `old` 小，别的都一样。说不准的都不算。
-    pub(crate) fn within(&self, old: &Self) -> bool {
+impl SendNow {
+    /// 只有数字比 `old` 小，或改成了只在用户操作时，别的都一样。
+    fn within(&self, old: &Self) -> bool {
+        let when = old.when.is_none() || self.when == old.when;
         let runs = match (self.per_run, old.per_run) {
             (None, None) => true,
             (Some(n), Some(o)) => n <= o,
@@ -738,11 +895,18 @@ impl LimitsNow {
                     _ => false,
                 }
         };
-        runs && self.ways.len() == old.ways.len() && self.ways.iter().zip(&old.ways).all(one)
+        when && runs
+            && self.ways.len() == old.ways.len()
+            && self.ways.iter().zip(&old.ways).all(one)
     }
 
     /// 要发的这一份合不合。不合的说明按最像的那一种说。
-    pub(crate) fn admit(&self, s: &Sent) -> Result<(), String> {
+    fn admit(&self, s: &Sent) -> Result<(), String> {
+        match self.when {
+            None => {}
+            Some(When::Action) if s.tapped => {}
+            Some(When::Action) => return Err(format!("{OVER}：{NOT_TAPPED}")),
+        }
         let mut nearest = (0, "没有写能提交什么".to_string());
         for w in &self.ways {
             match w.admit(s) {
@@ -795,6 +959,34 @@ impl WayNow {
     }
 }
 
+impl WayNow {
+    /// 正文里会变的几处这一次写的是什么；先要 `admit` 过。网址、参数、请求头也会变的，说不清，没有。
+    fn varying(&self, s: &Sent) -> Option<Vec<String>> {
+        if (self.way.path.iter()).any(|p| p.split('/').any(|s| s == "*")) {
+            return None;
+        }
+        let mut out = vec![];
+        for (what, shape) in &self.way.shapes().ok()? {
+            match *what {
+                _ if shape.is_fixed() => {}
+                "query" | "headers" => return None,
+                "text" => shape.varying(&Tree::Text(s.body?.into()), &mut out)?,
+                _ => shape.varying(&tree(s.kind?, s.body?)?.ok()?, &mut out)?,
+            }
+        }
+        Some(out)
+    }
+}
+
+/// 要发的这一份里，清单没有写死的几处写的是什么。没写限定的、说不清的没有。
+pub(crate) fn varying(items: &[&ItemNow], s: &Sent) -> Option<Vec<String>> {
+    let ways = items.iter().flat_map(|i| match &i.limits {
+        Some(LimitsNow::Send(l)) => &l.ways[..],
+        _ => &[],
+    });
+    ways.into_iter().find(|w| w.admit(s).is_ok())?.varying(s)
+}
+
 fn fits_body(kind: &str, shape: &Shape, s: &Sent) -> Result<(), String> {
     let (Some(got), Some(body)) = (s.kind, s.body) else {
         return Err(format!("要带正文（{kind}）"));
@@ -823,7 +1015,12 @@ pub(crate) fn fitting<'a>(items: &[&'a ItemNow], s: &Sent) -> Result<Vec<&'a Ite
     let mut why = None;
     let mut out = vec![];
     for i in items {
-        match i.limits.as_ref().map_or(Ok(()), |l| l.admit(s)) {
+        let fits = match &i.limits {
+            None => Ok(()),
+            Some(LimitsNow::Send(l)) => l.admit(s),
+            Some(LimitsNow::Get(_)) => Err(OVER.into()),
+        };
+        match fits {
             Ok(()) => out.push(*i),
             Err(e) => why = why.or(Some(e)),
         }
@@ -834,70 +1031,61 @@ pub(crate) fn fitting<'a>(items: &[&'a ItemNow], s: &Sent) -> Result<Vec<&'a Ite
     }
 }
 
-/// 给用户看的：能提交什么。话由系统拼，应用起的名字加引号。
+/// 给用户看的：能提交什么、能读哪些地址。话由系统拼，应用起的名字加引号。
 pub(crate) struct Told {
     pub lines: Vec<String>,
     /// 每一种的全文，写死的都在
     pub full: String,
 }
 
-pub(crate) fn told(m: &Manifest, settings: &BTreeMap<String, String>, l: &SendLimits) -> Told {
+pub(crate) fn told(m: &Manifest, settings: &BTreeMap<String, String>, l: &LimitSpec) -> Told {
     let teller = Teller { m, settings };
-    let mut lines = vec![];
-    let mut full = vec![];
-    for w in &l.ways {
-        let to = match &w.path {
-            Some(p) => format!("{} {p}", w.method.name()),
-            None => format!("{}，就是你填的那个网址", w.method.name()),
-        };
-        let mut line = format!("它叫这件事“{}”：{to}。", w.title);
-        let mut changes = vec![];
-        if w.path
-            .as_ref()
-            .is_some_and(|p| p.split('/').any(|s| s == "*"))
-        {
-            changes.push(format!("路径里的 *（最多 {SEGMENT} 个字母、数字）"));
-        }
-        let mut from = vec![];
-        for x in w
-            .path
-            .iter()
-            .flat_map(|p| p.split('/'))
-            .filter_map(setting_in)
-        {
-            from.push(teller.setting(x));
-        }
-        let shapes = w.shapes().unwrap_or_default();
-        for (_, s) in &shapes {
-            teller.changing(s, "", &mut changes);
-            let mut used = vec![];
-            s.settings(&mut used);
-            from.extend(used.into_iter().map(|x| teller.setting(x)));
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        from.retain(|s| seen.insert(s.clone()));
-        line += &match changes.is_empty() {
-            true => "内容全部写死。".to_string(),
-            false => format!("每次变的：{}。其余写死。", changes.join("、")),
-        };
-        if !from.is_empty() {
-            line += &format!("按你填的：{}。", from.join("、"));
-        }
-        lines.push(line);
-        full.push(teller.full(w, &to, &shapes));
+    match l {
+        LimitSpec::Send(l) => l.told(&teller),
+        LimitSpec::Get(l) => l.told(&teller),
     }
-    lines.push(match l.per_run {
-        Some(n) => format!("一次运行最多 {n} 次。"),
-        None => "一次运行提交几次不限。".into(),
-    });
-    Told {
-        lines,
-        full: full.join("\n\n"),
+}
+
+/// 路径里的 `*` 是什么。
+fn segment_text() -> String {
+    format!("路径里的 *（最多 {SEGMENT} 个字母、数字）")
+}
+
+impl SendLimits {
+    fn told(&self, teller: &Teller) -> Told {
+        let mut lines = vec![];
+        let mut full = vec![];
+        if self.when.is_some() {
+            lines.push("只在你操作时提交；它自己运行时提交不了。".into());
+        }
+        for w in &self.ways {
+            let to = match &w.path {
+                Some(p) => format!("{} {p}", w.method.name()),
+                None => format!("{}，就是你填的那个网址", w.method.name()),
+            };
+            let shapes = w.shapes().unwrap_or_default();
+            let all: Vec<_> = shapes.iter().map(|(_, s)| s).collect();
+            let what = match teller.changes(w.path.as_slice(), &all) {
+                None => "内容全部写死。".to_string(),
+                Some(c) => format!("每次变的：{c}。其余写死。"),
+            };
+            let from = teller.filled(w.path.as_slice(), &all);
+            lines.push(format!("它叫这件事“{}”：{to}。{what}{from}", w.title));
+            full.push(teller.full(w, &to, &shapes));
+        }
+        lines.push(match self.per_run {
+            Some(n) => format!("一次运行最多 {n} 次。"),
+            None => "一次运行提交几次不限。".into(),
+        });
+        Told {
+            lines,
+            full: full.join("\n\n"),
+        }
     }
 }
 
 /// 有限定的各条，和它的限定。
-fn limited(a: &LoadedApp) -> Vec<(ItemNow, &SendLimits)> {
+fn limited(a: &LoadedApp) -> Vec<(ItemNow, &LimitSpec)> {
     let items = a.manifest.items(&a.config.settings).into_iter();
     items
         .filter_map(|i| {
@@ -913,31 +1101,55 @@ fn place(i: &ItemNow) -> &str {
 
 /// 权限一行一行列出来时，有限定的各写一行。
 pub(crate) fn lines(a: &LoadedApp) -> Vec<String> {
-    let one = |(i, l): (ItemNow, &SendLimits)| {
-        let told = told(&a.manifest, &a.config.settings, l);
-        format!("往 {} 只能提交这样的：{}", place(&i), told.lines.concat())
+    let one = |(i, l): (ItemNow, &LimitSpec)| {
+        let told = told(&a.manifest, &a.config.settings, l).lines.concat();
+        match l {
+            LimitSpec::Send(_) => format!("往 {} 只能提交这样的：{told}", place(&i)),
+            LimitSpec::Get(_) => format!("读取 {} 时，{told}", place(&i)),
+        }
     };
     limited(a).into_iter().map(one).collect()
 }
 
-/// 两个版本里都有的一条，能提交什么变了。`wider`：只要变大的，说不准的也算。
+/// 两个版本里都有的一条，能提交什么、能读哪里变了。`wider`：只要变大的，说不准的也算。
 pub(crate) fn changed(old: &LoadedApp, new: &LoadedApp, wider: bool) -> Vec<String> {
     let before = old.manifest.items(&old.config.settings);
     let now = new.manifest.items(&new.config.settings);
     let mut out = vec![];
-    for i in now.iter().filter(|i| i.of.permission == capability::SEND) {
+    for i in &now {
         let Some(old) = before.iter().find(|o| o.of == i.of) else {
             continue;
         };
-        let (less, text) = match (&old.limits, &i.limits) {
+        let (less, [send, get]) = match (&old.limits, &i.limits) {
             (a, b) if a == b => continue,
-            (Some(_), None) => (false, "原来写明了只能提交什么，现在提交什么不限"),
-            (None, _) => (true, "原来提交什么不限，现在写明了只能提交什么"),
-            (Some(a), Some(b)) if b.within(a) => (true, "能提交的比原来少，只是数字变小了"),
-            _ => (false, "能提交什么和原来不一样了，看一看全文"),
+            (Some(_), None) => (
+                false,
+                [
+                    "原来写明了只能提交什么，现在提交什么不限",
+                    "原来写明了只能读哪些地址，现在这个网站上的都能读",
+                ],
+            ),
+            (None, _) => (
+                true,
+                [
+                    "原来提交什么不限，现在写明了只能提交什么",
+                    "原来这个网站上的都能读，现在写明了只能读哪些地址",
+                ],
+            ),
+            (Some(a), Some(b)) if b.within(a) => (true, ["能提交的比原来少", "能读的地址比原来少"]),
+            _ => (
+                false,
+                [
+                    "能提交什么和原来不一样了，看一看全文",
+                    "能读哪些地址和原来不一样了",
+                ],
+            ),
         };
         if !(wider && less) {
-            out.push(format!("往 {}：{text}", place(i)));
+            out.push(match i.of.permission.as_str() {
+                capability::SEND => format!("往 {}：{send}", place(i)),
+                _ => format!("读取 {}：{get}", place(i)),
+            });
         }
     }
     out
@@ -949,6 +1161,32 @@ struct Teller<'a> {
 }
 
 impl Teller<'_> {
+    /// 每次会变的有哪些；都写死了就没有。
+    fn changes(&self, paths: &[String], shapes: &[&Shape]) -> Option<String> {
+        let mut out = vec![];
+        if paths.iter().any(|p| p.split('/').any(|s| s == "*")) {
+            out.push(segment_text());
+        }
+        shapes.iter().for_each(|s| self.changing(s, "", &mut out));
+        (!out.is_empty()).then(|| out.join("、"))
+    }
+
+    /// 按用户填的哪几项设置；没有就是空的。
+    fn filled(&self, paths: &[String], shapes: &[&Shape]) -> String {
+        let mut used: Vec<_> = (paths.iter())
+            .flat_map(|p| p.split('/'))
+            .filter_map(setting_in)
+            .collect();
+        shapes.iter().for_each(|s| s.settings(&mut used));
+        let mut seen = std::collections::BTreeSet::new();
+        used.retain(|x| seen.insert(*x));
+        let from: Vec<_> = used.into_iter().map(|x| self.setting(x)).collect();
+        match from.is_empty() {
+            true => String::new(),
+            false => format!("按你填的：{}。", from.join("、")),
+        }
+    }
+
     /// 设置的标题是应用写的，值是用户填的。
     fn setting(&self, x: &str) -> String {
         let title = self.m.settings.get(x).map_or(x, |s| &s.title);
@@ -1096,9 +1334,10 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
     let items = m.items(&BTreeMap::new());
     for (key, l) in &m.limits {
         let of = (items.iter()).find(|i| i.of.to_string() == *key);
-        let Some(i) = of.filter(|i| i.of.permission == capability::SEND) else {
+        let can = [capability::SEND, capability::GET];
+        let Some(i) = of.filter(|i| can.contains(&&*i.of.permission)) else {
             return Err(format!(
-                "limits 的 {key:?} 要是 net.send 权限里的一项，写成 \"net.send:网站\" 或 \"net.send:@设置名\""
+                "limits 的 {key:?} 要是 net.send 或 net.get 权限里的一项，写成 \"net.send:网站\" 或 \"net.send:@设置名\""
             ));
         };
         (l.validate(m, &i.of)).map_err(|e| format!("limits 的 {key}：{e}"))?;

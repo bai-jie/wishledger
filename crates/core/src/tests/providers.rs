@@ -4,7 +4,8 @@ use super::contracts::{UPPER, catalog, maker, upper, user};
 use super::*;
 use crate::{
     contract_file::ContractFile,
-    providers::{NeedState, ProviderCheck, Selection},
+    providers::{Need, NeedState, ProviderCheck, Selection},
+    secrets::SecretValue,
 };
 
 const LOWER: &str = "if (message.kind !== 'request') return; const { text } = message.args as any; return { text: text === 'ab' ? 'AB' : '第二个' };";
@@ -128,7 +129,10 @@ fn nothing_is_swapped_in_when_the_chosen_one_is_gone() {
     let Response::Problems(p) = e.run(Command::Problems {}) else {
         panic!()
     };
-    assert!(p.iter().any(|p| p.app == "a" && p.text.contains("已停用")));
+    assert!(
+        p.iter()
+            .any(|p| p.app.as_deref() == Some("a") && p.text.contains("已停用"))
+    );
     // 停用以后就启用不了要用它的；启用回来就好了
     e.run(Command::Disable { app: "a".into() });
     let enable = |app: &str| Command::Enable { app: app.into() };
@@ -228,6 +232,62 @@ fn one_with_permissions_is_never_the_default() {
     );
 }
 
+/// 附带的里有能做的，但它有权限、要填设置：说出是哪几个，不替用户装，也不一起启用。
+#[test]
+fn bundled_ones_with_permissions_are_named() {
+    const SEND: &str = "message.send@1";
+    let e = Env::new();
+    let body = format!("return (await request('{SEND}', {{ text: '你好' }})).result;");
+    let mut p = package("a", 1, json!({"permissions": {SEND: true}}), &actor(&body));
+    p.contracts.clear();
+    p.fill(crate::contract_file::Catalog::bundled());
+    let r = e.install(p).review;
+    let n = &r.needs[0];
+    let names = |n: &Need| -> Vec<String> { n.makers.iter().map(|m| m.app.clone()).collect() };
+    assert_eq!((n.state, &n.offer), (NeedState::Missing, &None));
+    assert_eq!(names(n), ["to-discord", "to-feishu"]);
+    let problem = n.problem.as_ref().unwrap();
+    assert!(
+        problem.contains("附带的“发到 Discord”、“发到飞书”能做，先装好一个并启用"),
+        "{problem}"
+    );
+    assert_eq!(r.together, None);
+    assert_eq!(e.app("a").next_step, Some(NextStep::ChooseProvider));
+
+    // 装了一个：接着是启用它、选用它，不再说别的
+    e.install(sample("to-discord"));
+    let n = e.permissions("a").needs.remove(0);
+    assert_eq!((n.state, names(&n).len()), (NeedState::Enable, 0));
+    let secret = Command::SetSecret {
+        id: None,
+        title: "频道".into(),
+        send_to: "discord.com".into(),
+        value: Some(SecretValue(
+            "https://discord.com/api/webhooks/1/abc".to_string(),
+        )),
+        address: true,
+    };
+    let Response::Secret(k) = e.run(secret) else {
+        panic!()
+    };
+    e.run(Command::SetSettings {
+        app: "to-discord".into(),
+        values: [("webhook".to_string(), k.id)].into(),
+    });
+    e.finish_pending("to-discord");
+    let n = e.permissions("a").needs.remove(0);
+    assert_eq!((n.state, names(&n).len()), (NeedState::Choose, 0));
+    super::select(&e, SEND, "to-discord");
+    let n = e.permissions("a").needs.remove(0);
+    assert_eq!((n.state, n.problem), (NeedState::Ready, None));
+
+    // 别人写的、别的一份同名约定：附带的做不了，不提它们
+    let mut other = upper(json!({}));
+    other.id = SEND.into();
+    let r = e.install(user("b", 1, &other)).review;
+    assert_eq!(names(&r.needs[0]), [""; 0]);
+}
+
 /// 只算数据的应用不算中转；会存数据的照旧算。
 #[test]
 fn pure_apps_do_not_connect_others() {
@@ -277,6 +337,8 @@ fn a_denied_permission_needs_nobody() {
         choice: crate::approver::Choice::Deny,
         seen: None,
         per_day: None,
+        lasts: None,
+        only_action: None,
         active: false,
     });
     assert!(e.permissions("a").needs[0].denied);

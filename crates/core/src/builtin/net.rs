@@ -1,7 +1,7 @@
 //! `net/main`：网络。`net.get` 读取（只有 GET），`net.send` 提交（在 `send.rs`）。
 //!
-//! 读取时，重定向自己逐跳处理，每一跳的域名都重新送审；域名解析后先检查 IP，
-//! 连接用的就是检查过的那个 IP。
+//! 读取时，重定向自己逐跳处理：每一跳都先照清单写的限定核对（limits/get.rs），域名再重新送审；
+//! 域名解析后先检查 IP，连接用的就是检查过的那个 IP。
 //!
 //! 带密钥时：`url` 里始终没有密钥，只在发出前放进去，而且只发给它登记的网站；
 //! 回复和错误信息在返回前抹掉密钥。
@@ -15,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::Value;
+use serde_json::{Value, json};
 use ureq::{
     Agent,
     config::Config,
@@ -29,8 +29,10 @@ use url::Url;
 
 use super::{BuiltinActor, Cx};
 use crate::{
+    broker::internal,
     capability::{NetGetArgs, NetGetReply, SEND, parse, to_value},
-    manifest::SettingKind,
+    limits,
+    manifest::{ItemNow, SettingKind},
     net_error,
     secrets::{SecretValue, SendAs},
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -390,9 +392,17 @@ impl NetActor {
                     let from = url.host_str().unwrap_or_default();
                     return Err(network(format!("{from} 想在重定向里带上密钥，没有跟随")));
                 }
-                let step = format!("从 {url} 重定向到 {next}");
-                let step = key.map_or(step.clone(), |c| c.value.hide(&step));
-                (cx.approve)(step, vec![Resource::Domain(host.clone())]).map_err(|e| {
+                let hide = |s: String| key.map_or(s.clone(), |c| c.value.hide(&s));
+                let within = within_limits(cx, &next).map_err(|e| {
+                    let to: String = format!("{host}{}", next.path()).chars().take(200).collect();
+                    RequestError::new(e.code, hide(format!("重定向到 {to}，{}", e.message)))
+                })?;
+                let step = Preview {
+                    check: within,
+                    resources: vec![Resource::Domain(host.clone())],
+                    ..Preview::ok(hide(format!("从 {url} 重定向到 {next}")), "", Value::Null)
+                };
+                (cx.approve)(step).map_err(|e| {
                     RequestError::new(e.code, format!("重定向到 {host}，没有得到允许"))
                 })?;
                 url = next;
@@ -423,6 +433,24 @@ impl NetActor {
         }
         unreachable!()
     }
+}
+
+/// 清单的各条权限；agent 没有。
+fn items_now(cx: &Cx) -> RequestResult<Vec<ItemNow>> {
+    let items = cx.app.map(|a| cx.core.items_of(a)).transpose();
+    Ok(items.map_err(internal)?.unwrap_or_default())
+}
+
+fn names(items: &[&ItemNow]) -> Vec<String> {
+    items.iter().map(|i| i.of.to_string()).collect()
+}
+
+/// 要读的网址合得上清单的哪几条，放进 `Preview::check`，查权限时只算这几条；超出限定的返回为什么。
+fn within_limits(cx: &Cx, url: &Url) -> RequestResult<Value> {
+    let items = items_now(cx)?;
+    let all = limits::reading(&items, url);
+    let all = all.map_err(|e| RequestError::new(ErrorCode::InvalidArgs, e))?;
+    Ok(json!({"within": names(&all)}))
 }
 
 /// 按 HTTP 头或开头的 `<meta charset>` 解码，默认 UTF-8。
@@ -466,8 +494,11 @@ impl BuiltinActor for NetActor {
                 let ready = (a.secret.as_deref()).map_or(Ok(()), |id| {
                     Credential::find(cx, id, &host)?.url(&url).map(|_| ())
                 });
-                match ready {
-                    Ok(()) => Preview::ok(summary, format!("net.get {host}"), Value::Null),
+                match ready.and_then(|_| within_limits(cx, &url)) {
+                    Ok(check) => Preview {
+                        check,
+                        ..Preview::ok(summary, format!("net.get {host}"), Value::Null)
+                    },
                     Err(e) => Preview::failed(summary, e),
                 }
                 .resources(resources)

@@ -33,6 +33,10 @@ const handle = (h) => h && over(h, {
   ...queries(h),
   evaluate: (f, ...args) => h.evaluate(spreadOn(f), args),
   click: () => h.click({ timeout: LIMIT }),
+  screenshot: async ({ encoding, ...o } = {}) => {
+    const png = await h.screenshot({ caret: "initial", ...o });
+    return encoding === "base64" ? png.toString("base64") : png;
+  },
 });
 const frame = (f) => over(f, queries(f));
 

@@ -558,7 +558,7 @@ fn new_mails_after_breaks() {
     e.system = None;
     note(&mail, &e, "关着时");
     e.clock.fetch_add(100 * MIN, Ordering::SeqCst);
-    e.system = Some(System::open(e.options.clone()).unwrap());
+    e.system = Some(Arc::new(System::open(e.options.clone()).unwrap()));
     pass(&e, 0);
     assert_eq!(told(&e, "w"), ["关着时+0-0"]);
     e.restart();

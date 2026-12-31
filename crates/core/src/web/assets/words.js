@@ -162,7 +162,7 @@ export const notDone = (e) => (e.did ? "没有做完" : "没有做");
 export const status = ([text, kind]) => h("span", { class: `status ${kind}` }, text);
 
 /** 核心给的权限写成“代号（说明）：范围”，代号放到后面。 */
-const LINE = /^(新增 |去掉 )?([a-z0-9.-]+)（([^（）]*(?:（[^（）]*）[^（）]*)*)）(?:：(.*))?$/su;
+const LINE = /^(新增 |去掉 )?([a-z0-9._-]+(?:@\d+)?)（([^（）]*(?:（[^（）]*）[^（）]*)*)）(?:：(.*))?$/su;
 /** 同一行拆成做什么和在哪里，分两处显示时用。 */
 export function permissionParts(line) {
   const m = LINE.exec(line);
@@ -206,9 +206,12 @@ export function basis(text) {
 }
 
 /** 询问过谁和答复。模型的话要标明是解读。 */
-export function asked(a) {
+export function asked(a, on) {
   const why = a.reason ? ["：", u(a.reason)] : [];
   return a.capability === "approval.ask_llm"
     ? ["问过模型（", u(a.model ?? "未知模型"), "；只是它的看法，可能有误）：", answers[a.answer], why]
-    : ["问过你：", answers[a.answer], why];
+    : ["问过你：", answers[a.answer], why, on && ["（", onDevice(on), "答复的）"]];
 }
+
+/** 在哪台别的设备上做的，见 devices.rs。 */
+export const onDevice = (d) => ["在“", u(d.name, "name"), "”", d.removed && "（已移除）", "上"];

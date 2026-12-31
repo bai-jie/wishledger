@@ -22,12 +22,28 @@ pub enum Go {
     Release(String),
 }
 
+fn is_from(url: &Url, origin: Option<&str>) -> bool {
+    url.scheme() == "http" && origin.is_some_and(|o| url.origin().ascii_serialization() == o)
+}
+
+/// 窗口里是不是开着别的设备。上面一条是常驻进程自己的，下面的框里是那台设备的页面，不可信
+/// （docs/devices.md 的“打开另一台的页面”）。
+pub fn is_there(url: &Url, origin: Option<&str>) -> bool {
+    let key = url.path().strip_prefix("/there/");
+    is_from(url, origin)
+        && key.is_some_and(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
 /// 窗口只能停在常驻进程给的地址（`origin`）和说明页上。
 /// 别的一律不去；交给浏览器的只有我们自己的下载页。
-pub fn check(url: &Url, origin: Option<&str>) -> Go {
+///
+/// 框里的页面要去哪里也会问到这里，分不出是谁要去。`there` 是 `is_there`：开着别的设备时，
+/// 我们自己的页面上没有要外壳做事的按钮，要的只会是那台设备。
+pub fn check(url: &Url, origin: Option<&str>, there: bool) -> Go {
     if url.scheme() == SCHEME && url.host_str() == Some("localhost") {
         return match url.path() {
             "/" => Go::Yes,
+            _ if there => Go::No,
             "/retry" => Go::Retry,
             "/quit" => Go::Quit,
             // 界面里的按钮。只说“打开”，打开哪个由总管决定；说明页上没有它
@@ -44,8 +60,10 @@ pub fn check(url: &Url, origin: Option<&str>) -> Go {
     if may_save(url, origin) {
         return Go::Yes;
     }
-    let same = origin.is_some_and(|o| url.origin().ascii_serialization() == o);
-    match same && url.scheme() == "http" && url.path() == "/" && url.query().is_none() {
+    // 那台设备的页面在本机另一个端口上。是哪一个，由外层的 CSP 写死
+    let inside = there && url.scheme() == "http" && url.host_str() == Some("localhost");
+    let page = url.path() == "/" && (is_from(url, origin) || inside && url.port().is_some());
+    match url.query().is_none() && (page || is_there(url, origin)) {
         true => Go::Yes,
         false => Go::No,
     }
@@ -240,7 +258,7 @@ mod tests {
 
     #[test]
     fn stays_where_it_belongs() {
-        let go = |u: &str| check(&u.parse().unwrap(), Some(O));
+        let go = |u: &str| check(&u.parse().unwrap(), Some(O), false);
         assert_eq!(go("http://127.0.0.1:4000/#/apps"), Go::Yes);
         assert_eq!(go("http://127.0.0.1:4000/#code=ab/approvals/1"), Go::Yes);
         assert_eq!(go("blob:http://127.0.0.1:4000/1-2"), Go::Yes);
@@ -264,7 +282,7 @@ mod tests {
                 Go::No
             );
         }
-        assert_eq!(check(&folder.parse().unwrap(), None), Go::No);
+        assert_eq!(check(&folder.parse().unwrap(), None, false), Go::No);
         for u in [
             "http://127.0.0.1:4001/",
             "https://127.0.0.1:4000/",
@@ -285,7 +303,7 @@ mod tests {
             "desktop://localhost/open-data?/etc",
         ] {
             assert_eq!(go(u), Go::No, "{u}");
-            assert_eq!(check(&u.parse().unwrap(), None), Go::No, "{u}");
+            assert_eq!(check(&u.parse().unwrap(), None, false), Go::No, "{u}");
         }
         let save = |u: &str| may_save(&u.parse().unwrap(), Some(O));
         assert!(save("blob:http://127.0.0.1:4000/1-2"));
@@ -294,6 +312,57 @@ mod tests {
             &"blob:http://127.0.0.1:4000/1".parse().unwrap(),
             None
         ));
+    }
+
+    /// 开着别的设备时，它的页面指使不动外壳，也不能把窗口带去别处。
+    #[test]
+    fn another_device_cannot_use_the_shell() {
+        let key = "ab".repeat(32);
+        let outer = format!("{O}/there/{key}");
+        let there = |u: &str| is_there(&u.parse().unwrap(), Some(O));
+        assert!(there(&outer) && there(&format!("{outer}#/apps")));
+        for u in [
+            &format!("{O}/"),
+            &format!("{O}/there/"),
+            &format!("{outer}ab"),
+            &format!("{O}/there/{}", "zz".repeat(32)),
+            &format!("http://localhost:4000/there/{key}"),
+        ] {
+            assert!(!there(u), "{u}");
+        }
+        assert!(!is_there(&outer.parse().unwrap(), None));
+
+        let go = |u: &str, there| check(&u.parse().unwrap(), Some(O), there);
+        let frame = "http://localhost:5000/#code=ab";
+        for there in [false, true] {
+            assert_eq!(go(&outer, there), Go::Yes);
+            // 关掉：回到自己的页面；常驻进程停了：说明页
+            assert_eq!(go(&format!("{O}/#/me"), there), Go::Yes);
+            assert_eq!(go(OWN, there), Go::Yes);
+            for u in [
+                &format!("{outer}?x"),
+                "http://localhost/",
+                "http://localhost:5000/x",
+                "https://localhost:5000/",
+                "http://localhost:5000@example.com/",
+                "blob:http://localhost:5000/1-2",
+                "https://example.com/",
+            ] {
+                assert_eq!(go(u, there), Go::No, "{u}");
+            }
+        }
+        assert_eq!(go(frame, true), Go::Yes);
+        assert_eq!(go(frame, false), Go::No);
+        for what in [
+            "retry",
+            "quit",
+            "open-data",
+            "open-release?dev-2026-12-29-071205-60f1008",
+        ] {
+            let u = format!("{OWN}{what}");
+            assert_eq!(go(&u, true), Go::No, "{u}");
+            assert_ne!(go(&u, false), Go::No, "{u}");
+        }
     }
 
     #[test]

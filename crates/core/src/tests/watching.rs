@@ -165,7 +165,7 @@ fn files_added_while_not_running_are_caught_up_once() {
     settle(&e);
     e.system = None;
     e.file("a.txt", "x");
-    e.system = Some(System::open(e.options.clone()).unwrap());
+    e.system = Some(Arc::new(System::open(e.options.clone()).unwrap()));
     settle(&e);
     assert_eq!(batches(&e), ["w：a.txt+0"]);
     e.restart();

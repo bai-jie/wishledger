@@ -6,10 +6,11 @@
 import { canvases } from "/canvas.js";
 import { chats } from "/chat.js";
 import { size } from "/contents.js";
-import { copy, dismissable, escape, feel, fill, h, u } from "/dom.js";
+import { copy, dismissable, escape, feel, fill, h, message, sink, u } from "/dom.js";
 import { SVG, appIcon, hue, icon, tile } from "/icons.js";
 import { frame, pictures, viewer } from "/pictures.js";
-import { carry, moving, slide, small } from "/touch.js";
+import { drawQr } from "/qr.js";
+import { carry, slide } from "/touch.js";
 
 /** 列表先显示几条。 */
 const FIRST = 50;
@@ -42,6 +43,8 @@ const number = (n) => n.toLocaleString("zh-CN", { maximumFractionDigits: 6 });
 const tied = (s) => s.replace(/(\d) (?=\p{Script=Han})/gu, "$1\u00a0");
 /** 列表右边的字短到该放在一行里：日期、金额。汉字算两格。 */
 const brief = (s = "") => [...s].reduce((n, c) => n + (c > "\u2e7f" ? 2 : 1), 0) <= 20;
+/** 只占一行的地方，换行写成空格。 */
+const oneLine = (s) => s.replace(/\s*\n\s*/g, " ");
 const pad = (n) => String(n).padStart(2, "0");
 /** 用户不想要动态效果。 */
 export const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches || document.documentElement.dataset.effects === "off";
@@ -137,7 +140,7 @@ const find = (root, key) => [...root.querySelectorAll(inputs)].find((e) => noteO
 
 // ---------- 小的部分 ----------
 
-const svg = (tag, props, ...children) => {
+export const svg = (tag, props, ...children) => {
   const e = document.createElementNS(SVG, tag);
   for (const [k, v] of Object.entries(props)) if (v !== undefined) e.setAttribute(k, v);
   for (const c of children.filter(Boolean)) e.append(typeof c === "string" ? document.createTextNode(escape(c)) : c);
@@ -188,6 +191,12 @@ const passage = (s) => {
     });
   } }, h("span", { role: "status" }, "复制")));
 };
+
+/** 二维码。里面写的能展开看：扫了会照着做，不能只听应用怎么说。 */
+const qr = ({ text: inside, label, note: more, code }) => note(h("figure", { class: "ui-qr" },
+  note(drawQr(code, label), { same: inside }),
+  h("figcaption", {}, h("strong", {}, label), more && h("span", {}, more)),
+  h("details", {}, h("summary", {}, "看里面写了什么"), text(inside))), { key: `qr ${label}` });
 
 export const table = (columns, rows) => h("div", { class: "ui-table", tabindex: "0", role: "region", "aria-label": "表格" }, h("table", {},
   h("thead", {}, h("tr", {}, columns.map((c) => h("th", { scope: "col" }, c)))),
@@ -242,6 +251,16 @@ function sift(v, fits) {
   if (!v.children || listed(v).length === 0) return v;
   const children = v.children.map((c) => sift(c, fits)).filter(Boolean);
   return children.some((c) => listed(c).length > 0) ? { ...v, children, collapsed: undefined } : null;
+}
+
+/** 从 `v` 到那张表单，中间的每一层；没有就是 undefined。`is`：看它的操作认是不是。 */
+function wayTo(v, is) {
+  if (v.type === "form") return is(v.action) ? [v] : undefined;
+  for (const x of [...(v.children ?? []), ...(v.tabs ?? []), ...(v.items ?? []), ...(v.days ?? []), ...(v.entries ?? []), ...(v.detail ?? [])]) {
+    const rest = wayTo(x, is);
+    if (rest) return [v, ...rest];
+  }
+  return undefined;
 }
 
 /** 里面有没有自己能按类别筛的。 */
@@ -429,7 +448,7 @@ function keepTicking() {
 // ---------- 日历 ----------
 
 /** 自己就占一大块的部件。 */
-const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "canvas", "chat"];
+const BLOCKS = ["stat", "card", "grid", "tabs", "list", "table", "chart", "calendar", "schedule", "timer", "image", "qr", "canvas", "chat"];
 const WEEK = ["一", "二", "三", "四", "五", "六", "日"];
 const dateOf = (s) => new Date(`${s}T12:00:00`);
 const nameOf = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -448,16 +467,22 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * 应用的框：上面写明是应用提供的，部件、悬浮按钮和弹出的内容都在框里面。
  * `act(action, values, label, key, { files, from })` 做一次操作，没有就是只看；`files` 是当场选的文件，`from` 是对话、画布引起的；`enabled()` 现在能不能操作；
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
- * `chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
+ * `still` 只是小样，不会动；`photo(from, place)` 在手机上拍一张、从相册选一张，见 phone.js；`chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, chat, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, photo, chat, still, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm, pictures: pics });
   const drafts = new Map();
   /** 表单里当场选的文件：哪个表单 → 字段名 → 文件。只在这里，点了提交才读 */
   const given = new Map();
-  /** 刚选的太大，没有收 */
-  const refused = new Set();
+  /** 刚选的没有收，为什么：哪一栏 → 一句话 */
+  const refused = new Map();
+  /** 照片 → 小图的地址 */
+  const thumbs = new Map();
+  /** 相机、相册开着 */
+  let snapping = false;
+  /** 正要露出来的那张表单，和它外面的每一层 */
+  let seeking = new Set();
   const opened = new Set();
   const tabs = new Map();
   const folds = new Map();
@@ -476,6 +501,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   /** 弹出了哪一个；画的时候找到它，内容放在 `sheet` */
   let up = null;
   let sheet = null;
+  /** 能弹出的每一个 → 画它里面的 */
+  const lifts = new Map();
   let sheetForms = new Set();
   let inSheet = false;
   let floating = null;
@@ -597,6 +624,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "timer": return timer(v);
       case "chat": return talk.draw(v, at);
       case "image": return image(v);
+      case "qr": return qr(v);
       default: return h("p", { class: "error-text" }, "不认识的部件，请刷新页面");
     }
   }
@@ -682,6 +710,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const title = v.title && h("span", { class: "ui-title", role: v.collapsed === undefined ? "heading" : undefined, "aria-level": v.collapsed === undefined ? "3" : undefined }, glyph(v.icon, info.color), v.title);
     if (v.collapsed === undefined) return h("div", { class: "ui-card" }, title, each(v.children, at));
     const key = local("card", v.title);
+    if (seeking.has(v)) folds.set(key, true);
     const shown = folds.get(key) ?? !v.collapsed;
     return note(h("div", { class: "ui-card folds" },
       note(el("button", { type: "button", class: "ui-fold", "aria-expanded": String(shown), onclick: () => { folds.set(key, !shown); again(); } }, title, icon("next")), { spot: key }),
@@ -699,6 +728,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   function pages(v, at) {
     const key = local("tabs", v.tabs.map((t) => t.label));
+    const sought = v.tabs.find((t) => seeking.has(t));
+    if (sought) tabs.set(key, sought.label);
     const now = Math.max(0, v.tabs.findIndex((t) => t.label === (tabs.get(key) ?? v.start)));
     if (v.style === "pages") {
       const { label, children } = v.tabs[now];
@@ -732,7 +763,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   function popup(v, at) {
     const key = local("popup", v.label);
-    lift(key, v.label, () => each(v.children, at));
+    lift(v, key, v.label, () => each(v.children, at));
     const e = note(el("button", { type: "button", class: `ui-press ${v.style ?? ""}`, "aria-haspopup": "dialog", onclick: () => open(key) }, face(v)), { spot: key, key });
     return floats(v, e);
   }
@@ -746,12 +777,21 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     return h("span", { hidden: true });
   }
 
-  /** 画到了弹出着的那一个。 */
-  function lift(key, title, content) {
-    if (up !== key || sheet) return;
-    inSheet = true;
-    sheet = { title, content: content() };
-    inSheet = false;
+  /** 画到了能弹出的一个：正弹出着就画里面的，不然等点了再画。`of` 是描述里的哪一样。 */
+  function lift(of, key, title, content) {
+    if (lifts.has(key)) return;
+    if (seeking.has(of)) up = key;
+    const here = [within, above, around];
+    const draw = () => {
+      const outer = [within, above, around];
+      [within, above, around] = here;
+      inSheet = true;
+      sheet = { title, content: content() };
+      inSheet = false;
+      [within, above, around] = outer;
+    };
+    lifts.set(key, draw);
+    if (up === key) draw();
   }
 
   /** 一条的右边。 */
@@ -776,7 +816,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
         act(q.action, {}, q.label, key);
         slid = null;
         if (!slides) close();
-        else again();
+        again();
       },
     }, q.icon && appIcon(q.icon), h("span", {}, q.label)), at, q.action, q.label, q.style === "danger"), { spot: slides ? `s${key}` : key, key });
   }
@@ -851,7 +891,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   }
 
   function row(i, at, all, hold) {
-    const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, i.subtitle),
+    const says = [i.title && h("span", { class: "t" }, i.title), i.subtitle && h("span", { class: "s" }, oneLine(i.subtitle)),
       i.tags?.length > 0 && h("span", { class: "tags" }, i.tags.map(pill))];
     const main = i.title !== undefined && [
       mark(i, all),
@@ -865,8 +905,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const task = main && kids[0]?.type === "checkbox" && kids[0].style === "task";
     const key = local("item");
     if (detail || quick) {
-      lift(key, i.title ?? kids.find((c) => c.type === "checkbox")?.label ?? "更多", () => [
-        i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, i.subtitle)), i.value && aside({ value: i.value })),
+      lift(i, key, i.title ?? kids.find((c) => c.type === "checkbox")?.label ?? "更多", () => [
+        i.title !== undefined && h("div", { class: "ui-row head" }, mark(i), h("span", { class: "names" }, i.subtitle && h("span", { class: "s" }, oneLine(i.subtitle))), i.value && aside({ value: i.value })),
         each(i.detail ?? [], `${at}/detail`),
         quick && h("div", { class: "ui-row" }, i.quick.map((q) => handy(q, at)))]);
     }
@@ -898,6 +938,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const images = sorted.filter((i) => i.image).map((i) => ({ path: i.image, alt: i.title, caption: i.subtitle }));
     // 只多出几条就不收；能拖着排的、正在搜的也不收
     const most = above && !order && !info.search && v.items.length > BRIEF_LIST + 4 ? BRIEF_LIST : FIRST;
+    if (v.items.some((i) => seeking.has(i))) opened.add(key);
     const all = opened.has(key) || v.items.length <= most;
     return h("div", { class: "ui-group" }, head,
       h("ul", { class: "ui-list" }, (all ? sorted : sorted.slice(0, most)).map((i, n) => inside(i.key, () => note(row(i, `${at}/`, images, hold(n)), { key: i.key })))),
@@ -936,20 +977,36 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       const gone = kept !== undefined && f.options && !kept.split("\n").every((x) => x === "" || f.options.includes(x));
       return (gone ? undefined : kept) ?? (f.value || (f.kind === "toggle" ? "false" : ""));
     };
+    const spotOf = (f) => `${key}/${f.name}`;
     const submit = (event) => {
       event.preventDefault();
       if (off(key)) return;
+      // 手机上照片那一栏是两个按钮，浏览器不会替我们查有没有填
+      const lacks = photo && fields.find((f) => f.photo && f.required && !(typed.get(f.name) && files.has(f.name)));
+      if (lacks) {
+        refused.set(spotOf(lacks), "还没有照片，先拍一张，或选一张。");
+        again();
+        return find(root, `${spotOf(lacks)}/camera`)?.focus();
+      }
       act(v.action, Object.fromEntries(fields.map((f) => [f.name, valueOf(f)])), v.submit, key, { files: new Map([...files].filter(([name]) => typed.get(name))) });
     };
     const [lead, ...rest] = fields;
     // 填一两样就能交的画成一行；日期、类别这些附在下面，不改也行
     const quick = !inSheet && !lead.hint && (lead.kind === "text" || (lead.kind === "number" && rest.length > 0 && lead.max === undefined))
       && rest.length <= EXTRAS && rest.every(brisk);
+    // 每一项都要填，就在上面说一次，不一项项标；开关总有个值，不算
+    const asked = fields.filter((f) => f.kind !== "toggle");
+    const every = !quick && asked.length > 1 && asked.every((f) => f.required);
     return note(el("form", { class: `ui-form ${quick ? "quick" : ""} ${quick && rest.length > 0 ? "with" : ""}`, onsubmit: submit },
-      fields.map((f) => (quick && f !== lead ? extra : field)(f, `${key}/${f.name}`, valueOf(f), (x, draw) => {
+      every && note(h("p", { class: "hint" }, "每一项都要填"), { key: "every" }),
+      fields.map((f) => (quick && f !== lead ? extra : field)(f, spotOf(f), valueOf(f), (x, draw) => {
         typed.set(f.name, x);
         if (draw) again();
-      }, quick, { files, first: f === fields.find((x) => x.kind === "file") })),
+      }, quick, {
+        every, files, first: f === fields.find((x) => x.kind === "file"),
+        // 系统收回过内存的话，回来放回这里。选的文件没有了，不能当作还选着
+        place: () => ({ app: info.app, form: v.action, field: f.name, values: Object.fromEntries([...typed].filter(([name]) => !files.has(name))) }),
+      })),
       note(place(h("button", { type: "submit", class: "ui-press primary", disabled: off(key) }, h("span", {}, v.submit)), at, v.action, v.submit), { spot: key })), { key });
   }
 
@@ -967,8 +1024,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       value && !f.required && el("button", { type: "button", class: "ui-more", disabled: off_, "aria-label": `不填${f.label}`, onclick: () => { set("", true); find(root, spot)?.focus(); } }, icon("close"))), { key: f.name });
   }
 
-  function field(f, spot, value, set, quick, picks) {
-    const label = h("span", { class: "label" }, f.label, f.required && !quick && h("span", { class: "required" }, "（必填）"));
+  function field(f, spot, value, set, quick, said) {
+    const label = h("span", { class: "label" }, f.label, f.required && !quick && !said?.every && h("span", { class: "required" }, "（必填）"));
     const hint = f.hint && h("span", { class: "hint" }, f.hint);
     // 字段名由应用起，会盖住表单自己的方法和属性（有个字段叫 remove，form.remove 就成了那个输入框）：加上前缀
     const props = { name: `field-${f.name}`, required: f.required, autocomplete: "off", disabled: !act || !enabled() };
@@ -979,7 +1036,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     if (f.kind === "toggle") {
       return wrap(note(el("input", { ...props, required: false, type: "checkbox", role: "switch", checked: value === "true", onchange: (e) => set(String(e.currentTarget.checked)) }), { spot }), "toggle");
     }
-    if (f.kind === "file") return note(h("div", { class: "ui-field" }, label, fileInput(f, props, spot, value, set, picks, hint)), { key: f.name });
+    if (f.kind === "file") return note(h("div", { class: "ui-field" }, label, fileInput(f, props, spot, value, set, said, hint)), { key: f.name });
     if (f.kind === "multi" || (f.kind === "select" && (pictured || (flat && f.required)))) {
       const multi = f.kind === "multi";
       const chosen = value.split("\n");
@@ -1008,35 +1065,83 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     return wrap(h("span", { class: "ui-stepper" }, by(-1, "−", "减一"), input, by(1, "＋", "加一")));
   }
 
-  /** 选一个文件：选择框是系统的，应用不能指定、不能预选，也看不到路径。 */
-  function fileInput(f, props, spot, value, set, { files, first }, hint) {
+  /**
+   * 选一个文件：选择框是系统的，应用不能指定、不能预选，也看不到路径。
+   * 要照片的，手机上是两个按钮，用系统的相机和相册；电脑上仍是选文件。
+   */
+  function fileInput(f, props, spot, value, set, { files, first, place }, hint) {
     const got = value && files.get(f.name);
     const most = info.picks_up_to ?? 0;
+    const snaps = f.photo && photo;
+    const take = (file) => {
+      const fits = file.size <= most;
+      if (fits) files.set(f.name, file);
+      if (fits) refused.delete(spot);
+      else refused.set(spot, `这个文件超过 ${size(most)}，它读不了，没有选上。`);
+      set(fits ? file.name : "", true);
+    };
     const pick = (e) => {
       const [file] = e.currentTarget.files;
       // 不清掉的话，再选同一个文件不会有动静
       e.currentTarget.value = "";
-      if (!file) return;
-      const fits = file.size <= most;
-      if (fits) files.set(f.name, file);
-      refused[fits ? "delete" : "add"](spot);
-      set(fits ? file.name : "", true);
+      if (file) take(file);
+    };
+    const snap = (from) => async () => {
+      if (snapping) return;
+      snapping = true;
+      try {
+        const file = await photo(from, place());
+        if (file) take(file);
+      } catch (e) {
+        refused.set(spot, message(e));
+        again();
+      } finally {
+        snapping = false;
+      }
     };
     const drop = () => {
       files.delete(f.name);
       set("", true);
-      find(root, spot)?.focus();
+      find(root, snaps ? `${spot}/camera` : spot)?.focus();
     };
+    const face = got && f.photo ? thumb(got) : appIcon(f.photo ? "image" : "file");
+    const says = [h("b", {}, got ? u(got.name) : f.photo ? "选一张照片…" : "选一个文件…"), got && h("small", {}, size(got.size))];
+    const shoot = (from, name, picture) => note(el("button", {
+      type: "button", class: "ui-press", disabled: props.disabled, "aria-label": `${f.label}：${name}`, onclick: snap(from),
+    }, appIcon(picture), h("span", {}, name)), { spot: `${spot}/${from}`, key: from });
     return [
-      h("div", { class: `ui-file ${got ? "on" : ""}` },
-        h("label", {}, note(el("input", { ...props, type: "file", required: f.required && !got, "aria-label": got ? `${f.label}，选了 ${escape(got.name)}` : f.label, onchange: pick }), { spot }),
-          appIcon("file"), h("b", {}, got ? u(got.name) : "选一个文件…"), got && h("small", {}, size(got.size))),
-        got && note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `不选${f.label}`, onclick: drop }, icon("close")), { spot: `${spot}/x` })),
-      refused.has(spot) && !got && h("span", { class: "hint bad", role: "alert" }, `这个文件超过 ${size(most)}，它读不了，没有选上。`),
+      snaps && !got ? note(h("div", { class: "ui-snap" }, shoot("camera", "拍照", "camera"), shoot("album", "选照片", "image")), { key: "snap" })
+        : note(h("div", { class: `ui-file ${got ? "on" : ""}` },
+          snaps ? h("div", { class: "ui-file-is" }, face, says)
+            : h("label", {}, note(el("input", { ...props, type: "file", accept: f.photo ? "image/*" : undefined, required: f.required && !got, "aria-label": got ? `${f.label}，选了 ${escape(got.name)}` : f.label, onchange: pick }), { spot }), face, says),
+          got && note(el("button", { type: "button", class: "ui-more", disabled: props.disabled, "aria-label": `不选${f.label}`, onclick: drop }, icon("close")), { spot: `${spot}/x` })), { key: "file" }),
+      refused.has(spot) && !got && h("span", { class: "hint bad", role: "alert" }, refused.get(spot)),
       hint,
       // 一个表单里说一遍就够了
-      first && h("span", { class: "hint" }, `只有你选的会交给它，最大 ${size(most)}。读过的内容它可能会留着。`),
+      first && h("span", { class: "hint" }, `只有你${snaps ? "拍的、选的这一张" : "选的"}会交给它，最大 ${size(most)}。读过的内容它可能会留着。`),
     ];
+  }
+
+  /** 选好的照片的小图，看得出拍的是哪一张；浏览器画不出来的只有图标。 */
+  function thumb(file) {
+    if (!thumbs.has(file)) thumbs.set(file, URL.createObjectURL(file));
+    const src = thumbs.get(file);
+    if (!src) return appIcon("image");
+    const broken = () => {
+      URL.revokeObjectURL(src);
+      thumbs.set(file, null);
+      again();
+    };
+    return note(el("img", { class: "ui-thumb", src, alt: "", draggable: "false", onerror: broken }), { key: src });
+  }
+  /** 不要了的照片，小图也放掉。 */
+  function sweep(all = false) {
+    const kept = new Set(all ? [] : [...given.values()].flatMap((m) => [...m.values()]));
+    for (const [file, url] of thumbs) {
+      if (kept.has(file)) continue;
+      if (url) URL.revokeObjectURL(url);
+      thumbs.delete(file);
+    }
   }
 
   // ---------- 日历 ----------
@@ -1046,6 +1151,8 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const monthAt = (n) => `${Math.floor(n / 12)}-${pad((n % 12) + 1)}`;
     const no = (m) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5)) - 1;
     const turn = local("calendar", all.month);
+    const sought = all.days.find((d) => seeking.has(d));
+    if (sought) tabs.set(turn, sought.date.slice(0, 7));
     const [from, to] = all.month ? [no(all.from ?? all.month), no(all.to ?? all.month)] : [];
     const at_ = all.month && Math.min(to, Math.max(from, no(tabs.get(turn) ?? all.month)));
     const v = all.month ? { ...all, month: monthAt(at_) } : all;
@@ -1064,7 +1171,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       return inside(name, () => {
         if (d.detail?.length > 0) {
           const key = local("day");
-          lift(key, `${date.getMonth() + 1} 月 ${date.getDate()} 日`, () => each(d.detail, `${at}/${name}`));
+          lift(d, key, `${date.getMonth() + 1} 月 ${date.getDate()} 日`, () => each(d.detail, `${at}/${name}`));
           return note(el("button", { ...props, type: "button", "aria-haspopup": "dialog", onclick: () => open(key) }, says), { spot: key, key: name });
         }
         if (d.action) {
@@ -1116,7 +1223,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       const put = (x) => styled(x, { "--from": hours(from), "--long": String((to - from) / 60), "--column": String(column), "--columns": String(columns) });
       if (e.detail?.length > 0) {
         const key = local("entry");
-        lift(key, e.title, () => [text(when, "hint"), each(e.detail, `${at}/detail`)]);
+        lift(e, key, e.title, () => [text(when, "hint"), each(e.detail, `${at}/detail`)]);
         return note(put(el("button", { ...props, type: "button", "aria-haspopup": "dialog", onclick: () => open(key) }, says)), { spot: key, key: e.key });
       }
       if (e.action) {
@@ -1130,12 +1237,20 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
   // ---------- 弹出 ----------
 
   function open(key) {
+    if (!lifts.has(key)) return;
     up = key;
-    again();
-    const box = dialog;
+    sheet = null;
+    sheetForms = new Set();
+    lifts.get(key)();
+    if (dialog) leave();
+    // 别处都没有变，只放上弹出的这一块：很长的列表重画一遍，点了要等一下才升起来
+    const box = paintSheet();
+    if (leaving) leaving.before(box);
+    else over.append(box);
+    ready(box);
     // 手机上自动进输入框会马上弹出键盘，挡住别的字段
-    const field = matchMedia("(pointer: fine)").matches && box?.querySelector(".ui-field input:not([type=radio], [type=checkbox], [type=file]), .ui-field textarea");
-    (field || box)?.focus({ preventScroll: true });
+    const field = matchMedia("(pointer: fine)").matches && box.querySelector(".ui-field input:not([type=radio], [type=checkbox], [type=file]), .ui-field textarea");
+    (field || box).focus({ preventScroll: true });
   }
 
   /** 退下去的那一个：重画时留着它，动完再去掉。 */
@@ -1146,19 +1261,15 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     const d = leaving = note(dialog, LEFT);
     dialog = null;
     onsheet(null);
-    d.inert = true;
     if (d.open) d.close();
-    setTimeout(() => {
-      d.remove();
-      if (leaving === d) leaving = null;
-    }, small() && moving() ? 240 : 0);
+    sink(d).then(() => { if (leaving === d) leaving = null; });
   }
   function close() {
     if (!dialog) return;
     const key = up;
-    up = null;
+    up = sheet = null;
+    sheetForms = new Set();
     leave();
-    again();
     find(root, key)?.focus({ preventScroll: true });
   }
 
@@ -1239,6 +1350,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
     sheet = null;
     floating = null;
     sheetForms = new Set();
+    lifts.clear();
     const now = h("div", {}, bare(info.view) ?? one(info.view, "0"));
     const space = roomy(now);
     if (space && floating) {
@@ -1256,6 +1368,22 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       morphChildren(body, now);
       morphChildren(over, layers);
     }
+    root.classList.toggle("floats", !!floating);
+    if (floating && !still) {
+      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+      soon();
+    }
+    // 大块的够多，宽屏上才分成两栏
+    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
+    ready(root);
+    talk.settle();
+    drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
+    sweep();
+    first = false;
+  }
+
+  /** `box` 里刚放上的：面板升起来，图表、图片、计时开始。 */
+  function ready(box) {
     const shown = over.querySelector("dialog.ui-sheet:not([inert])");
     if (shown && shown !== dialog) {
       dialog = shown;
@@ -1266,26 +1394,16 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       shown.showModal();
       onsheet(told);
     }
-    root.classList.toggle("floats", !!floating);
-    if (floating) {
-      document.addEventListener("scroll", onScroll, { capture: true, passive: true });
-      soon();
-    }
-    // 大块的够多，宽屏上才分成两栏
-    root.classList.toggle("wide", info.view.type === "column" && info.view.children.filter((v) => BLOCKS.includes(v.type)).length >= 3 && !root.querySelector(".ui-chat"));
-    root.querySelectorAll(".ui-plot").forEach((e) => {
+    box.querySelectorAll(".ui-plot").forEach((e) => {
       const { start, started } = noteOf(e);
       if (!start || started) return;
       note(e, { started: true });
-      start(first && !calm() && !document.querySelector("#main[data-again]"));
+      start(first && !still && !calm() && !document.querySelector("#main[data-again]"));
     });
-    pics.settle(root);
-    talk.settle();
-    drawn.settle([...root.querySelectorAll(".ui-canvas")].map((e) => [e, noteOf(e).canvas, noteOf(e).key]));
-    const moving = root.querySelectorAll(".ui-timer, .ui-schedule .now");
+    pics.settle(box);
+    const moving = box.querySelectorAll(".ui-timer, .ui-schedule .now");
     moving.forEach(tick);
     if (moving.length > 0) keepTicking();
-    first = false;
   }
 
   return {
@@ -1311,6 +1429,37 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       pics.stop();
       talk.stop();
       drawn.stop();
+      sweep(true);
+    },
+    /**
+     * 替用户放进一张表单，打开它所在的地方；他自己看过、改过再交。没有这张表单就什么都不放，返回 false。
+     * 放不进去的（没有这一栏、不是那一种、文件太大）不放。
+     */
+    bring({ form, action, values = {}, files = new Map(), problem }) {
+      const way = wayTo(info.view, (a) => (form ? keyOf(a) === keyOf(form) : a.name === action));
+      if (!way) return false;
+      const key = `f${keyOf(way.at(-1).action)}`;
+      const typed = drafts.get(key) ?? drafts.set(key, new Map()).get(key);
+      const picked = given.get(key) ?? given.set(key, new Map()).get(key);
+      for (const f of way.at(-1).fields) {
+        const file = files.get(f.name);
+        const words = values[f.name];
+        if (f.kind !== "file" && typeof words === "string") typed.set(f.name, f.kind === "text" ? words.replace(/\s*\n\s*/g, " ") : words);
+        if (f.kind !== "file" || !file) continue;
+        if (file.size > (info.picks_up_to ?? 0)) {
+          refused.set(`${key}/${f.name}`, `这个文件超过 ${size(info.picks_up_to ?? 0)}，它读不了，没有选上。`);
+          continue;
+        }
+        picked.set(f.name, file);
+        typed.set(f.name, file.name);
+      }
+      const about = problem && way.at(-1).fields.find((f) => f.name === problem.field);
+      if (about) refused.set(`${key}/${about.name}`, problem.says);
+      seeking = new Set(way);
+      again();
+      seeking = new Set();
+      find(root, key)?.closest("form")?.scrollIntoView({ block: "center" });
+      return true;
     },
     /** 焦点在哪，重画后放回去。 */
     remember() {

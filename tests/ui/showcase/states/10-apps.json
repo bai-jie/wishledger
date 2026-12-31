@@ -63,6 +63,7 @@
       { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
         "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
     ] }, "steps": [{ "fill": "ask", "text": "提醒" }] },
+    { "id": "home-find-sample", "title": "找应用：还没装的现成应用", "page": "#/apps", "steps": [{ "fill": "ask", "text": "记" }] },
     { "id": "home-arrange", "title": "整理", "page": "#/apps", "answers": {
       "apps": [
       { "$like": "app.expense" },
@@ -103,6 +104,9 @@
         { "kind": "failing", "app": "page-watch", "text": "连续失败 4 次，最近一次：网站返回了状态码 503", "run_id": null },
         { "kind": "unanswered", "app": "tidy-downloads", "text": "有 1 个请求没等到你答复，可以在“待批准”里答复，让它重新运行一次", "run_id": null }
       ] } },
+    { "id": "home-helping", "title": "帮忙连接用不了", "page": "#/apps", "answers": {
+      "apps": [{ "$like": "app" }, { "$like": "app.tidy" }],
+      "problems": [{ "kind": "stuck", "app": null, "text": "别的设备现在不能经这一台连接：TCP 端口 7443 已经被别的程序占用，换一个端口", "run_id": null }] } },
     { "id": "apps-empty", "title": "还没有应用", "page": "#/apps", "answers": { "apps": [] } },
     { "id": "apps-import", "title": "打开应用文件", "page": "#/wish", "steps": [{ "click": "打开应用文件" }] },
     { "id": "apps-first", "title": "第一次打开，还没有模型", "page": "#/apps", "answers": { "apps": [], "wish_notice": { "text": "", "to": "claude", "accepted": false, "no_model": true, "records_input": false } } },

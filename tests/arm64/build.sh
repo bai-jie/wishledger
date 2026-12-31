@@ -8,6 +8,8 @@ export ANDROID_NDK_ROOT=$1 CC_aarch64_linux_android=$clang CXX_aarch64_linux_and
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$clang
 # 新的 NDK 的 libc.a 自带一份 Rust 标准库，和我们的重名；它还要编译器的 builtins
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-Wl,--allow-multiple-definition -C link-arg=$("$clang" -print-libgcc-file-name)"
+# 静态链接后 getrandom 这个库找不到系统的函数，会改成打开 /dev/urandom，网络进程关起来以后打不开；动态链接的不会
+CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS+=' --cfg getrandom_backend="linux_getrandom"'
 # 不优化的话，在模拟的机器里类型检查会超时
 export CARGO_PROFILE_DEV_OPT_LEVEL=1 CARGO_PROFILE_DEV_DEBUG=0
 mkdir -p "$2"

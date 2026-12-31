@@ -31,6 +31,7 @@ use crate::{
     core::Core,
     failure::CLOSED,
     filling::Draft,
+    handed::{HandedOver, handed},
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
@@ -39,7 +40,7 @@ use crate::{
     picking::Picks,
     secrets::site_shown,
     send_items::SendItems,
-    sends::{self, InRun, PerDay},
+    sends::{self, Always, InRun, PerDay},
     switches::AutoSends,
     text::{clip, exact},
     types::{RequestError, RequestResult, Resource},
@@ -62,6 +63,9 @@ pub struct PendingApproval {
     /// 别的应用实现的能力：照约定逐项列出这一次交出的。有它时 `args` 里的二进制内容换成了一句话
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<AskedField>,
+    /// 应别的应用的请求往网站提交时：那个应用交出来的。要发出去的是 `detail`，以它为准
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<HandedOver>,
     /// 细节，如文件改动
     pub detail: String,
     /// 往网站提交 JSON、表单时：`detail` 里的正文逐项列出来
@@ -106,7 +110,8 @@ pub struct PendingApproval {
     pub tap: Option<String>,
 }
 
-/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
+/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站，
+/// 由别的应用请求出来的，也只管由同样几个应用请求的。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SendOffer {
     pub site: String,
@@ -114,14 +119,14 @@ pub struct SendOffer {
     pub batch: u32,
     /// 能不能选“以后都允许”；有别的规则要求询问时不能
     pub always: bool,
-    /// 选“以后都允许”的上限先填什么，和 24 小时内已经自动提交几次
+    /// 选“以后都允许”的几样先填什么，和 24 小时内已经自动提交几次
     pub auto: AutoSends,
     /// 选“以后都允许”要知道的
     pub notes: Vec<String>,
     /// 清单写了只能提交什么的，每一种的全文
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub full: String,
-    /// 允许过，但次数用完了，所以又问
+    /// 允许过，为什么又问：次数用完了、期限到了、选的是只在他操作时
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub again: Option<String>,
 }
@@ -149,7 +154,7 @@ pub struct Said {
     /// 这次运行里，这一条都允许
     pub whole_run: bool,
     /// 往网站提交的，以后都允许
-    pub always: Option<PerDay>,
+    pub always: Option<Always>,
     /// 要权限的卡，以后给不给
     pub optional: Option<OptionalAnswer>,
 }
@@ -159,7 +164,7 @@ const GAVE: &str = "给它，以后你操作时都有";
 pub(crate) const REFUSED_IT: &str = "不给，以后也不问";
 
 /// 请求的参数写成 JSON，连同要做什么的说明，超过它就不能批准：太长，用户核对不了。
-const MAX_SHOWN: usize = 100_000;
+pub(crate) const MAX_SHOWN: usize = 100_000;
 
 fn command_view(q: &DecideRequest) -> Option<CommandView> {
     let workdir = q.workdir.as_ref().filter(|_| q.capability == "cmd.run")?;
@@ -314,6 +319,7 @@ impl AskedInRun {
             used: (0, None),
             q: DecideRequest {
                 raw_files: Default::default(),
+                handed: None,
                 ..q.clone()
             },
             app: q.app_id.clone(),
@@ -483,6 +489,7 @@ pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
         p.contract,
         args,
         p.fields,
+        p.handed,
         p.summary,
         p.detail,
         p.items,
@@ -529,6 +536,8 @@ impl Core {
         Approver {
             store: &self.store,
             home: self.home(),
+            // 看不了时间的，有期限的都当作到了
+            now: self.latest_now().unwrap_or(i64::MAX),
         }
     }
 
@@ -708,6 +717,7 @@ impl Core {
             contract: None,
             args: Value::Null,
             fields: vec![],
+            handed: None,
             summary: format!("先填好设置，才能用“{}”", g.title),
             detail: String::new(),
             items: None,
@@ -834,6 +844,7 @@ impl Core {
             contract: q.contract.clone(),
             args: (shown.as_ref()).map_or_else(|| q.args.clone(), |s| s.args.clone()),
             fields: shown.map(|s| s.fields).unwrap_or_default(),
+            handed: handed(q, &touched),
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),
             items: (q.capability == capability::SEND)
@@ -888,8 +899,8 @@ impl Core {
         }
         p.digest = digest(&p, &q.args);
         let event = a.in_run.and_then(|r| r.event);
-        // 靠用到时才要的权限的，只有用户操作时能做：重新运行也做不成，不留着等他之后批准
-        let later = event.filter(|_| !touched.iter().any(|i| i.later()));
+        // 只有用户操作时能做的，重新运行也做不成，不留着等他之后批准
+        let later = event.filter(|_| !touched.iter().any(|i| i.needs_tap()));
         // 不等了。一次运行只存第一个：重新运行时，后面的会当场再问
         let not_waiting = |why: &str| {
             let missed = |r: &AskedInRun| r.missed.swap(true, Ordering::Relaxed);
@@ -1042,29 +1053,44 @@ impl Core {
         let Some(e) = mine.next() else {
             return Ok(None);
         };
-        let auto = e.auto.unwrap_or(AutoSends {
-            per_day: PerDay::default(),
-            used: 0,
-            notice: self.limits().many_sends,
-        });
-        // 别的规则要求问的，不是因为次数
-        let full = e.choice == Choice::Allow
-            && need.rules.is_empty()
-            && auto.per_day.most.is_some_and(|n| auto.used >= n);
+        let by = q.by();
+        let own = e.choice;
+        // 别的应用请求它提交的，和它自己要提交的分开选
+        let (choice, auto, notes) = match e.auto {
+            Some(auto) if by.is_empty() => (e.choice, auto, e.opens),
+            _ => {
+                let i = touched.iter().find(|i| i.of == e.of);
+                let (choice, auto) = self.chosen_for(&q.app_id, i.copied(), &e.of, &by)?;
+                (choice, auto, self.opens_for(&by, e.allows))
+            }
+        };
+        let n = auto.used;
+        let again = match choice {
+            // 别的规则要求问的，不是因为这些
+            _ if !need.rules.is_empty() => None,
+            Choice::Allow if auto.terms.when.is_some() && !q.tapped => {
+                Some("你选的是只在你操作它时直接提交，这一次不是，所以问你".into())
+            }
+            Choice::Allow if auto.terms.per_day.most.is_some_and(|most| n >= most) => Some(
+                format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你"),
+            ),
+            _ if auto.expired => Some("你允许它自动提交的期限到了，所以又问你".into()),
+            Choice::Ask if !by.is_empty() && own == Choice::Allow => {
+                Some("你允许过的是它自己要提交的，这一次是别的应用请求它提交的，所以问你".into())
+            }
+            _ => None,
+        };
         Ok(Some(SendOffer {
             site: site_shown(site, Some(&self.secret_specs()?)),
             batch: (touched.iter())
-                .filter_map(|i| i.limits.as_ref()?.per_run)
+                .filter_map(|i| i.limits.as_ref()?.per_run())
                 .fold(sends::BATCH, u32::min),
             // 只给了这一次的，谈不上以后
             always: need.rules.is_empty() && !self.only_once(q)?,
-            again: full.then(|| {
-                let n = auto.used;
-                format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你")
-            }),
+            again,
             auto,
-            notes: e.opens,
-            full: e.send_full,
+            notes,
+            full: e.allows_full,
         }))
     }
 
@@ -1213,7 +1239,7 @@ impl Core {
             always,
             optional,
         } = said;
-        self.check_per_day(always)?;
+        self.check_per_day(always.map(|a| PerDay { most: a.most }))?;
         let mut notice = None;
         let Some(_answering) = self.approvals.answering(id) else {
             return Err(CommandError::new(
@@ -1231,7 +1257,7 @@ impl Core {
                 format!("已经不允许了，这次批准没有生效：{}", basis.shown()),
             ));
         }
-        if let Some(per_day) = always {
+        if let Some(always) = always {
             let waits = {
                 let s = self.approvals.state.lock().unwrap();
                 let p = s.pending.get(&id);
@@ -1249,7 +1275,8 @@ impl Core {
                 let mut items = approver.touched(q);
                 items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
-                self.always_send(&q.app_id, &items, site(q).unwrap_or_default(), per_day)?;
+                let site = site(q).unwrap_or_default();
+                self.always_send(&q.app_id, &items, site, &q.by(), always)?;
             }
         }
         if let Some(o) = optional {

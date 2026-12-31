@@ -3,6 +3,7 @@
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, field, fill, h, handIn, message, named, raise, refill, thenGo, toast, turns, u } from "/dom.js";
+import { may, onlyThere } from "/guest.js";
 import { icon } from "/icons.js";
 import { replace } from "/moves.js";
 import { storing } from "/secret.js";
@@ -48,9 +49,9 @@ function all({ accounts, name }) {
   return [h("h1", {}, "邮箱"),
     accounts.length === 0
       ? empty("还没有加过邮箱", h("p", {}, "加了以后，可以让应用读里面的邮件，比如收到电子发票就把金额记下来。"),
-        h("a", { class: "button primary", href: page("add") }, "添加邮箱"))
+        h("a", { class: "button primary", href: page("add"), needs: "set_mail_account" }, "添加邮箱"))
       : h("section", { "aria-labelledby": "mails" },
-        h("div", { class: "heading" }, h("h2", { id: "mails" }, "加过的"), h("a", { href: page("add"), "aria-label": "添加邮箱" }, "添加")),
+        h("div", { class: "heading" }, h("h2", { id: "mails" }, "加过的"), h("a", { href: page("add"), "aria-label": "添加邮箱", needs: "set_mail_account" }, "添加")),
         h("ul", { class: "rows" }, accounts.map(row))),
     h("p", { class: "hint" }, "应用只读得到你给它选的那个文件夹，而且只能读：不发信，不删信，也不改成已读。"),
     h("p", { class: "hint" }, "像验证码、重置密码的邮件，默认不给应用看；是按字眼认的，认不全。")];
@@ -63,7 +64,7 @@ function one({ accounts, servers, name }, address, redraw) {
     await run("try_mail_account", { address });
     toast("能登录，收件箱也打得开");
     await redraw();
-  }, {}, "正在登录…");
+  }, { needs: "try_mail_account" }, "正在登录…");
   const by = a.used_by.map((id) => h("li", {}, h("a", { class: "row", href: `#/app/${encodeURIComponent(id)}` },
     h("span", { class: "row-main" }, named(name(id), id)), icon("next"))));
   const remove = async () => {
@@ -84,9 +85,9 @@ function one({ accounts, servers, name }, address, redraw) {
       : h("div", { class: "buttons" }, test("试一下能不能收信")),
     h("section", { "aria-labelledby": "users" }, h("h2", { id: "users" }, "用它的应用"),
       by.length > 0 ? h("ul", { class: "rows" }, by) : h("p", { class: "hint" }, "还没有。要读邮件的应用，在它的设置里选这个邮箱和一个文件夹。")),
-    h("section", { "aria-labelledby": "change" }, h("h2", { id: "change" }, "换授权码"),
-      h("div", { "data-keep": `mail ${address}` }, changing(a, redraw))),
-    h("div", { class: "folds" }, action("删除这个邮箱", remove, { class: "danger-outline" }))];
+    may("set_mail_account") ? h("section", { "aria-labelledby": "change" }, h("h2", { id: "change" }, "换授权码"),
+      h("div", { "data-keep": `mail ${address}` }, changing(a, redraw))) : h("p", { class: "hint" }, `${onlyThere("换授权码、删除")}。`),
+    h("div", { class: "folds", needs: "remove_mail_account" }, action("删除这个邮箱", remove, { class: "danger-outline" }))];
 }
 
 // ---------- 填一个 ----------
@@ -104,7 +105,7 @@ function at(servers, address) {
 const input = (name, props) => h("input", { name, autocomplete: "off", spellcheck: "false", autocapitalize: "off", ...props });
 const codeInput = (placeholder) => input("code", { type: "password", autocomplete: "new-password", placeholder });
 const KEPT = "存进这台设备的密钥库，应用看不到，保存后也不再显示。只会发给";
-const form = (...inside) => h("form", { class: "more", novalidate: true, onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") }, inside);
+const form = (...inside) => h("form", { class: "more", novalidate: true, needs: "set_mail_account", onsubmit: (e) => e.preventDefault(), oninput: (e) => e.currentTarget.setAttribute("data-changed", "") }, inside);
 const portOf = (text) => {
   const n = Number(text);
   if (!Number.isInteger(n) || n < 1 || n > 65535) throw invalid("端口要填数字，一般是 993");
@@ -187,6 +188,10 @@ function newForm(servers, done, also) {
 }
 
 async function adding(root) {
+  if (!may("set_mail_account")) {
+    fill(root, back(), empty(onlyThere("添加邮箱")));
+    return { title: "添加邮箱" };
+  }
   const { servers } = await run("mail_accounts");
   const gone = () => thenGo(async () => {}, () => page(), replace);
   fill(root, back(), h("h1", {}, "添加邮箱"),

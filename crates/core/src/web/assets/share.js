@@ -2,7 +2,8 @@
 
 import { importApp, inspectApp, onPhone, run } from "/api.js";
 import { armed } from "/apps.js";
-import { action, block, button, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
+import { action, block, button, confirm, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
+import { guest, onlyThere } from "/guest.js";
 import { tile } from "/icons.js";
 import { replace } from "/moves.js";
 import { hand, store } from "/phone.js";
@@ -54,6 +55,10 @@ const whole = (text) => {
 
 /** 分享一个应用。页面上看到的就是要发出去的那一份。 */
 export async function show(root, { id: app, reload }) {
+  if (guest()) {
+    fill(root, h("a", { class: "back", href: link("app", app) }, "回到应用"), empty(onlyThere("分享"), h("p", {}, "从别的设备打开时，存不了文件。")));
+    return { title: "分享" };
+  }
   const find = async () => (await run("apps")).find((a) => a.app === app);
   const info = await find();
   if (!info) {
@@ -140,9 +145,9 @@ let typed = [];
 document.addEventListener("input", (e) => {
   if (e.target.matches?.("textarea, input:not([type=checkbox], [type=radio], [type=file])") && !typed.includes(e.target)) typed.push(e.target);
 }, true);
-const busy = () => {
+const writing = () => {
   typed = typed.filter((e) => e.isConnected);
-  return document.querySelector("dialog[open], form[data-changed]") || typed.some((e) => e.value !== "");
+  return document.querySelector("form[data-changed]") || typed.some((e) => e.value !== "");
 };
 
 /** 先留着，等页面能显示了再看。 */
@@ -150,19 +155,37 @@ export const hold = (got) => { held = got; };
 
 function look(got) {
   hold(got);
-  document.getElementById("incoming")?.remove();
   if (location.hash === "#/received") window.dispatchEvent(new HashChangeEvent("hashchange"));
   else location.hash = "#/received";
 }
 
-/** 外面交来一个文件，只到“看一看”那一页。用户正在做别的就先问，不换掉他的页面。 */
-export function take(got) {
-  if (!busy()) return look(got);
+/** 弹出来问的时候又交来了别的：答应的话，看最后来的那个。 */
+let latest;
+
+/** 外面交来的，用户正在做别的就先问，不换掉他的页面。`what`：说收到了什么；`go`：去看。 */
+export async function offer(what, go) {
   document.getElementById("incoming")?.remove();
-  document.body.append(h("div", { id: "incoming", role: "status" }, h("p", {}, "收到了文件 ", u(got.name)),
-    h("div", { class: "buttons" }, button("看一看", () => look(got)),
-      button("不看", (e) => e.target.closest("#incoming").remove(), { class: "quiet" }))));
+  const open = () => [...document.querySelectorAll("dialog[open]")];
+  if (open().length > 0) {
+    // 开着弹出的面板时，压在它下面的看不清、也点不到，所以也弹出来
+    const asked = latest;
+    latest = go;
+    if (asked) return;
+    const yes = await confirm({ title: what, body: writing() ? "正在填的还没有提交，现在去看就没有了。" : "现在开着的这个会关上。", ok: "看一看" });
+    const to = latest;
+    latest = undefined;
+    if (!yes) return;
+    for (const d of open()) d.close();
+    return to();
+  }
+  if (!writing()) return go();
+  const box = h("div", { id: "incoming", role: "status" }, h("p", {}, what),
+    h("div", { class: "buttons" }, button("看一看", () => { box.remove(); go(); }), button("不看", () => box.remove(), { class: "quiet" })));
+  document.body.append(box);
 }
+
+/** 外面交来一个文件，只到“看一看”那一页。 */
+export const take = (got) => offer(["收到了文件 ", u(got.name)], () => look(got));
 
 /** 把文件拖进窗口。没登录时也要拦住，不然浏览器会离开这一页去打开它。 */
 export function dropping(ready) {
@@ -182,7 +205,7 @@ export function dropping(ready) {
   });
 }
 
-const other = () => h("div", { class: "importing" }, h("p", {}, "也可以自己选一个应用文件："), choosing(take));
+const other = () => h("div", { class: "importing", needs: "import_app" }, h("p", {}, "也可以自己选一个应用文件："), choosing(take));
 
 /** 收到的应用文件：装之前看里面有什么。 */
 export async function received(root) {

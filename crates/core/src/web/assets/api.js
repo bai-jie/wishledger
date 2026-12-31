@@ -1,6 +1,11 @@
 // 和常驻进程通信，浏览器里和桌面版里一样；安卓版不开端口，经 app 给的消息通道。
+//
+// 从别的设备打开的也是这一份，由那台设备转交，它的版本可能比这里旧或新。所以这几样定了就不能改
+// （docs/devices.md 的“两台的版本不同”）：网址里的 `#code=`、`/api/login` 的问和答、
+// `X-Wishledger-Token`，回答里的 `offline`；安卓版的消息通道怎么要、怎么问、怎么答。
 
 const KEY = "wishledger-token";
+const HOST = "wishledger.invalid";
 
 /** 命令失败：code 是核心给的错误类型；offline 是连不上，logged-out 是登录失效。 */
 export class ApiError extends Error {
@@ -10,11 +15,15 @@ export class ApiError extends Error {
   }
 }
 
-/** 在安卓版里。这个地址不存在，只有 app 自己的 WebView 打得开（android/ 里的 Page.kt）。 */
-export const onPhone = () => location.hostname === "wishledger.invalid";
+/** 在安卓版里，看的是手机自己。这个地址不存在，只有 app 自己的 WebView 打得开（android/ 里的 Page.kt）。 */
+export const onPhone = () => location.hostname === HOST;
+/** 在安卓版里，看的可能是别的设备：它在 `设备公钥的一段.` 开头的地址上。 */
+const inApp = () => onPhone() || location.hostname.endsWith(`.${HOST}`);
+/** 这个窗口开在别的设备上：在它的页面的框里，或在它的安卓版里。能做什么见 guest.js。 */
+export const away = () => window.parent !== window || (inApp() && !onPhone());
 
-/** 在桌面版的窗口里：打开窗口时它先写好的（那边的 `main.rs`）。 */
-export const onDesktop = () => globalThis.wishledgerDesktop === true;
+/** 在桌面版的窗口里，看的是这一台自己：打开窗口时它先写好的（那边的 `main.rs`）。 */
+export const onDesktop = () => globalThis.wishledgerDesktop === true && !away();
 
 let port;
 /** 外壳自己说的：返回手势到哪里了，或点了通知要打开哪一页。 */
@@ -23,7 +32,7 @@ export const hears = (f) => { hearing = f; };
 const asked = new Map();
 /** 在等了才向 app 要通道，免得给早了收不到。 */
 const connected = new Promise((done) => {
-  if (!onPhone()) return;
+  if (!inApp()) return;
   window.addEventListener("message", (e) => {
     // 只有 app 会发：没有别的网页拿得到这个窗口
     if (e.data !== "wishledger" || e.ports.length !== 1) return;
@@ -64,29 +73,50 @@ async function ask(path, body, timeout) {
   }
 }
 
+/** 登录后的令牌。在框里时浏览器可能不许存，就只留在这个窗口里，刷新后要重新打开。 */
+let token = "";
+function keep(t) {
+  token = t;
+  try {
+    localStorage.setItem(KEY, t);
+  } catch {
+    // 记着就够用
+  }
+}
+/** 每次都读存着的：别的窗口又登录过的话，cookie 已经换了，令牌要跟着换。 */
+function kept() {
+  try {
+    return localStorage.getItem(KEY) ?? token;
+  } catch {
+    return token;
+  }
+}
+
+const UNKNOWN = "连不上后台，不知道操作有没有完成。恢复后先看“动态”";
+
 async function post(path, body, timeout = 60_000) {
   let r;
+  let answer;
   try {
-    if (onPhone()) {
+    if (inApp()) {
       r = await ask(path, body, timeout);
-      if (r.ok) return r.json();
     } else {
       r = await fetch(path, {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Wishledger-Token": localStorage.getItem(KEY) ?? "",
-        },
+        headers: { "Content-Type": "application/json", "X-Wishledger-Token": kept() },
         body: body instanceof Blob ? body : JSON.stringify(body),
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(timeout),
       });
-      if (r.ok) return await r.json();
     }
+    if (r.ok) answer = await r.json();
   } catch {
-    throw new ApiError("offline", "连不上后台，不知道操作有没有完成。恢复后先看“动态”");
+    throw new ApiError("offline", UNKNOWN);
   }
+  // 两台设备之间断开了：转交的那一台分得清是没有做，还是不知道做了没有
+  if (answer?.error?.code === "offline") throw new ApiError("offline", answer.error.message);
+  if (r.ok) return answer;
   if (r.status === 401) throw new ApiError("logged-out", "登录已失效");
   throw new ApiError("internal", `界面出错（${r.status}）`);
 }
@@ -96,8 +126,7 @@ export async function login() {
   const [, code, page] = /^#code=([0-9a-f]+)(\/.*)?$/.exec(location.hash) ?? [];
   if (!code) return;
   history.replaceState(null, "", `/#${page ?? "/apps"}`);
-  const { token } = await post("/api/login", { code });
-  localStorage.setItem(KEY, token);
+  keep((await post("/api/login", { code })).token);
 }
 
 async function finish(answer) {
@@ -107,8 +136,9 @@ async function finish(answer) {
     try {
       answer = await post("/api/job", { job });
     } catch (e) {
-      // 断开一会儿再连上，命令可能还在做
-      if (e.code !== "offline" || (await gone())) throw e;
+      if (e.code !== "offline") throw e;
+      // 断开一会儿再连上，命令可能还在做。没连上的话，说的是这个命令，不是刚才那一问
+      if (await gone()) throw new ApiError("offline", UNKNOWN);
     }
   }
   if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
@@ -158,11 +188,27 @@ const base64 = (file) => new Promise((done, failed) => {
 
 /**
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
+ * `photo` 拍一张或选一张照片，`photo-back` 界面被系统收回过、回来以后还有没有放回去的；
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
  * `share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
  */
-export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
+export const shell = (what, args = {}, timeout = 600_000) => post(`/shell/${what}`, args, timeout);
+
+/** 外壳替页面拿着的一份内容，只给一次。不经消息通道：照片有好几 MB。 */
+export async function held({ id, name }) {
+  const r = await fetch(`/held/${id}`, { cache: "no-store" }).catch(() => undefined);
+  const body = r?.ok && await r.blob().catch(() => undefined);
+  if (!body) throw new ApiError("invalid", "没有拿到内容，请再来一次");
+  return new File([body], name, { type: body.type });
+}
+
+/** 在这一台上打开别的设备（there.js）：`open` 要一个放进框里的网址，`look` 看它怎样了，`close` 不看了。 */
+export async function there(what, device) {
+  const answer = await post("/api/there", { [what]: device }, 8000);
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer.ok;
+}
 
 /** 安装包里的第三方许可证清单，几百 KB 的文字；自己编译的没有。不经过命令：安卓上由外壳直接给。 */
 export async function thirdParty() {
@@ -175,6 +221,15 @@ export async function thirdParty() {
   }
   if (r.status === 404) return undefined;
   throw new ApiError("internal", `清单没有读出来（${r.status}）`);
+}
+
+/** 现成的应用的小样：应用 ID → 它画的界面。 */
+export async function sampleLooks() {
+  try {
+    return await (await fetch("/sample-looks.json")).json();
+  } catch {
+    throw new ApiError("offline", "小样没有读出来");
+  }
 }
 
 /** 应用文件里有什么：什么也不改，不运行里面的代码。 */

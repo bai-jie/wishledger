@@ -12,7 +12,7 @@ UI_JOBS=2 最多同时跑两份，1 就是一份接一份。
 两边经标准输入输出各写一行 JSON。
 """
 
-import collections, http.server, json, os, pathlib, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
+import collections, hashlib, http.server, json, os, pathlib, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
 import fake_mail
 
@@ -23,6 +23,8 @@ IMAGE = os.environ.get("UI_IMAGE") or ("filestore-ui-check:latest" if BROWSER ==
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="wishledger-ui-")).resolve()
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
+# “设备”那一份里的另外两台，各有自己的 home/ 和 data/
+FAR, BAD = OUT / "far", OUT / "bad"
 
 # 假的模型：按需求里的字决定怎么回答
 LLM = r'''
@@ -184,6 +186,32 @@ export async function act(_a: UiAction, context: Context) { await tell(context);
 export default async function main(_m: Message, context: Context) { return tell(context); }
 """,
 }
+# 自己什么也不提交，只应别的应用的请求提交；和请求它的
+SAY = {"contracts/note.say@1.json": json.dumps({
+    "id": "note.say@1", "title": "往网站发一句话", "reply": {},
+    "request": {"type": "object", "properties": {"text": {"type": "string", "title": "内容", "description": "要发的话"}}, "required": ["text"]},
+})}
+SAYER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "sayer", "version": 1, "name": "代发到网站", "triggers": [],
+        "permissions": {"net.send": ["notes.example.com"]}, "provides": {"note.say@1": {"actor": "main"}},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if (m.kind !== "request") return;
+  await net.send({ url: "http://notes.example.com/say", method: "POST", json: { content: (m.args as any).text } });
+}
+""",
+}
+CALLER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "caller", "version": 1, "name": "每天一句", "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"note.say@1": True},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if ((m as any).source === "manual/main") await request("note.say@1", { text: "今天也要好好吃饭" });
+}
+""",
+}
 # 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
 JOTTER = {
     "manifest.json": json.dumps({
@@ -229,6 +257,56 @@ export async function act(a: UiAction): Promise<string> {
   if (a.name === "again") return `再读：${await tell("picked:doc")}`;
   const said = `${a.values.doc} ${await tell("picked:doc")}，以前的 ${a.values.old ? await tell("picked:old") : "没选"}，旁边的 ${await tell("~/别处/旁边的.txt")}`;
   await state.set({ key: "last", value: a.values.doc });
+  return said;
+}
+""",
+}
+# 要一张照片的应用：表单收在第二页弹出的面板里
+SNAPPER = {
+    "manifest.json": json.dumps({
+        "id": "snapper", "version": 1, "name": "拍收据", "icon": "camera", "color": "orange",
+        "ui": {"actor": "main", "receives": [{"action": "add", "image": "bill"}]}, "triggers": [], "permissions": {"fs.read_image": [{"picked": "file"}], "state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "tabs", tabs: [
+    { label: "记过的", children: [{ type: "text", text: value ? `上次：${value}` : "还没有记过" }] },
+    { label: "记一笔", children: [{ type: "popup", label: "新的一笔", children: [
+      { type: "form", submit: "记下", action: { name: "add" }, fields: [
+        { name: "shop", label: "哪家店", kind: "text" },
+        { name: "bill", label: "收据", kind: "file", photo: true, required: true },
+      ] },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const p = await fs.read_image({ path: "picked:bill" });
+  const said = `${a.values.shop}，${a.values.bill}，${p.original_width} × ${p.original_height}`;
+  await state.set({ key: "last", value: said });
+  return said;
+}
+""",
+}
+# 收分享来的：网址、标题、其余的字各填一栏，表单在弹出的面板里
+KEEPER = {
+    "manifest.json": json.dumps({
+        "id": "keeper", "version": 1, "name": "收藏夹<b>", "icon": "link", "color": "blue", "description": "存下看到的网页",
+        "ui": {"actor": "main", "receives": [{"action": "add", "link": "url", "title": "title", "text": "note"}]}, "triggers": [], "permissions": {"state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "column", children: [
+    { type: "text", text: value ? `上次：${value}` : "还没有存过" },
+    { type: "popup", label: "存一个", children: [{ type: "form", submit: "存下", action: { name: "add" }, fields: [
+      { name: "url", label: "网址", kind: "text", required: true },
+      { name: "title", label: "标题", kind: "text" },
+      { name: "note", label: "备注", kind: "multiline" },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const said = [a.values.title, a.values.url, a.values.note].join("｜");
+  await state.set({ key: "last", value: said });
   return said;
 }
 """,
@@ -342,6 +420,26 @@ ALBUM = {
   ] };
 }
 export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
+""",
+}
+# 二维码：能换的、弹出里的、太长画不出来的
+CODES = {
+    "manifest.json": json.dumps({
+        "id": "codes", "version": 1, "name": "给客人扫<b>", "icon": "home", "triggers": [], "ui": {"actor": "main"},
+        "permissions": {"state": True}}),
+    "main.ts": """export async function view(): Promise<View> {
+  const n = (await state.get({ key: 'n' })).value ?? 0;
+  return { type: 'column', children: [
+    { type: 'qr', text: 'WIFI:T:WPA;S:家里<b>;P:pass' + n + ';;', label: '扫一扫，连家里的 Wi-Fi', note: '名称 家里<b>' },
+    { type: 'row', children: [
+      { type: 'button', label: '换密码', action: { name: 'next' } },
+      { type: 'popup', label: '我的名片', children: [
+        { type: 'qr', text: 'BEGIN:VCARD\\nVERSION:3.0\\nN:王;小明\\nFN:王小明\\nEND:VCARD', label: '扫一扫，存下名片' }] },
+    ] },
+    ...(n ? [{ type: 'qr' as const, text: '长'.repeat(400), label: '整本通讯录' }] : []),
+  ] };
+}
+export async function act(): Promise<void> { await state.set({ key: 'n', value: 1 }); }
 """,
 }
 # 画布里画图片：一张好的能在上面画，一张没有了，一张不许看。画了几笔、坐标存起来
@@ -601,12 +699,15 @@ def old(path):
     os.utime(path, (t, t))
 
 
-def command(*args):
-    return [str(BIN), "--home", str(HOME), "--data-dir", str(DATA), *args]
+def command(*args, at=OUT):
+    """`at`：哪一台的，平常是这一台。"""
+    return [str(BIN), "--home", str(at / "home"), "--data-dir", str(at / "data"), *args]
 
 
+# 在容器里运行的
+SCRIPTS = ["e2e.mjs", "link.mjs", "browsers.mjs"]
 # 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
-PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "基本": 110, "批准": 90}
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 110, "设备": 120}
 # 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
 # 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
 ROOM, LOW = 5700, 2000
@@ -614,30 +715,38 @@ ROOM, LOW = 5700, 2000
 
 class Host:
     server = None
+    far = bad = None
     mcps = []
     models = None
     site = None
     mail = None
 
-    def cli(self, *args):
-        r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    def cli(self, *args, at=OUT):
+        r = subprocess.run(command(*args, at=at), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         return {"code": r.returncode, "out": r.stdout, "err": r.stderr}
 
     def serve(self):
+        self.server = self.start()
+
+    def start(self, at=OUT):
         # 当作没装 claude：这样没有设置模型时才看得到引导
         path = [d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "claude").exists()]
         if not self.site:
+            self.mail = fake_mail.start()
             self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
             threading.Thread(target=self.site.serve_forever, daemon=True).start()
-            self.mail = fake_mail.start()
-        self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
-                                       env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_MAIL": self.mail,
-                                            "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
-        for _ in range(100):
-            if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
-                return
-            time.sleep(0.1)
-        raise Exception("常驻进程没有启动")
+        server = subprocess.Popen(command("serve", at=at), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
+                                  env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_MAIL": self.mail,
+                                       "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
+        try:
+            for _ in range(100):
+                if (at / "data/socket").exists() and self.cli("apps", at=at)["code"] == 0:
+                    return server
+                time.sleep(0.1)
+            raise Exception("常驻进程没有启动")
+        except BaseException:
+            server.kill()
+            raise
 
     def url(self):
         r = self.cli("ui", "--no-open")
@@ -665,20 +774,21 @@ class Host:
         d = HOME / name
         return sorted(str(p.relative_to(d)) for p in d.rglob("*") if p.is_file())
 
-    def install(self, name, files):
-        d = OUT / name
+    def install(self, name, files, at=OUT):
+        d = at / name
         d.mkdir()
         for f, text in files.items():
+            (d / f).parent.mkdir(exist_ok=True)
             (d / f).write_text(text)
-        r = self.cli("install", str(d))
+        r = self.cli("install", str(d), at=at)
         assert r["code"] == 0, r
 
-    def sample(self, *apps):
+    def sample(self, *apps, at=OUT):
         """装上附带的样例并启用。"""
         for app in apps:
-            r = self.cli("install", str(ROOT / "apps" / app))
+            r = self.cli("install", str(ROOT / "apps" / app), at=at)
             assert r["code"] == 0, r
-            self.enable(app)
+            self.enable(app, at=at)
 
     def old_sample(self, app):
         """装上附带的应用以前的一版（tests/old-apps），选好文件夹，启用。"""
@@ -696,10 +806,10 @@ class Host:
         assert r["code"] == 0, r
         self.enable("drink-water")
 
-    def enable(self, app):
+    def enable(self, app, at=OUT):
         """不看就启用：别处已经测过怎么看、怎么确认。"""
         def ask(*args):
-            r = self.cli("--json", *args)
+            r = self.cli("--json", *args, at=at)
             assert r["code"] == 0, r
             return json.loads(r["out"])["data"]
         seen = ask("permissions", app).get("one_step")
@@ -733,6 +843,9 @@ class Host:
         self.install("album", ALBUM)
         self.install("sketch", SKETCH)
 
+    def codes(self):
+        self.install("codes", CODES)
+
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
             old(HOME / f)
@@ -764,6 +877,11 @@ class Host:
     def webhook(self):
         self.install("webhook", WEBHOOK)
 
+    def sayer(self):
+        for name, files in [("sayer", SAYER), ("caller", CALLER)]:
+            self.install(name, files)
+            self.enable(name)
+
     def jotter(self):
         self.install("jotter", JOTTER)
 
@@ -773,6 +891,12 @@ class Host:
     def picker(self):
         old(HOME / "别处/旁边的.txt")
         self.install("picker", PICKER)
+
+    def snapper(self):
+        self.install("snapper", SNAPPER)
+
+    def keeper(self):
+        self.install("keeper", KEEPER)
 
     def filler(self):
         self.install("filler", FILLER)
@@ -864,8 +988,66 @@ class Host:
                 p.kill()
                 p.wait()
 
+    def devices(self):
+        """另外两台，都运行起来。书房电脑是真的，装着待办和“随手发”，还没有配对，由界面测试来配；
+        坏电脑配对好了，但不怀好意：它的页面是 hostile/ 里的，不管问什么都照着答。返回坏电脑的设备公钥。"""
+        self.ask({"command": "name_this_device", "name": "笔记本"})
+        kinds = {"/": ("text/html; charset=utf-8", "index.html"), "/evil.js": ("text/javascript; charset=utf-8", "evil.js")}
+        pack = json.dumps({path: {"kind": kind, "text": (ROOT / "tests/ui/hostile" / f).read_text()} for path, (kind, f) in kinds.items()}).encode()
+        (BAD / "files").mkdir(parents=True)
+        # 格式见 web/pack.rs
+        (BAD / "files/pages").write_bytes(hashlib.sha256(pack).hexdigest().encode() + b"\n" + zlib.compress(pack))
+        code = self.ask({"command": "start_pairing"})["data"]["code"]
+        self.bad = subprocess.Popen([str(BIN), "__try-link", "pretend", code, str(BAD / "files")],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        for _ in range(300):
+            p = self.ask({"command": "pairing"})["data"]
+            if p["is"] == "asking":
+                break
+            time.sleep(0.1)
+        bad = p["guest"]["key"]
+        self.ask({"command": "accept_pairing", "device": bad, "name": "坏电脑", "mine": True, "rights": "none"})
+        (FAR / "home").mkdir(parents=True)
+        self.far_serve()
+        self.far_ask({"command": "name_this_device", "name": "书房电脑"})
+        self.sample("todo", at=FAR)
+        self.install("jotter", JOTTER, at=FAR)
+        self.enable("jotter", at=FAR)
+        return {"bad": bad}
+
+    def far_serve(self):
+        self.far = self.start(FAR)
+
+    def far_terminate(self):
+        self.far.terminate()
+        self.far.wait(20)
+
+    def far_cli(self, *args):
+        return self.cli(*args, at=FAR)
+
+    def far_ask(self, command):
+        return self.ask(command, at=FAR)
+
+    def far_join(self, code):
+        """书房电脑来配对，不等这边同意。"""
+        threading.Thread(target=self.far_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True).start()
+
+    def ask(self, command, at=OUT):
+        """直接交给常驻进程：没有命令行的，和命令行要在终端里问的。"""
+        # 路径太长的连不上，所以从目录进去
+        d = os.open(at / "data", os.O_RDONLY)
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(f"/proc/self/fd/{d}/socket")
+                s.sendall(json.dumps({"home": str(at / "home"), "ask": {"command": command}}).encode() + b"\n")
+                answer = json.loads(s.makefile().readline())
+        finally:
+            os.close(d)
+        assert "ok" in answer, answer
+        return answer["ok"]
+
     def stop(self):
-        for p in [*self.mcps, self.server]:
+        for p in [*self.mcps, self.server, self.far, self.bad]:
             if p and p.poll() is None:
                 p.send_signal(signal.SIGCONT)
                 p.kill()
@@ -944,7 +1126,8 @@ def every(names):
                 if to.exists():
                     bad.append(f"有两份都截了 {f.name}")
                 shutil.copy(f, to)
-    want = set(re.findall(r'\bstep\("([^"]+)"\)', (ROOT / "tests/ui/e2e.mjs").read_text())) - {"全部通过"}
+    scripts = "".join((ROOT / "tests/ui" / f).read_text() for f in SCRIPTS)
+    want = set(re.findall(r'\bstep\("([^"]+)"\)', scripts)) - {"全部通过"}
     del done["全部通过"]
     if set(names) == set(PARTS):
         bad += [f"没跑到：{t}" for t in sorted(want - set(done))]
@@ -980,7 +1163,7 @@ def main():
     for f in ["旅行.jpg", "setup.dmg", "notes.txt"]:
         old(DOWNLOADS / f)
     (OUT / "llm.py").write_text(LLM)
-    for f in ["e2e.mjs", "browsers.mjs"]:
+    for f in SCRIPTS:
         shutil.copy(ROOT / "tests/ui" / f, BOX)
     host = Host()
     name = f"wishledger-ui-{os.getpid()}"

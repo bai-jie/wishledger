@@ -92,8 +92,8 @@ export async function pressed(page, blank) {
     document.documentElement.toggleAttribute("data-phone", true);
     // 焦点框会跟着按钮一起缩，不是底色
     document.activeElement?.blur();
-    // 提示会盖住下面的
-    document.getElementById("notice").replaceChildren();
+    // 提示会盖住下面的；打开别的设备时的外层没有提示
+    document.getElementById("notice")?.replaceChildren();
     if (!window.pressing) (await import("/phone.js")).press();
     window.pressing = true;
   });

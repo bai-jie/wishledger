@@ -17,7 +17,7 @@ use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    approver::{Rule, list_rules, rules_in},
+    approver::{Requester, Rule, list_rules, rules_in},
     broker::PlanItem,
     builtin::remind::forget_reminders,
     command::{CommandError, CommandErrorCode, CommandResult, Plan},
@@ -112,7 +112,7 @@ pub struct UninstallCheck {
     /// 会删掉几个版本
     pub versions: usize,
     pub data: AppData,
-    /// 会删掉的规则：只针对它的
+    /// 会删掉的规则：只针对它的，和它请求别的应用时以后都允许的
     pub rules: Vec<Rule>,
     /// 给它的几个用途单独选过模型
     pub models: usize,
@@ -243,9 +243,11 @@ fn versions_of(tx: &Transaction, app: &str) -> DbResult<Vec<Package>> {
         .collect()
 }
 
+/// 只针对它的规则，和它请求别的应用时以后都允许的。
 fn rules_for(all: Vec<Rule>, app: &str) -> Vec<Rule> {
+    let asks = |r: &Requester| matches!(r, Requester::App { id, .. } if id == app);
     (all.into_iter())
-        .filter(|r| r.spec.app.as_deref() == Some(app))
+        .filter(|r| r.spec.app.as_deref() == Some(app) || r.by.iter().any(asks))
         .collect()
 }
 
@@ -280,6 +282,11 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
     ] {
         tx.execute(&format!("DELETE FROM {table} WHERE app = ?1"), [app])?;
     }
+    tx.execute(
+        "DELETE FROM auto_sends WHERE EXISTS(
+           SELECT 1 FROM json_each(asked_by) WHERE json_extract(value, '$.id') = ?1)",
+        [app],
+    )?;
     // 看过之后才收紧的也要删，不能留给以后装的同名应用
     for r in rules_for(rules_in(tx)?, app) {
         tx.execute("DELETE FROM rules WHERE id = ?1", [r.id])?;

@@ -1333,7 +1333,13 @@ const COMMAND_FIELDS: &[&str] = &[
     "/optional",
     "/refuse",
     "/always/most",
+    "/always/lasts",
+    "/always/only_action",
+    "/to/most",
+    "/to/lasts",
     "/per_day/most",
+    "/lasts",
+    "/only_action",
     "/choice",
     "/on",
     "/days",
@@ -1343,6 +1349,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/contents",
     "/package/version",
     "/agent/allow_commands",
+    "/device",
+    "/rights",
 ];
 
 /// 用户删除内容的命令：范围。
@@ -1431,7 +1439,10 @@ fn kept(kind: &str, b: &Value, capability: &str) -> Value {
         "command" => {
             let numbers = only(b, COMMAND_FIELDS);
             for (k, x) in numbers.as_object().into_iter().flatten() {
-                if !x.is_string() || ["choice", "optional"].contains(&k.as_str()) {
+                // 这几样的字符串都是代号
+                if !x.is_string()
+                    || ["choice", "lasts", "optional", "device", "rights"].contains(&k.as_str())
+                {
                     v[k] = x.clone();
                 }
             }

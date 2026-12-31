@@ -428,14 +428,24 @@ impl Walker<'_> {
                 capability::IMAGE_CONTENT
             ));
         }
-        let picks = v.actions().iter().any(|f| {
-            matches!(&f.kind, FoundKind::Form(all) if all.iter().any(|x| x.kind == FieldKind::File))
-        });
+        let picks = |photo: bool| {
+            v.actions().iter().any(|f| {
+                matches!(&f.kind, FoundKind::Form(all)
+                    if all.iter().any(|x| x.kind == FieldKind::File && (x.photo || !photo)))
+            })
+        };
         let may = |s: &PermissionSpec| {
             matches!(s, PermissionSpec::Scope(all)
                 if all.iter().any(|i| matches!(i, ScopeItem::Picked { .. })))
         };
-        match picks && !self.package.manifest.permissions.values().any(may) {
+        let all = &self.package.manifest.permissions;
+        if picks(true) && !all.get(capability::IMAGE_CONTENT).is_some_and(may) {
+            return Err(format!(
+                "表单里有要照片的字段（photo），但清单里没有写能看它：\"{}\": [{{\"picked\": \"file\"}}]",
+                capability::IMAGE_CONTENT
+            ));
+        }
+        match picks(false) && !all.values().any(may) {
             false => Ok(v),
             true => Err(
                 "表单里有选文件的字段，但清单里没有写能读它：fs.read（或 fs.read_raw、fs.read_image）的范围里写 {\"picked\": \"file\"}"
@@ -514,13 +524,49 @@ impl Walker<'_> {
         }
     }
 
-    /// 刚装好、什么数据都没有时，界面要画得出来。没有问题时返回空。
+    /// 分享来的放得进去：清单里写的表单现在就在，字段也对得上。
+    fn receives(&self, v: &View) -> Result<(), String> {
+        let ui = self.package.manifest.ui.as_ref();
+        for r in ui.iter().flat_map(|u| &u.receives) {
+            let form = v.actions().iter().find_map(|f| match f.kind {
+                FoundKind::Form(all) if f.action.name == r.action => Some(all),
+                _ => None,
+            });
+            let fields = form.ok_or_else(|| {
+                format!(
+                    "ui.receives 写了表单 {}，但界面里没有 action 是它的表单；没有数据时也要有，才能随时往里分享",
+                    r.action
+                )
+            })?;
+            let has = |name: &str, kinds: &[FieldKind]| {
+                fields
+                    .iter()
+                    .any(|f| f.name == name && kinds.contains(&f.kind))
+            };
+            let words = (r.words())
+                .find(|(_, name)| !has(name, &[FieldKind::Text, FieldKind::Multiline]))
+                .map(|(what, name)| (what, name, "text 或 multiline"));
+            let image = (r.image.iter())
+                .find(|name| !has(name, &[FieldKind::File]))
+                .map(|name| ("image", name.as_str(), "file"));
+            if let Some((what, name, kind)) = words.or(image) {
+                return Err(format!(
+                    "ui.receives 的 {what} 写了字段 {name}，但表单 {} 里没有叫这个、kind 是 {kind} 的字段",
+                    r.action
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// 刚装好、什么数据都没有时，界面要画得出来，分享来的也放得进去。没有问题时返回空。
     pub fn first_open(&self) -> Option<Tried> {
         let e = self.package.examples.iter().find(|e| !e.steps.is_empty());
         let context = self.context(e);
         let mut world = World::new(e);
         world.data = Memory::default();
-        let p = self.view(&world, &context).err()?;
+        let drawn = self.view(&world, &context);
+        let p = drawn.and_then(|d| self.receives(&d.view)).err()?;
         let name = "自动检查：刚装好、没有数据时打开界面";
         Some(Tried::new(name, vec![clip(&p, 1000)]))
     }
@@ -1092,7 +1138,9 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
             // 填得进去的最小的数
             (Sample::Odd, FieldKind::Number) => f.min.unwrap_or(-1e300).to_string(),
             (Sample::Odd, FieldKind::Date) => "0001-02-03".into(),
-            (Sample::Odd, FieldKind::File) => "很长".repeat(90) + " <b>'\"\u{1F600}.txt",
+            (Sample::Odd, FieldKind::File) => {
+                "很长".repeat(90) + " <b>'\"\u{1F600}." + if f.photo { "jpg" } else { "txt" }
+            }
             (Sample::Odd, _) => format!("<b>'\"\\{{}}\u{1F600}\u{202E}{}", "很长".repeat(500)),
             (Sample::Empty, FieldKind::Text | FieldKind::Multiline) => " ".into(),
             (_, FieldKind::Number) => (1.0_f64
@@ -1100,6 +1148,7 @@ fn fill(fields: &[Field], how: Sample, world: &World) -> BTreeMap<String, String
                 .min(f.max.unwrap_or(f64::MAX)))
             .to_string(),
             (_, FieldKind::Date) => world.now.format("%Y-%m-%d").to_string(),
+            (_, FieldKind::File) if f.photo => "测试.jpg".into(),
             (_, FieldKind::File) => "测试.txt".into(),
             (_, FieldKind::Text | FieldKind::Multiline) => "测试".into(),
         }

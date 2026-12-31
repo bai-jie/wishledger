@@ -4,6 +4,7 @@
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { ease } from "/effects.js";
+import { may } from "/guest.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -43,21 +44,26 @@ export async function show(root, { shared }) {
     if (said) carry("", said);
     else location.hash = "#/wish";
   };
-  /** 名称、说明、ID 里都有这些字的应用；名称里就有的在前。 */
-  function matches() {
+  /** 名称、说明、ID 里都有这些字的；名称里就有的在前。 */
+  function matches(all) {
     const words = text.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     if (words.length === 0) return [];
     const has = (s) => words.every((w) => s.toLowerCase().includes(w));
-    const all = sorted(data.apps);
     const first = all.filter((a) => has(a.name));
-    return [...first, ...all.filter((a) => !first.includes(a) && has(`${a.name} ${a.description} ${a.app}`))];
+    return [...first, ...all.filter((a) => !first.includes(a) && has(`${a.name} ${a.description} ${a.app ?? a.id}`))];
   }
+  const mine = () => matches(sorted(data.apps));
+  /** 现成的里还没装的。 */
+  const ready = () => matches(shared.samples.filter((s) => !data.apps.some((a) => a.app === s.id)));
+  const about = (s) => `#/sample/${encodeURIComponent(s.id)}`;
   function find() {
     const said = text.value.trim();
     found.hidden = !said;
     text.setAttribute("aria-expanded", String(!!said));
     // 一次最多列这么多，免得把整页推走
-    fill(found, said && h("ul", { class: "rows" }, matches().slice(0, 6).map((a) => h("li", {}, row(a))),
+    fill(found, said && h("ul", { class: "rows" }, mine().slice(0, 6).map((a) => h("li", {}, row(a))),
+      ready().slice(0, 3).map((s) => h("li", {}, h("a", { class: "row", href: about(s) }, tile(s),
+        h("span", { class: "row-main" }, h("strong", {}, s.name), h("p", {}, h("span", { class: "tag plain" }, "现成的，还没安装"), " ", s.description))))),
       h("li", {}, h("a", { class: "row found-wish", href: "#/wish", onclick: (e) => { e.preventDefault(); wish(); } },
         h("span", { class: "tile" }, icon("wish")),
         h("span", { class: "row-main" }, h("strong", {}, "许愿：做一个这样的应用"), h("p", {}, u(short(said)))))),
@@ -72,8 +78,9 @@ export async function show(root, { shared }) {
       class: "ask", role: "search",
       onsubmit: (e) => {
         e.preventDefault();
-        const [first] = matches();
-        if (first) location.hash = placeOf(first);
+        const [[a], [s]] = [mine(), ready()];
+        if (a) location.hash = placeOf(a);
+        else if (s) location.hash = about(s);
         else wish();
       },
     }, h("div", { class: "ask-box" }, icon("search"), text, h("button", { type: "submit", class: "primary round", "aria-label": "打开找到的，或许愿" }, icon("up"))), found),
@@ -199,6 +206,10 @@ export async function show(root, { shared }) {
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
     for (const p of problems) {
+      if (!p.app) {
+        out.push({ bad: true, name: "帮忙连接", text: short(p.text), href: "#/devices/help", go: "看看" });
+        continue;
+      }
       const a = named.get(p.app);
       if (p.kind === "unanswered") {
         out.push({ look: a, name: a?.name ?? p.app, title: "，没等到你答复", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
@@ -234,7 +245,7 @@ export async function show(root, { shared }) {
   /** 附带的有新版：只有一行，不算要你处理的。 */
   function newer() {
     const all = data.apps.filter((a) => a.bundled_update?.remind);
-    if (all.length === 0) return null;
+    if (all.length === 0 || !may("mute_bundled")) return null;
     const [one] = all;
     const quiet = async () => {
       try {
@@ -292,7 +303,7 @@ export async function show(root, { shared }) {
     data = next;
     shared.apps = apps;
     const typing = document.activeElement === text && [text.selectionStart, text.selectionEnd];
-    ease(root, () => {
+    ease(root, root, () => {
       if (apps.length === 0) {
         fill(root, attention(), welcome());
       } else {

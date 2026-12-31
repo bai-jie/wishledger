@@ -64,6 +64,7 @@ class MainActivity : Activity() {
         frame(box)
         Core.need(this, ::changed)
         upgrading()
+        if (old == null) Photos.clean(this, all = true) else shell.restore(old)
         if (old == null || web.restoreState(old) == null) page.open(asked(intent))
         // 重建界面时已经收过了
         if (old == null) receive(intent)
@@ -199,6 +200,7 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(b: Bundle) {
         super.onSaveInstanceState(b)
         web.saveState(b)
+        shell.save(b)
     }
 
     override fun onStart() {
@@ -246,6 +248,7 @@ class MainActivity : Activity() {
         when (code) {
             Shell.SAVE -> shell.picked(file)
             Shell.OPEN -> shell.opened(file)
+            Shell.PHOTO -> shell.shot(result == RESULT_OK, file)
         }
     }
 

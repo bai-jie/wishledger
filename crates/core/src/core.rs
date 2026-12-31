@@ -21,16 +21,18 @@ use crate::{
     builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
     capability,
     contract_file::{Agreed, Catalog, Contracts},
+    devices::DeviceKind,
     helper::Helper,
     keyring::{self, Keyring, Keys, NoKeyring},
     ledger::{DbResult, NewRecord, RecordType, Store, append},
+    linking::StartNetwork,
     locks::ActorLocks,
     mail::MailPolicy,
     manifest::{Config, Manifest, Package, Permissions, Trigger},
     news::SYSTEM,
     os_sandbox,
     providers::Selections,
-    sends::StagedSend,
+    sends::{self, StagedSend},
     types::RequestResult,
     updates::Channel,
 };
@@ -113,6 +115,8 @@ pub struct Limits {
     pub changes_bytes: u64,
     /// 命令前后整理改动各最多花多久
     pub changes_time: Duration,
+    /// 最多认得几台别的设备
+    pub devices: usize,
 }
 
 impl Default for Limits {
@@ -167,6 +171,7 @@ impl Default for Limits {
             },
             changes_bytes: 4 << 30,
             changes_time: Duration::from_secs(120),
+            devices: 50,
         }
     }
 }
@@ -248,6 +253,13 @@ pub struct SystemOptions {
     pub upgrading: Arc<dyn Fn() + Send + Sync>,
     /// 去哪里检查更新。自己编译的没有
     pub updates: Option<Channel>,
+    /// 怎么开设备互联的网络；没有就是平常的那种，在单独的进程里。测试换成假的
+    pub network: Option<StartNetwork>,
+    /// 这台机器的记号（`linking::machine`），看得出数据是从另一台复制来的
+    pub machine: Option<String>,
+    /// 这一台默认叫什么、是什么设备；没有就看机器自己的
+    pub device_name: Option<String>,
+    pub device_kind: Option<DeviceKind>,
 }
 
 /// 这台设备上做不到的一种能力。
@@ -298,6 +310,10 @@ impl SystemOptions {
             keyring_wait: keyring::WAIT,
             upgrading: Arc::new(|| {}),
             updates: Channel::ours(),
+            network: None,
+            machine: None,
+            device_name: None,
+            device_kind: None,
         }
     }
 }
@@ -370,7 +386,11 @@ pub struct Pending {
     /// 用户确认过的权限摘要
     pub confirmed: Option<String>,
     /// 用户为它选的“自动提交”，启用时才成为开关；放弃它、没有启用成，就什么也没有放开
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "sends::staged"
+    )]
     pub sends: Vec<StagedSend>,
 }
 
@@ -440,6 +460,9 @@ pub struct Core {
     pub(crate) leaving: Mutex<BTreeSet<String>>,
     /// 安装和卸载一次一个
     pub(crate) installing: Mutex<()>,
+    /// 和别的设备之间开着的流
+    pub(crate) streams: Arc<crate::link::streams::Streams>,
+    pub(crate) linking: crate::linking::Linking,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
     pub(crate) me: std::sync::Weak<Core>,
     #[cfg(test)]
@@ -580,6 +603,8 @@ impl Core {
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),
+            streams: Default::default(),
+            linking: Default::default(),
             me: me.clone(),
             #[cfg(test)]
             fault: Mutex::new(None),

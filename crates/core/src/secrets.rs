@@ -471,6 +471,27 @@ enum KeptValue {
     },
 }
 
+/// 这一台自己的私钥（linking/own.rs）放在这一格。`valid_id` 不许有 `@`，也不登记在单子上：
+/// 哪条密钥都不会叫这个名字，`credential` 取不到它。
+const OWN: &str = "@device";
+
+/// 取 [`OWN`] 的结果。
+pub(crate) enum OwnValue {
+    Some(SecretValue),
+    /// 还没有存过
+    None,
+    /// 钥匙串里没有它的主密钥了，或内容对不上
+    Lost,
+}
+
+/// 每个值绑在哪个网站上；不该在的没有。
+fn site_for<'a>(id: &str, specs: &'a BTreeMap<String, SecretSpec>) -> Option<&'a str> {
+    match id {
+        OWN => Some(""),
+        id => specs.get(id).map(|s| s.send_to.as_str()),
+    }
+}
+
 /// 加密的值和它绑在一起：名字和网站改了、两条对调了，都解不开。
 fn bound(id: &str, site: &str) -> String {
     format!("{id}\n{site}")
@@ -666,7 +687,7 @@ impl Core {
             return;
         };
         let n = kept.values.len();
-        kept.values.retain(|id, _| specs.contains_key(id));
+        kept.values.retain(|id, _| site_for(id, &specs).is_some());
         if kept.values.len() < n {
             let _ = self.write_kept(&kept);
         }
@@ -744,24 +765,41 @@ impl Core {
         Ok(key.and_then(|k| unseal(&k, id, site, sealed)))
     }
 
+    /// 存这一台自己的私钥。只给 linking/own.rs 用。
+    pub(crate) fn save_own_value(&self, v: SecretValue) -> CommandResult<()> {
+        let _one = self.secrets.lock().unwrap();
+        self.save_value(OWN, "", v).map(|_| ())
+    }
+
+    /// 取这一台自己的私钥。只给 linking/own.rs 用。
+    pub(crate) fn own_value(&self, user: bool) -> CommandResult<OwnValue> {
+        let kept = self.read_kept().map_err(failed)?;
+        let Some(v) = kept.values.get(OWN) else {
+            return Ok(OwnValue::None);
+        };
+        let v = self.open_value(OWN, "", v, user).map_err(not_open)?;
+        Ok(v.map_or(OwnValue::Lost, OwnValue::Some))
+    }
+
     /// 只看已经知道的，不去问钥匙串。
     pub fn secret_store(&self) -> CommandResult<SecretStore> {
         let kept = self.read_kept().map_err(failed)?;
         let specs = self.secret_specs()?;
         let (mut waiting, mut lost, mut sealed) = (false, vec![], vec![]);
         for (id, v) in &kept.values {
-            let (KeptValue::Sealed { master, sealed: s }, Some(spec)) = (v, specs.get(id)) else {
+            let (KeptValue::Sealed { master, sealed: s }, Some(site)) = (v, site_for(id, &specs))
+            else {
                 continue;
             };
             let key = self.keys.peek(master);
             // 已经取到的就能用，别的弹窗还没有答复也不要紧
             waiting |= !matches!(key, Some(Some(_)));
+            // 这一台自己的私钥不列在单子上
+            if id == OWN {
+                continue;
+            }
             match key {
-                Some(k)
-                    if k.as_ref()
-                        .and_then(|k| unseal(k, id, &spec.send_to, s))
-                        .is_none() =>
-                {
+                Some(k) if k.as_ref().and_then(|k| unseal(k, id, site, s)).is_none() => {
                     lost.push(id.clone());
                 }
                 _ if kept.place == Some(SecretPlace::File) => sealed.push(id.clone()),
@@ -816,11 +854,11 @@ impl Core {
         let mut kept = self.read_kept().map_err(failed)?;
         let specs = self.secret_specs()?;
         // 没有登记的是没做完的改动留下的，可能是明文
-        kept.values.retain(|id, _| specs.contains_key(id));
+        kept.values.retain(|id, _| site_for(id, &specs).is_some());
         // 先全部解开：有一条要等解锁就什么也不改
         let mut open = vec![];
         for (id, v) in &kept.values {
-            let site = &specs[id].send_to;
+            let site = site_for(id, &specs).expect("刚去掉了没有的");
             if let KeptValue::Sealed { master, .. } = v
                 && leave_locked
                 && self.keys.peek(master).flatten().is_none()
