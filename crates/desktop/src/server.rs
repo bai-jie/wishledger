@@ -44,6 +44,16 @@ pub enum News {
 pub struct Waiting {
     pub id: i64,
     pub from: String,
+    /// 在别的自己的设备上等着的才有
+    pub there: Option<There>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct There {
+    pub device: String,
+    pub name: String,
+    pub does: Option<String>,
+    pub yours: bool,
 }
 
 /// 名称、控制字符、长度都由核心处理过，但还不能当标记显示。
@@ -255,11 +265,14 @@ mod tests {
         let w = Waiting {
             id: 3,
             from: "a".into(),
+            there: None,
         };
         assert_eq!(
             line(r#"{"news":{"waiting":[{"id":3,"from":"a"}]}}"#),
             Line::News(News::Waiting(vec![w]))
         );
+        let far = r#"{"news":{"waiting":[{"id":3,"from":"a","there":{"device":"k","name":"书房","does":null,"yours":true}}]}}"#;
+        assert!(matches!(line(far), Line::News(News::Waiting(w)) if w[0].there.is_some()));
         let n = r#"{"news":{"notice":{"app":"a","title":"t","body":"b","page":"app/a"}}}"#;
         assert!(matches!(line(n), Line::News(News::Notice(n)) if n.page == "app/a"));
     }

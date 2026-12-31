@@ -741,6 +741,16 @@ impl Core {
         )
     }
 
+    /// 一次运行是从哪台别的设备上点出来的。
+    pub(crate) fn run_from(&self, run: i64) -> DbResult<Option<DeviceKey>> {
+        let parent = self.store.tx(|tx| {
+            tx.prepare_cached("SELECT parent_id FROM records WHERE id = ?1")?
+                .query_row([run], |r| r.get(0))
+                .optional()
+        })?;
+        Ok(self.device_behind(parent.flatten())?.map(|d| d.key))
+    }
+
     /// 问过用户的请求，是在哪台别的设备上答复的。没有答复成的不算。
     pub(crate) fn answered_on(&self, request: i64, asked: &[Asked]) -> DbResult<Option<OnDevice>> {
         if asked.iter().all(|a| a.capability != ASK_USER) {

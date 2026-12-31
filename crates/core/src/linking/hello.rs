@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     On,
     helping::{Offer, TRY},
-    known_links,
+    known_links, waiting,
 };
 use crate::{
     core::Core,
@@ -27,7 +27,7 @@ use crate::{
     ports::{serve::serve, wire},
 };
 
-const PATH: &str = "/hello";
+pub(super) const PATH: &str = "/hello";
 const MOST: usize = 8 << 10;
 /// 一台设备最多记几个地址。
 const IPS: usize = 16;
@@ -67,6 +67,7 @@ impl Answers for Front {
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
             PATH | TRY => MOST,
+            waiting::PATH => waiting::MOST,
             wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
@@ -79,6 +80,12 @@ impl Answers for Front {
         if path == TRY {
             return match self.core.upgrade() {
                 Some(core) => core.try_helper(who, &body),
+                None => Answer::text(503, "正在退出"),
+            };
+        }
+        if path == waiting::PATH {
+            return match self.core.upgrade() {
+                Some(core) => core.hear_waiting(who, &body),
                 None => Answer::text(503, "正在退出"),
             };
         }
@@ -153,6 +160,8 @@ impl Core {
         if let Err(e) = noted {
             eprintln!("记不下别的设备：{e}");
         }
+        // 刚连上的：它那里还没有这一台的名单，或已经过期了
+        self.linking.everywhere.again(who);
     }
 
     /// 在后台跟那台说一遍，也就知道它在不在线。

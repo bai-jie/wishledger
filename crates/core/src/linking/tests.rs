@@ -21,6 +21,8 @@ use crate::{
     server::answer_devices,
 };
 
+mod waiting;
+
 const SOON: Duration = Duration::from_secs(30);
 
 pub(crate) fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
@@ -69,6 +71,9 @@ impl Net {
     }
     /// 在文件夹 `dir` 里，机器叫 `name`。
     fn at(&self, dir: &str, name: &str) -> One {
+        self.with(dir, name, |_| {})
+    }
+    fn with(&self, dir: &str, name: &str, change: impl FnOnce(&mut SystemOptions)) -> One {
         let home = self.dir(dir);
         let mut options = SystemOptions::new(home.join("data"), &home);
         let ports = Arc::<Mutex<Vec<u16>>>::default();
@@ -85,6 +90,7 @@ impl Net {
             let port = if port == 0 { 4000 } else { port };
             Ok(wires.join_as(NetworkKey(seed.0), port))
         }));
+        change(&mut options);
         let mut one = One {
             system: None,
             options,

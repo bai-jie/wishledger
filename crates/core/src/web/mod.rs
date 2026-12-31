@@ -185,6 +185,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
         "/devices.js" => js(file!("devices.js")),
+        "/elsewhere.js" => js(file!("elsewhere.js")),
         "/ports.js" => js(file!("ports.js")),
         "/helping.js" => js(file!("helping.js")),
         "/there.js" => js(file!("there.js")),
@@ -758,6 +759,10 @@ impl Web {
         // 从别的设备来看的：页面收起它不能做的（guest.js）；这一台换了版本，页面要重新取
         if let Some(d) = from.and_then(|d| self.system.device(d)) {
             now["guest"] = json!({"rights": d.rights, "pages": pack::Pack::own().sum});
+        }
+        // 别的自己的设备上等着批准的。从别的设备来看时没有：不能经这一台再去第三台
+        if from.is_none() {
+            now["elsewhere"] = json!(self.system.waiting_elsewhere());
         }
         Ok(now)
     }

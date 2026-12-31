@@ -6,6 +6,7 @@
 //! - own.rs：这一台的私钥、名字；数据目录复制到了另一台机器上怎么办。
 //! - pairing.rs：配对。hello.rs：两台连上后互相说一遍自己。
 //! - helping.rs：这一台有公网地址时，帮别的设备找到对方、中转。
+//! - waiting.rs：自己的几台一起知道有什么等着批准。
 
 mod hello;
 mod helping;
@@ -13,6 +14,7 @@ mod own;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod tests;
+mod waiting;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -51,6 +53,8 @@ use own::NoKeys;
 pub use own::machine;
 use pairing::Pairing;
 pub use pairing::{Guest, PairingNow};
+use waiting::Everywhere;
+pub use waiting::{Elsewhere, WaitingThere};
 
 const OFF_SAYS: &str = "“和我的其他设备连接”关着，先在“我的设备”里打开";
 /// 总开关关着时才有这一项设置。
@@ -159,6 +163,7 @@ pub(crate) struct Linking {
     /// 开、关一次一个，做完再看一遍该不该开
     switching: Mutex<()>,
     helping: Helping,
+    everywhere: Everywhere,
 }
 
 #[derive(Default)]
@@ -327,6 +332,7 @@ impl Core {
                 (Ok(Want::No), true) => {
                     let on = self.linking.state().on.take();
                     on.iter().for_each(|on| on.network.stop());
+                    self.linking.everywhere.clear();
                     self.stop_helping_now();
                     Ok(())
                 }
@@ -482,7 +488,8 @@ impl Core {
         if let Some(p) = port {
             self.set_config(PORT, Some(json!(p)))?;
         }
-        self.greet_all()
+        self.greet_all()?;
+        self.tell_waiting()
     }
 
     /// 打开、关掉总开关。关掉的话，和别的设备之间的马上断开。
@@ -584,6 +591,7 @@ impl Core {
             links.forget(device);
             self.linking.state().removed = Some(Instant::now());
         }
+        self.linking.everywhere.forget(device);
         self.forget_offer(device)?;
         self.settle_links();
         Ok(())

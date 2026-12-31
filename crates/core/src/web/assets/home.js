@@ -4,6 +4,7 @@
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { ease } from "/effects.js";
+import * as elsewhere from "/elsewhere.js";
 import { may } from "/guest.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
@@ -205,6 +206,7 @@ export async function show(root, { shared }) {
       if (same) same.count += 1;
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
+    out.push(...elsewhere.needs(shared.elsewhere));
     for (const p of problems) {
       if (!p.app) {
         out.push({ bad: true, name: "帮忙连接", text: short(p.text), href: "#/devices/help", go: "看看" });
@@ -229,7 +231,7 @@ export async function show(root, { shared }) {
 
   const need = (x) => h("a", { class: `row need ${x.bad ? "bad" : ""}`, href: x.href },
     x.look ? tile(x.look) : h("span", { class: "tile" }, icon(x.sign ?? (x.bad ? "warn" : "approve"))),
-    h("span", { class: "row-main" }, h("strong", {}, u(x.name), x.ask ? `，等你批准${x.count > 1 ? ` ${x.count} 件` : ""}` : x.title), h("p", {}, u(x.text))),
+    h("span", { class: "row-main" }, h("strong", {}, u(x.name), x.ask ? `，等你批准${x.count > 1 ? ` ${x.count} 件` : ""}` : x.title), h("p", {}, typeof x.text === "string" ? u(x.text) : x.text)),
     h("span", { class: `button ${x.ask ? "primary" : ""}`, "aria-hidden": "true" }, x.go));
 
   function attention() {
@@ -296,7 +298,7 @@ export async function show(root, { shared }) {
     await turn.free();
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;
-    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest)]);
+    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest), shared.elsewhere]);
     if (!turn.must() && now === seen) return;
     turn.drawn();
     seen = now;

@@ -11,6 +11,10 @@
     ]
   },
   "states": [
+    { "id": "home-elsewhere", "title": "别的设备上等着批准", "page": "#/apps", "answers": { "apps": [{ "$like": "app.expense" }, { "$like": "app.tidy" }], "approvals": [{ "$like": "approval.move" }], "elsewhere": [
+      {"key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "kind": "computer", "waiting": [{"id": 12, "from": "应用“整理下载文件夹”（tidy-downloads）", "does": "移动文件", "yours": false}, {"id": 15, "from": "agent 会话", "does": "运行命令", "yours": false}]},
+      {"key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "家里那台放在客厅柜子里一直开着的旧笔记本", "kind": "computer", "waiting": [{"id": 3, "from": "应用“网页总结”（page-digest），由应用“每天早上”（every-morning）引起", "does": null, "yours": false}]}
+    ] } },
     { "id": "home", "title": "平常", "page": "#/apps", "answers": {
       "apps": [
       { "$like": "app.expense" },

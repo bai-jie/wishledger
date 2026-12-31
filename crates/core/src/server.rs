@@ -29,7 +29,7 @@ use crate::{
 };
 
 // `crates/desktop/src/notices.rs` 从 `server` 拿这两个，命令行也编译它
-pub use crate::news::{Notice, Waiting};
+pub use crate::news::{Notice, There, Waiting};
 
 const MAX_LINE: u64 = 32 << 20;
 /// 没有变化也隔这么久说一声。
@@ -297,15 +297,15 @@ pub fn tell_news(
     mut tell: impl FnMut(News) -> io::Result<()>,
 ) -> io::Result<()> {
     let notices = system.listen();
-    let mut told: Option<(Vec<i64>, Instant)> = None;
+    let mut told: Option<(_, Instant)> = None;
     while !over() {
-        let ids = system.waiting_ids();
+        let which = (system.waiting_ids(), system.waiting_elsewhere());
         if told
             .as_ref()
-            .is_none_or(|(old, at)| *old != ids || at.elapsed() >= STILL_HERE)
+            .is_none_or(|(old, at)| *old != which || at.elapsed() >= STILL_HERE)
         {
             tell(News::Waiting(system.waiting()))?;
-            told = Some((ids, Instant::now()));
+            told = Some((which, Instant::now()));
         }
         if let Ok(n) = notices.recv_timeout(Duration::from_millis(300)) {
             tell(News::Notice(n))?;

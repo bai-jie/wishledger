@@ -663,6 +663,7 @@ fn one_device_cannot_take_all_the_room() {
 }
 
 /// 每一页都要表态：整套外观都用，还是要看清再决定、只换底色。漏了的当成后一种。
+/// `there` 也是另外的一页（there.js）。
 #[test]
 fn every_page_says_how_much_of_the_look_it_takes() {
     let look = include_str!("assets/look.js");
@@ -675,8 +676,6 @@ fn every_page_says_how_much_of_the_look_it_takes() {
     let main = include_str!("assets/main.js");
     let pages: Vec<_> = (main.lines())
         .filter_map(|l| l.strip_prefix("  [\"")?.split('"').next())
-        // 另外的一页（there.js）
-        .chain(["there"])
         .collect();
     assert!(pages.len() > 15, "{pages:?}");
     for p in &pages {

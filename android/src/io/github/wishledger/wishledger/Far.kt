@@ -68,6 +68,8 @@ class FarActivity : Activity() {
     private lateinit var said: TextView
     private lateinit var reopen: Button
     private var page: FarPage? = null
+    /** 打开以后先到哪一张待批准的卡。 */
+    private var ask: String? = null
     /** 它的页面自己停了，要用户点了才再打开。 */
     private var broken = false
     private var quick = 0
@@ -82,6 +84,7 @@ class FarActivity : Activity() {
         val asked = intent.getStringExtra(DEVICE)?.takeIf(KEY::matches)
         if (asked == null) return finish()
         device = asked
+        ask = intent.getStringExtra(ASK)?.takeIf(NUMBER::matches)
         draw()
         Core.need(this, ::again)
     }
@@ -274,7 +277,9 @@ class FarActivity : Activity() {
         place.addView(p.web, 0)
         p.web.setBackgroundColor(getColor(R.color.back))
         cover.visibility = View.GONE
-        p.start()
+        // 只去一次：页面停了、重新打开时从首页开始
+        p.start(ask)
+        ask = null
         p.web.requestFocus()
     }
 
@@ -342,6 +347,8 @@ class FarActivity : Activity() {
 
     companion object {
         private const val DEVICE = "device"
+        private const val ASK = "ask"
+        private val NUMBER = Regex("[0-9]{1,15}")
         private val KEY = Regex("[0-9a-f]{64}")
         private const val SOON = 2_000L
         private const val SELDOM = 10_000L
@@ -350,9 +357,9 @@ class FarActivity : Activity() {
         private val SOFT = Color.rgb(0xc4, 0xc8, 0xcc)
         private val LOST = Color.rgb(0xff, 0xc8, 0x57)
 
-        /** 打开那台设备；公钥写得不对就什么也不做。 */
-        fun open(from: Context, device: String) {
-            if (KEY.matches(device)) from.startActivity(Intent(from, FarActivity::class.java).putExtra(DEVICE, device).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        /** 打开那台设备；公钥写得不对就什么也不做。`ask`：直接到那里等着批准的这一个，不是编号就只打开。 */
+        fun open(from: Context, device: String, ask: String) {
+            if (KEY.matches(device)) from.startActivity(Intent(from, FarActivity::class.java).putExtra(DEVICE, device).putExtra(ASK, ask).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
         }
     }
 }
@@ -441,7 +448,7 @@ class FarPage(
         return true
     }
 
-    fun start() = web.loadUrl("$origin/")
+    fun start(ask: String?) = web.loadUrl(if (ask == null) "$origin/" else "$origin/#/approvals/$ask")
 
     private fun ours(u: Uri) = u.scheme == "https" && u.authority == host
 

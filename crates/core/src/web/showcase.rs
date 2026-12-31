@@ -262,6 +262,13 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 .then_some(())
                 .ok_or("写 {\"rights\": \"operate\" 或 \"approve\", \"pages\": \"0\"}".into());
         }
+        // 别的自己的设备上等着批准的，`Web::status` 里拼出来的
+        "elsewhere" => {
+            let r: Vec<crate::linking::Elsewhere> =
+                serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+            let d = difference("", &serde_json::to_value(&r).unwrap(), data);
+            return d.map_or(Ok(()), Err);
+        }
         // 打开别的设备时，外面那一页问的
         "there_look" => {
             let r: super::there::Look =

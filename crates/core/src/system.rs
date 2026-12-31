@@ -44,6 +44,7 @@ use crate::{
         ask::Answers,
         links::{Line, Links},
     },
+    linking::Elsewhere,
     locks::Guard,
     mail::{self, forget_sensitive},
     manifest::{
@@ -264,6 +265,10 @@ impl System {
     }
     pub(crate) fn waiting_ids(&self) -> Vec<i64> {
         self.core.waiting_ids()
+    }
+    /// 别的自己的设备上等着批准的。查不了就当没有，下次再查。
+    pub(crate) fn waiting_elsewhere(&self) -> Vec<Elsewhere> {
+        self.core.waiting_elsewhere().unwrap_or_default()
     }
     pub(crate) fn is_closing(&self) -> bool {
         self.core.is_closing()
