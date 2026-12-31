@@ -8,7 +8,6 @@ use std::{
         Mutex, PoisonError,
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
-    time::Duration,
 };
 
 use rustix::net::sockopt;
@@ -68,7 +67,7 @@ pub(super) fn pipe(mut s: Secure, tcp: &TcpStream, live: &Live, traffic: &Traffi
     let _ = tcp.set_nodelay(true);
     let _ = sockopt::set_socket_keepalive(tcp, true);
     #[cfg(any(target_os = "linux", target_os = "android"))]
-    let _ = sockopt::set_tcp_keepidle(tcp, Duration::from_secs(60));
+    let _ = sockopt::set_tcp_keepidle(tcp, std::time::Duration::from_secs(60));
     s.until(None);
     let Secure {
         mut reading,

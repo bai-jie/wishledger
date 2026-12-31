@@ -255,7 +255,8 @@ fn trouble(one: &One, id: &str) -> String {
 
 pub(super) fn dial(at: &str) -> TcpStream {
     let s = TcpStream::connect(at).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+    // Mac 上，那边已经关了的设不了；那样读也不会等
+    let _ = s.set_read_timeout(Some(Duration::from_secs(20)));
     s
 }
 

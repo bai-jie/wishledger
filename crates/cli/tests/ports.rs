@@ -5,7 +5,6 @@ use std::{
     fs,
     io::{Read, Write},
     net::{Shutdown, TcpListener, TcpStream},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command as Program, Stdio},
     time::{Duration, Instant},
@@ -133,7 +132,8 @@ fn one_round(at: &str) -> bool {
     let Ok(mut s) = TcpStream::connect(at) else {
         return false;
     };
-    s.set_read_timeout(Some(SOON)).unwrap();
+    // Mac 上，那边已经关了的设不了；那样读也不会等
+    let _ = s.set_read_timeout(Some(SOON));
     s.write_all(b"hello").is_ok() && s.read_exact(&mut got).is_ok() && &got == b"hello"
 }
 
@@ -214,9 +214,13 @@ fn a_port_goes_through_two_real_daemons() {
     assert!(!ok && said.contains("局域网"), "{said}");
 }
 
-/// 真的服务，登录进去、传 100 MB：用 sshd，普通用户、只给这个测试用的钥匙。没有装的就跳过。
+/// 真的服务，登录进去、传 100 MB：用 sshd，普通用户、只给这个测试用的钥匙。没有装的就跳过；
+/// Mac 自带的那个不一定能由普通用户启动，不试。
+#[cfg(target_os = "linux")]
 #[test]
 fn a_real_service_works_through_a_port() {
+    use std::os::unix::fs::PermissionsExt;
+
     // sshd 要用绝对路径启动
     let find = |p: &str| {
         let path = std::env::var_os("PATH").unwrap_or_default();
@@ -253,6 +257,9 @@ fn a_real_service_works_through_a_port() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
+    until("服务开好", || {
+        TcpStream::connect(format!("127.0.0.1:{port}")).ok()
+    });
     let desk = Daemon::start(root.join("desk"), "书房电脑");
     let laptop = Daemon::start(root.join("laptop"), "笔记本");
     pair(&desk, &laptop);
