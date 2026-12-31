@@ -221,7 +221,7 @@ fn a_copy_keeps_the_time_and_undo_deletes_it() {
     let d = t.run(
         "c",
         "const r = await fs.copy({ from: from + '/a.txt', to: to + '/新/子/a.txt' });
-         return JSON.stringify(r).replaceAll(to, '');",
+         return JSON.stringify(r).replaceAll(r.to.slice(0, -'/新/子/a.txt'.length), '');",
     );
     let to = t.to.join("新/子/a.txt");
     let want = json!({
