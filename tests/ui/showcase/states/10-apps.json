@@ -63,6 +63,7 @@
       { "$like": "app.expense", "app": "habit", "name": "习惯打卡", "description": "每天勾一下，看连续了几天", "icon": "sport", "color": "purple",
         "glance": { "label": "今天", "value": "2/4", "mini": { "kind": "days", "values": [1, 0.5, 0.75, 1, 0.25, 1, 1, 0.5, 0, 1, 0.75, 1, 1, 0.5] } } }
     ] }, "steps": [{ "fill": "ask", "text": "提醒" }] },
+    { "id": "home-find-sample", "title": "找应用：还没装的现成应用", "page": "#/apps", "steps": [{ "fill": "ask", "text": "记" }] },
     { "id": "home-arrange", "title": "整理", "page": "#/apps", "answers": {
       "apps": [
       { "$like": "app.expense" },

@@ -114,11 +114,20 @@ async function more(t) {
   }
   await click(t, ".menu-items");
 }
-/** 装一个附带的样例。 */
+/** 装一个附带的样例：在“现成的应用”里点它，看过介绍再装。 */
 async function install(name) {
   await go("#/wish");
-  await page.waitForSelector(`button[aria-label="安装${name}"]`);
-  await page.click(`button[aria-label="安装${name}"]`);
+  await until(`打开现成的“${name}”`, async () => {
+    if (page.url().includes("#/sample/")) return true;
+    const card = (await page.evaluateHandle((name) => [...document.querySelectorAll(".samples a:is(.app-card, .row)")].find((e) => e.querySelector(":scope > :not(.sample-look) strong")?.textContent === name), name)).asElement();
+    if (!card) return false;
+    // 收着的先展开，下一轮再点；小样里也有折叠的和粗体字，别点错
+    if (await card.evaluate((e) => !!e.closest("details:not([open])"))) await page.click(".samples > details > summary");
+    else await card.click();
+    return false;
+  });
+  await see("现成的，还没安装");
+  await click("安装", ".sample-start");
 }
 
 /** 亮色、深色、手机宽度各一张；顺便查有没有横向溢出和没有名字的控件。 */
@@ -436,8 +445,14 @@ async function basics() {
   step("就算混进了脚本：发不出去，也写不进页面");
   await lockedDown(origin);
 
-  step("样例 A：安装 → 权限 → 预演 → 启用");
-  await click("安装", ".samples li:has([aria-label=安装整理下载文件夹])");
+  step("样例 A：看介绍 → 安装 → 权限 → 预演 → 启用");
+  await until("小样画好了", () => page.$(".samples .sample-frame .app-ui"));
+  await page.click(".samples a[href='#/sample/tidy-downloads']");
+  await see("它要的权限");
+  assert.ok((await text()).includes("~/Downloads") && !(await cli("apps")).includes("tidy-downloads"), "先看它要什么，还没有装");
+  await until("大的小样", () => page.$(".sample-look.large .app-ui"));
+  await shot("现成的-介绍", { only: ["", "-手机"] });
+  await click("安装", ".sample-start");
   await see("没列出来的一律不行");
   assert.ok((await text()).includes("~/Downloads"));
   await shot("权限");
@@ -465,6 +480,9 @@ async function basics() {
   await shot("撤销确认", { only: ["", "-手机"] });
   await click("撤销", "dialog");
   await see("撤销了 2 项");
+  // 按文件夹分开，只写文件名，不列一长串完整路径
+  const undone = (await page.$eval(".result", (e) => e.innerText)).replace(/\s+/g, " ");
+  for (const t of ["移回 ~/Downloads，2 个", "旅行.jpg 从 ~/Downloads/图片", "setup.dmg 从 ~/Downloads/安装包", "已经空了的文件夹：~/Downloads/"]) assert.ok(undone.includes(t), `没有写：${t}\n${undone}`);
   assert.ok(!(await text()).includes("可撤销 2"), "这一行的标记也要更新");
   assert.deepEqual(await host.files("Downloads"), ["notes.txt", "setup.dmg", "旅行.jpg"].sort());
   await shot("撤销后", { only: [""] });
@@ -1112,14 +1130,35 @@ async function offline() {
 async function expiry() {
   if (FAST) return skip("待批准：五分钟没答复就过期");
   step("待批准：五分钟没答复就过期");
+  // 同时在另一页的卡上填设置，填到一半就停
+  await host.filler();
+  await host.enable("filler");
+  const p = await context.newPage();
+  await p.goto(`${new URL(page.url()).origin}/#/open/filler`);
+  await p.waitForSelector("#main .app-ui button");
+  const press = (root, t) => p.$$eval(`${root} button`, (all, t) => all.find((e) => e.innerText === t).click(), t);
+  const says = () => p.$eval("dialog.asking[open]", (e) => e.innerText);
+  const book = 'dialog.asking[open] input[name="book"]';
+  await press("#main", "记一条");
+  await p.waitForSelector(book);
+  await p.type(book, "小本子");
+
   await host.agent("true");
   const since = Date.now();
   await go("#/approvals");
   await until("卡片", () => page.$(".card"));
-  await until("过期", async () => (await text()).includes("已经过期"), 310000 - (Date.now() - since));
-  assert.equal((await page.$$(".card.over")).length, 1);
+  await until("都过期了", async () => (await page.$$(".card.over")).length === 2, 310000 - (Date.now() - since));
+  assert.ok((await text()).includes("已经过期"));
   await until("算拒绝", async () => /没有答复/.test(await host.agent_output(0)));
   await shot("过期", { only: [""] });
+
+  // 填到一半的：说清楚没有做，填过的还在；接着填就是把那一下再做一次
+  await until("说清楚了", async () => (await says()).includes("等了 5 分钟，这次没有做成"));
+  await p.screenshot({ path: "/box/shots/填到一半过期.png" });
+  await press("dialog.asking[open]", "接着填");
+  await until("又弹出来", async () => (await says()).includes("上次填的还在"));
+  assert.equal(await p.$eval(book, (e) => e.value), "小本子");
+  await p.close();
 }
 
 /** 常驻进程退出再打开，和这之后的内容、写文件。接着 offline。 */
@@ -1711,7 +1750,7 @@ async function optional() {
   await until("写着不给", async () => (await choice().catch(() => "")) === "不给");
 }
 
-/** 要的权限还缺设置：在卡上填，看过再一起存；关掉就什么都不留。开关打开后自己运行也有，收回一起关。 */
+/** 要的权限还缺设置：在卡上填，看过再一起存；“这次先不做”就什么都不留（填到一半过期的见 expiry）。开关打开后自己运行也有，收回一起关。 */
 async function filling() {
   const KEY = "not-a-real-key-e2e-fill";
   const sent = async () => (await host.site_got()).filter((x) => x.path === "/fill").map((x) => JSON.parse(x.body));
@@ -2174,6 +2213,21 @@ async function homePage() {
   await page.keyboard.press("Enter");
   await until("打开了", () => page.url().endsWith("#/open/expense"));
   await page.waitForSelector(".app-ui");
+  // 现成的、还没装的也找得到：先看介绍，再从那里装；回来还是首页
+  await go("#/apps");
+  await type("input[name=ask]", "专心");
+  await until("找到现成的", () => page.$eval("#found a", (e) => e.innerText.includes("专注") && e.innerText.includes("现成的，还没安装")));
+  await page.keyboard.press("Enter");
+  await see("它要的权限");
+  await page.click("#main a.back");
+  await until("回到首页", () => page.url().endsWith("#/apps"));
+  await type("input[name=ask]", "专心");
+  await click("专注", "#found", false);
+  await see("它要的权限");
+  await click("安装", ".sample-start");
+  await until("装成待启用的", () => page.url().endsWith("#/app/focus"), 60000);
+  await see("打开时的样子", 60000);
+  await cli("uninstall", "focus", "--yes");
   // 没有这样的应用：带去许愿，不自动发
   await go("#/apps");
   await type("input[name=ask]", "提醒我浇花");
@@ -3047,6 +3101,7 @@ async function writing() {
   await click("撤销全部 2 项");
   await click("撤销", "dialog");
   await see("撤销了 2 项");
+  await see(`删除新建的 ~/Downloads/${added[0]}`);
   assert.deepEqual(await host.files("Downloads"), before);
 }
 
@@ -3088,7 +3143,7 @@ async function leaving() {
   await click("卸载", "dialog");
   await until("回到列表", () => page.url().endsWith("#/apps"));
   await go("#/wish");
-  await until("可以再装", () => page.$('button[aria-label="安装记账"]'));
+  await until("可以再装", () => page.$(".samples a[href='#/sample/expense']"));
   for (const old of ["open", "explain", "app"]) {
     await go(`#/${old}/expense`);
     await see("已经卸载");
@@ -3525,7 +3580,8 @@ async function newer() {
   const now = () => page.evaluate(async () => (await (await import("/api.js")).run("apps")).find((a) => a.app === "quick-notes"));
   await host.old_sample("quick-notes");
   await go("#/wish");
-  await see("有新版（版本 2）");
+  await until("有新版的在最前", () => page.$eval(".samples .app-cards a", (e) => e.innerText.includes("有新版") && e.getAttribute("href") === "#/app/quick-notes"));
+  assert.equal(await page.$eval(".samples a[href='#/open/todo']", (e) => e.querySelector(":scope > .tag").textContent), "已安装", "装过的点开就是它");
   await go("#/apps");
   await see("附带的“随手记”有新版。");
   await shot("附带的有新版-首页", { only: ["", "-手机"] });

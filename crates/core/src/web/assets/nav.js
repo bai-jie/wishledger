@@ -7,7 +7,7 @@ import { look } from "/look.js";
 /** 哪一页算在哪一项下面。 */
 const under = {
   apps: "apps", app: "apps", open: "apps", explain: "apps", data: "apps",
-  wish: "wish",
+  wish: "wish", sample: "wish",
   timeline: "timeline", fix: "timeline",
   me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", look: "me", phone: "me", help: "me", about: "me",
 };

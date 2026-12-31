@@ -5034,6 +5034,24 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "bundled_app"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "app"
+        ],
+        "description": "附带的一个应用，装之前看它是什么、要什么"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "update_bundled"
           },
           "app": {
@@ -15438,6 +15456,176 @@
               "triggers",
               "settings",
               "data"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "bundled_app"
+          },
+          "data": {
+            "description": "附带的一个应用，装之前看它是什么、要什么。",
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "icon": {
+                "description": "图标，选最像应用用途的",
+                "type": "string",
+                "enum": [
+                  "wallet",
+                  "coins",
+                  "chart",
+                  "calculator",
+                  "cart",
+                  "tag",
+                  "receipt",
+                  "checklist",
+                  "note",
+                  "book",
+                  "calendar",
+                  "clock",
+                  "hourglass",
+                  "bell",
+                  "repeat",
+                  "file",
+                  "folder",
+                  "download",
+                  "box",
+                  "image",
+                  "camera",
+                  "music",
+                  "video",
+                  "mic",
+                  "globe",
+                  "news",
+                  "mail",
+                  "chat",
+                  "link",
+                  "search",
+                  "translate",
+                  "code",
+                  "terminal",
+                  "home",
+                  "car",
+                  "plane",
+                  "pin",
+                  "sun",
+                  "rain",
+                  "drop",
+                  "leaf",
+                  "paw",
+                  "food",
+                  "cup",
+                  "heart",
+                  "pill",
+                  "sport",
+                  "moon",
+                  "scale",
+                  "person",
+                  "people",
+                  "gift",
+                  "star",
+                  "game",
+                  "bulb",
+                  "wrench",
+                  "briefcase",
+                  "school",
+                  "baby",
+                  "bottle",
+                  "meal",
+                  "bath",
+                  "bed",
+                  "syringe",
+                  "tooth",
+                  "run",
+                  "bike",
+                  "bus",
+                  "plant",
+                  "smile",
+                  "clothes",
+                  "backpack",
+                  "blocks",
+                  "circles",
+                  "diamond",
+                  "hexagon",
+                  "waves",
+                  "petals"
+                ]
+              },
+              "color": {
+                "description": "图标的颜色",
+                "type": "string",
+                "enum": [
+                  "red",
+                  "orange",
+                  "amber",
+                  "green",
+                  "teal",
+                  "blue",
+                  "indigo",
+                  "purple",
+                  "pink",
+                  "brown",
+                  "gray"
+                ]
+              },
+              "permissions": {
+                "description": "清单里申请的，一项一行",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "triggers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "settings": {
+                "description": "启用前必须填的设置",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "helper": {
+                "description": "只给别的应用用，自己打开没有东西看",
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "app",
+              "version",
+              "name",
+              "description",
+              "icon",
+              "color",
+              "permissions",
+              "triggers",
+              "settings",
+              "helper"
             ]
           }
         },

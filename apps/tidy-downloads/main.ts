@@ -18,11 +18,12 @@ function categoryOf(name: string): string | undefined {
 export default async function main(message: Message, context: Context) {
   // 因新文件运行的，列出来的都已经写完了
   const event = message.kind === "event" && message.type === "fs.added";
-  return await tidy(context.settings.folder, event ? (message.payload as FsAddedPayload).files.map((f) => f.name) : []);
+  const written = event ? (message.payload as FsAddedPayload).files.map((f) => f.name) : [];
+  return await tidy(context.settings.folder, written, message.kind === "event" && message.type === "manual");
 }
 
-/** `written`：知道已经写完的文件，刚改过也可以动。 */
-async function tidy(folder: string, written: string[]) {
+/** `written`：知道已经写完的文件，刚改过也可以动。`asked`：用户自己点的，可以过一会儿再点。 */
+async function tidy(folder: string, written: string[], asked: boolean) {
   const { entries } = await fs.list({ dir: folder });
   const { unix_ms: now } = await time.now();
   const names = new Set(entries.map((e) => e.name));
@@ -38,17 +39,24 @@ async function tidy(folder: string, written: string[]) {
   }
 
   let moved = 0;
-  const conflicts: string[] = [];
+  let conflicts = 0;
+  /** 刚下载好的、正在下载的 */
+  const fresh = new Set<string>();
   for (const e of entries) {
     // 隐藏文件应用碰不到，一般也不会列出来
     if (e.type !== "file" || e.name.startsWith(".")) continue;
-    const category = categoryOf(e.name);
+    const partial = PARTIAL.find((p) => e.name.endsWith(p));
+    const name = partial ? e.name.slice(0, -partial.length) : e.name;
+    const category = categoryOf(name);
     if (!category) continue;
+    if (!complete.has(name) && now - e.modified_ms < SETTLE_MS) {
+      fresh.add(name);
+      continue;
+    }
     // Firefox 会先建好最终文件名，内容写在旁边的 .part 里
-    if (PARTIAL.some((p) => names.has(e.name + p))) continue;
-    if (!complete.has(e.name) && now - e.modified_ms < SETTLE_MS) continue;
-    if (taken.get(category)?.has(e.name)) {
-      conflicts.push(e.name);
+    if (partial || PARTIAL.some((p) => names.has(name + p))) continue;
+    if (taken.get(category)?.has(name)) {
+      conflicts++;
       continue;
     }
     await fs.move(
@@ -61,8 +69,11 @@ async function tidy(folder: string, written: string[]) {
   if (moved > 0) {
     await notify({ title: "整理下载文件夹", body: `移动了 ${moved} 个文件` });
   }
-  const left = conflicts.length > 0 ? `；${conflicts.length} 个因为已有同名文件没有动` : "";
-  return moved > 0 || left ? `移动了 ${moved} 个文件${left}` : "没有要整理的文件";
+  const says: string[] = [];
+  if (moved > 0) says.push(`移动了 ${moved} 个文件`);
+  if (fresh.size > 0) says.push(`${fresh.size} 个文件刚下载，${asked ? "过 1 分钟再整理" : "留到下次整理"}`);
+  if (conflicts > 0) says.push(`${conflicts} 个因为已有同名文件没有动`);
+  return says.length > 0 ? says.join("；") : "没有要整理的文件";
 }
 
 /** 当地时间“2026-01-15 21:00”，离今天近的说昨天、今天。 */
@@ -97,4 +108,4 @@ export async function view(context: Context): Promise<View> {
   };
 }
 
-export const act = (_: UiAction, context: Context): Promise<string> => tidy(context.settings.folder, []);
+export const act = (_: UiAction, context: Context): Promise<string> => tidy(context.settings.folder, [], true);

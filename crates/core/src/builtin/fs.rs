@@ -209,6 +209,15 @@ pub fn chosen_place(folder: &str, home: &Path) -> PathBuf {
     expand_home(folder, &home.canonicalize().unwrap_or(home.into()))
 }
 
+/// 给用户看的位置：个人文件夹里的写成 `~/…`。`real` 是实际路径，不是有效的 UTF-8 时返回 None。
+pub fn at_home(real: &Path, home: &Path) -> Option<String> {
+    match real.strip_prefix(home.canonicalize().unwrap_or(home.into())) {
+        Ok(rest) if rest.as_os_str().is_empty() => Some("~".into()),
+        Ok(rest) => Some(format!("~/{}", rest.to_str()?)),
+        Err(_) => real.to_str().map(str::to_string),
+    }
+}
+
 /// 选定的文件夹后来被换成了指向别处的符号链接：现在通到哪里。
 pub fn moved_to(folder: &str, home: &Path) -> Option<PathBuf> {
     let now = aimed(folder, home);
@@ -332,6 +341,11 @@ impl FsActor {
 
     fn check_access(&self) -> RequestResult<()> {
         (self.access)().map_err(|m| error(ErrorCode::Failed, m))
+    }
+
+    /// 实际位置怎么写给用户看。
+    pub(crate) fn shown(&self, real: &str) -> String {
+        at_home(Path::new(real), &self.home).unwrap_or(real.into())
     }
 
     /// 只看位置，不看文件在不在：不然从错误就能试出私密位置里有什么。
@@ -851,11 +865,12 @@ impl BuiltinActor for FsActor {
             create_dirs: vec![],
             file: d.file,
         };
-        let mut p = Preview::ok(
-            format!("把 {} 移回 {}", undo.from, undo.to),
-            "",
-            Value::Null,
+        let what = format!(
+            "把 {} 移回 {}",
+            self.shown(&undo.from),
+            self.shown(&undo.to)
         );
+        let mut p = Preview::ok(what, "", Value::Null);
         p.resources = vec![
             Resource::Path(undo.from.clone()),
             Resource::Path(undo.to.clone()),
