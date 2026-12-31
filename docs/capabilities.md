@@ -8,7 +8,7 @@
 
 - 同一种资源的能力都由同一个 actor 实现，如 `fs.*` 都由 `fs/main` 实现。
 - 会改变外部状态的能力必须支持预演；标为可撤销的必须支持撤销。
-- 清单里 `permissions` 的键就是能力名；`state.get` 和 `state.set` 共用一个 `state`。
+- 清单里 `permissions` 的键就是能力名；`state.get` 和 `state.set` 共用一个 `state`，`port.*` 共用 `port`。
 - 预演时，只读的和 `net.get` 真的执行，其余只返回预计结果。
 - 回复统一分为成功（带下表的内容）和失败（带错误类型和说明）。
 
@@ -38,6 +38,9 @@
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
 | `remind.set` | `remind/main` | `id`：编号，由应用起，如 `todo/12`；同一个编号再定一次就是改<br>`at`：当地时间，如 `2026-01-15 08:30`，要到秒就写 `2026-01-15 08:30:15`；必须在现在以后<br>`daily`：以后每天这个时刻都提醒；`at` 是第一次，已经过了就从下一个这个时刻开始<br>`title`：标题<br>`body`：正文 | 无 | 开 / 关 | 是 | 7 之后 |
 | `remind.cancel` | `remind/main` | `id`：定的时候用的编号；没有这个提醒也算成功 | 无 | 开 / 关 | 是 | 7 之后 |
+| `port.list` | `port/main` | 无 | `devices`：配对过的设备。只列出这个应用能用的端口；没有给的，`ports` 是空的<br>`shared`：打开的端口，这台设备上别的程序、别的用户也能连；为假时只有用户自己的程序能连 | 哪台设备的哪个端口，由用户在设置里选；或都可以 | 无需（只读） | 7 之后 |
+| `port.open` | `port/main` | `port`：`port.list` 里的 `port`，或“端口”类型的设置的值 | `address`：填进要连的程序里的地址，如 127.0.0.1:18080 | 哪台设备的哪个端口，由用户在设置里选；或都可以 | 否 | 7 之后 |
+| `port.close` | `port/main` | `port`：和 `port.open` 的一样 | 无 | 哪台设备的哪个端口，由用户在设置里选；或都可以 | 否 | 7 之后 |
 | `event.emit` | `event/main` | `type`：事件类型，必须以“应用 ID.”开头<br>`payload`：内容，任意 JSON | 无 | 事件类型 | 否 | 2 |
 | `net.get` | `net/main` | `url`：网址，只支持 `https://`<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定 | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`url`：重定向后的最终网址<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本 | 域名 | 否 | 2 |
 | `net.send` | `net/main` | `url`：网址，只支持 `https://`；网站要写在清单里。网址本身是密钥的（`send_as` 是 `url`）不写，只写 `secret`<br>`method`：POST、PUT、PATCH 或 DELETE；DELETE 不能带正文<br>`json`：正文是 JSON。`json`、`form`、`text` 最多写一个，不超过 100 KB<br>`form`：正文是表单（application/x-www-form-urlencoded）<br>`text`：正文是纯文字<br>`secret`：要带上的密钥：直接写“密钥”类型设置的值；放在哪里由清单的 `send_as` 决定<br>`headers`：服务要求的请求头，只能是 Accept、Notion-Version、X-GitHub-Api-Version、Api-Version、X-Api-Version、Stripe-Version；Content-Type 由正文的格式决定<br>`once`：这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key | `status`：状态码（非 2xx 也算成功的回复，由应用判断）<br>`result`：sent：提交了；already_sent：以前提交过一样的，这次没有提交，内容是那次的回复（可能已经清理，`body` 就是空的）；preview：在预演，没有提交，`status` 是假设的<br>`location`：服务要转到哪个网址；不会跟着去<br>`content_type`：Content-Type<br>`body`：正文，按声明的字符集转成文本<br>`incomplete`：回复的正文没有收全：提交成功没有看 `status` | 域名 | 否 | 8 |
@@ -61,6 +64,7 @@
 - 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本；`.log` 不能用 `fs.replace`。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。
 - `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
+- `port.*` 的范围只能引用“端口”类型的设置，或写 `*`；应用停用、收紧后，它打开的端口就关掉。做法见 [port-forwarding.md](port-forwarding.md)。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
 - `fs.move` 不能改扩展名，也不能改成开发工具、coding agent 会听从的名字；不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。
 

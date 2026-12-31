@@ -17,6 +17,7 @@ const APPROVE = new Set(`
   export_app share_app records
   clear_app_data remove_app_data check_delete_contents delete_contents delete_upgrade_backup set_content_retention
   set_record_input check_updates set_daily_updates devices
+  ports add_port change_port remove_port revoke_port open_port close_port
 `.trim().split(/\s+/));
 
 /** 给了什么权限都不能从别的设备做。 */

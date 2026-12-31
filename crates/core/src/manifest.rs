@@ -17,6 +17,7 @@ use crate::{
     limits::{self, LimitSpec, LimitsNow},
     optional::{self, Group, OptionalSpec},
     picking::WHAT,
+    ports,
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -183,6 +184,8 @@ pub enum SettingKind {
     Secret,
     /// 开关：开着是 "on"，关着是空的
     Switch,
+    /// 别的设备给这台用的一个端口，由用户选；值交给 port.open，不要显示
+    Port,
 }
 
 /// 开关开着时的值。
@@ -376,6 +379,10 @@ pub struct Example {
     /// 一开始保存着的数据，键 → 值；不写就是什么都没有保存
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, Value>,
+    /// 用了 `port` 权限的：别的设备和它们给的端口，`port.list` 照它回答，格式一样，可以只写 name 和 ports 里的
+    /// port、name、kind、number。打开、关掉也自动模拟，地址是 127.0.0.1 加上（10000 + number）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Value>,
     /// 在界面上做的事
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ExampleStep>,
@@ -701,6 +708,8 @@ pub enum Scope {
     Folders(Vec<String>),
     Domains(Vec<String>),
     Events(Vec<String>),
+    /// 哪台设备的哪个端口，写法见 `ports::refer`；`*` 是都可以
+    Ports(Vec<String>),
     /// 密钥库里的名字
     Secrets(Vec<String>),
     /// 能用哪几种读法读当场选的文件，见 `PICKED`
@@ -889,6 +898,7 @@ impl Manifest {
             }
         }
         self.check_addresses()?;
+        self.check_ports()?;
         self.check_receives()?;
         if self.llm_uses.len() > 20 {
             return Err("llm_uses 超过 20 项".into());
@@ -1029,6 +1039,37 @@ impl Manifest {
         // 用默认设置试算一次，尽早发现写错的范围
         self.effective_permissions(&self.default_settings(), true)?;
         Ok(())
+    }
+
+    /// 清单里写不出是哪台设备的哪个端口：只能是用户选的，或都可以。
+    fn check_ports(&self) -> Result<(), String> {
+        let is_port =
+            |k: &String| (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Port);
+        for (key, spec) in &self.permissions {
+            let PermissionSpec::Scope(items) = spec else {
+                continue;
+            };
+            for i in items {
+                let right = match i {
+                    ScopeItem::Setting { setting } => is_port(setting) == (key == capability::PORT),
+                    ScopeItem::Literal(l) => key != capability::PORT || l == ports::ANY,
+                    ScopeItem::Picked { .. } => true,
+                };
+                if !right {
+                    return Err(format!(
+                        "权限 {key} 的范围不对：连到别的设备的端口用权限 port，范围写 {{\"setting\": …}}，\
+                         引用一个 \"type\": \"port\" 的设置，或写 \"*\"，表示用户的设备给的都可以；\
+                         这种设置也只能用在 port"
+                    ));
+                }
+            }
+        }
+        let preset =
+            |(_, s): &(&String, &SettingSpec)| s.kind == SettingKind::Port && s.default.is_some();
+        match self.settings.iter().find(preset) {
+            Some((k, _)) => Err(format!("设置 {k} 是端口，由用户选，不能写默认值")),
+            None => Ok(()),
+        }
     }
 
     /// 能收分享来的什么。
@@ -1226,6 +1267,9 @@ impl Manifest {
                 }
                 v
             }
+            ScopeKind::Ports if value != ports::ANY && ports::read(&value).is_none() => {
+                return Err(format!("{key} 的范围 {value:?} 不是选好的端口"));
+            }
             ScopeKind::Folders if !valid_folder(&value) => {
                 return Err(format!(
                     "{key} 的范围 {value:?} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
@@ -1275,17 +1319,12 @@ impl Manifest {
                             continue;
                         }
                         let value = self.scope_value(key, i, settings).ok().flatten();
-                        let scope = value.clone().map(|v| match kind {
-                            Some(ScopeKind::Folders) => Scope::Folders(vec![v]),
-                            Some(ScopeKind::Domains) => Scope::Domains(vec![v]),
-                            _ => Scope::Events(vec![v]),
-                        });
-                        add(
-                            key,
-                            Some(i.clone()),
-                            scope,
-                            value.map(|v| secrets::site_shown(&v, None)),
-                        );
+                        let scope = value.clone().map(|v| scope_of(kind, vec![v]));
+                        let shown = |v: String| match kind {
+                            Some(ScopeKind::Ports) => ports::shown(&v).to_string(),
+                            _ => secrets::site_shown(&v, None),
+                        };
+                        add(key, Some(i.clone()), scope, value.map(shown));
                     }
                 }
             }
@@ -1346,12 +1385,7 @@ impl Manifest {
                     list.push(value);
                 }
             }
-            let scope = match kind {
-                ScopeKind::Folders => Scope::Folders(list),
-                ScopeKind::Domains => Scope::Domains(list),
-                _ => Scope::Events(list),
-            };
-            out.insert(key.clone(), scope);
+            out.insert(key.clone(), scope_of(Some(kind), list));
         }
         if !picked.is_empty() {
             picked.dedup();
@@ -1377,6 +1411,15 @@ impl Manifest {
     }
 }
 
+fn scope_of(kind: Option<ScopeKind>, list: Vec<String>) -> Scope {
+    match kind {
+        Some(ScopeKind::Folders) => Scope::Folders(list),
+        Some(ScopeKind::Domains) => Scope::Domains(list),
+        Some(ScopeKind::Ports) => Scope::Ports(list),
+        _ => Scope::Events(list),
+    }
+}
+
 pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), String> {
     if value.len() > 4000 {
         return Err(format!("设置 {key} 太长"));
@@ -1389,6 +1432,8 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
         SettingKind::Switch if value == ON => Ok(()),
         SettingKind::Switch => Err(format!("设置 {key} 是开关，要写 {ON}，或留空表示关着")),
         SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
+        SettingKind::Port if ports::read(value).is_some() => Ok(()),
+        SettingKind::Port => Err(format!("设置 {key} 要从别的设备给的端口里选")),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(
             "设置 {key} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"

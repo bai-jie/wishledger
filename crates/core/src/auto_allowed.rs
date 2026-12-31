@@ -20,10 +20,12 @@ use crate::{
     capability::{self, ScopeKind},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
+    devices::OnDevice,
     ledger::{DbResult, Record, activations, agreed_commands, app_id},
     llm::LlmUse,
     manifest::{ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem},
     optional::{OptionalChoice, OptionalNow},
+    ports,
     secrets::site_shown,
     switches::{AutoSends, PermissionEntry},
     types::{Preview, Resource},
@@ -43,6 +45,8 @@ pub struct AutoAllowed {
     pub sends: Vec<AutoItem>,
     /// agent：能直接执行的命令，和在工作目录里读写文件
     pub agent: Vec<AutoItem>,
+    /// 别的设备能连到这台、这里的局域网的哪些端口
+    pub ports: Vec<AutoItem>,
     /// 用户交给模型决定的
     pub model: Vec<AutoItem>,
     /// 由谁来决定：模型服务的网站，或外部命令
@@ -116,6 +120,16 @@ pub enum AutoWhat {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         can_send: Vec<String>,
     },
+    /// 一台设备能连到的一个端口，用 `RevokePort` 收回
+    Port {
+        id: String,
+        name: String,
+        /// 连到哪里
+        to: String,
+        device: OnDevice,
+        /// 现在有几条连接
+        connections: usize,
+    },
     /// 应用的一条权限，用 `SetPermission` 收紧
     Permission {
         of: PermissionItem,
@@ -159,6 +173,8 @@ pub enum AgreedHow {
     Approving,
     /// 启动 agent 时选的
     Starting,
+    /// 写在端口转发的单子上的
+    Listed,
 }
 
 /// 没有问用户就做了的。
@@ -192,7 +208,12 @@ fn judge(v: Verdict) -> (Really, Option<String>) {
 }
 
 /// 照一个应用（或 agent）现在的样子编一个请求。
-fn probe(a: &LoadedApp, capability: &str, args: Value, resources: Vec<Resource>) -> DecideRequest {
+pub(crate) fn probe(
+    a: &LoadedApp,
+    capability: &str,
+    args: Value,
+    resources: Vec<Resource>,
+) -> DecideRequest {
     DecideRequest {
         request_id: 0,
         app_id: a.id().into(),
@@ -244,6 +265,7 @@ fn place_in(s: &Scope, home: &Path) -> Vec<Resource> {
             })
             .collect(),
         Scope::Events(e) => e.iter().cloned().map(Resource::Event).collect(),
+        Scope::Ports(p) => p.iter().cloned().map(Resource::Port).collect(),
         Scope::Secrets(s) => s.iter().cloned().map(Resource::Secret).collect(),
         Scope::Picked(_) => vec![Resource::Picked("任何文件".into())],
         Scope::On => vec![],
@@ -509,6 +531,7 @@ impl Core {
                     }
                     ScopeKind::Domains => Scope::Domains(r.domains.clone()),
                     ScopeKind::Events => Scope::Events(vec!["wishledger-any".into()]),
+                    ScopeKind::Ports => Scope::Ports(vec![ports::ANY.into()]),
                     _ => Scope::On,
                 };
                 let mut resources = place_in(&scope, home);
@@ -769,6 +792,32 @@ impl Core {
         Ok(out)
     }
 
+    /// 别的设备连过来不问：能连到哪里都写在单子上，见 ports/list.rs。
+    fn port_items(&self) -> DbResult<Vec<AutoItem>> {
+        let all = self.granted_ports()?.into_iter().map(|g| AutoItem {
+            really: Really::Auto,
+            why: None,
+            partly: vec![],
+            since: Some(g.since),
+            how: AgreedHow::Listed,
+            // 只记最近一次，不数有几次
+            used: Used {
+                last: g.used,
+                day: 0,
+                partial: true,
+            },
+            fixed: None,
+            what: AutoWhat::Port {
+                id: g.id,
+                name: g.name,
+                to: g.to,
+                device: g.device,
+                connections: g.connections,
+            },
+        });
+        Ok(all.collect())
+    }
+
     /// 现在哪些情况不问用户就会做。
     pub fn auto_allowed(&self) -> DbResult<AutoAllowed> {
         let agreed = self.agreements()?;
@@ -782,6 +831,7 @@ impl Core {
         let mut out = AutoAllowed {
             sends: vec![],
             agent: vec![],
+            ports: self.port_items()?,
             model: vec![],
             decider: None,
             running: vec![],

@@ -96,6 +96,11 @@ fn find(c: &Client, what: &str) -> Result<DeviceNow, String> {
     }
 }
 
+/// 照名字，或设备公钥的开头找，返回公钥。
+pub fn key_of(c: &Client, what: &str) -> Result<DeviceKey, String> {
+    find(c, what).map(|d| d.device.key)
+}
+
 /// 要做的一条用户命令；自己做完了的没有。
 pub fn command(c: &Client, a: DevicesAction) -> Result<Option<Command>, String> {
     // 没有常驻进程时，这个命令自己开着网络，直到配好
@@ -106,7 +111,7 @@ pub fn command(c: &Client, a: DevicesAction) -> Result<Option<Command>, String> 
         }
         _ => false,
     };
-    let key = |what: &str| find(c, what).map(|d| d.device.key);
+    let key = |what: &str| key_of(c, what);
     let command = match a {
         DevicesAction::Pair => {
             pair(c)?;

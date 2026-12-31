@@ -88,7 +88,7 @@ export const sendsTo = (p) => p.resources.find((r) => r.kind === "domain" || r.k
 export const unset = (permission) => (permission === "net.send" ? "ask" : "allow");
 
 /** 清单 `permissions` 里的名字；和能力不完全一样。 */
-export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
+export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据", port: "连到别的设备的端口" })[key] ?? capability(key);
 
 /** 请求的参数，常见的换成好懂的名字。 */
 export const argument = {

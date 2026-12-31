@@ -317,6 +317,14 @@ CREATE TABLE IF NOT EXISTS devices(
   rights TEXT NOT NULL, paired INTEGER NOT NULL, seen INTEGER NOT NULL, removed INTEGER);
 -- 认得的设备在网络上的哪里（`link::network::Address`），和它让这一台做什么；它还没有说过时没有
 CREATE TABLE IF NOT EXISTS device_links(device TEXT PRIMARY KEY, address TEXT NOT NULL, gives TEXT);
+-- 端口转发，见 ports/。别的设备能连到这一台的哪里（host 为空是这台电脑），给了哪几台、什么时候给的、最近一次连过来
+CREATE TABLE IF NOT EXISTS ports(
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT, port INTEGER NOT NULL, time INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS port_devices(
+  port TEXT NOT NULL, device TEXT NOT NULL, time INTEGER NOT NULL, used INTEGER, PRIMARY KEY(port, device)) WITHOUT ROWID;
+-- 别的设备的一条，在这一台上打开时用哪个端口
+CREATE TABLE IF NOT EXISTS port_numbers(
+  device TEXT NOT NULL, port TEXT NOT NULL, number INTEGER NOT NULL, PRIMARY KEY(device, port)) WITHOUT ROWID;
 -- 从别的设备来的用户命令：记录的编号，和是哪一台；`request` 是它答复的请求
 CREATE TABLE IF NOT EXISTS device_commands(
   command INTEGER PRIMARY KEY, device TEXT NOT NULL, request INTEGER);

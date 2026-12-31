@@ -24,6 +24,8 @@ struct Look {
     runs: Vec<PastRun>,
     #[serde(default)]
     data: BTreeMap<String, Value>,
+    #[serde(default)]
+    ports: Vec<Value>,
 }
 
 struct Shown(Mutex<World>);
@@ -60,6 +62,7 @@ fn draw(p: &Package, look: Look) -> View {
     let world = World::new(Some(&Example {
         now: Some(look.now),
         data: look.data,
+        ports: look.ports,
         ..Default::default()
     }));
     let host = Shown(Mutex::new(world));

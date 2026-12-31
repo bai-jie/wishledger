@@ -1,0 +1,14 @@
+{
+  "title": "端口转发",
+  "states": [
+    {"id": "ports", "title": "有给出去的，有能连的", "page": "#/ports"},
+    {"id": "ports-empty", "title": "都还没有", "page": "#/ports", "answers": {"ports": {"entries": [], "devices": [{"device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "state": {"is": "up", "relayed": false, "round_trip": 3}, "ports": []}], "checks_user": true}}},
+    {"id": "ports-alone", "title": "没有别的设备", "page": "#/ports", "answers": {"ports": {"entries": [], "devices": [], "checks_user": true}}},
+    {"id": "ports-shared", "title": "查不了是谁来连的系统上", "page": "#/ports", "answers": {"ports": {"entries": [], "devices": [{"device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "state": {"is": "up", "relayed": false, "round_trip": 3}, "ports": [{"id": "1a", "name": "网页服务", "port": 8080, "here": true, "open": {"address": "127.0.0.1:18080", "port": 18080, "connections": 1, "sent": 1200000, "received": 86000000, "app": null, "trouble": null}}, {"id": "1b", "name": "相册", "port": 2283, "here": false, "open": null}]}, {"device": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "手机", "state": {"is": "up", "relayed": true, "round_trip": 3}, "ports": []}, {"device": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "机房那台", "state": {"is": "down", "why": "20 秒内没有连上"}, "ports": [{"id": "1c", "name": "下载服务", "port": 9000, "here": true, "open": {"address": "127.0.0.1:19000", "port": 19000, "connections": 0, "sent": 0, "received": 0, "app": null, "trouble": "没有连上那台设备：20 秒内没有连上"}}]}, {"device": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "name": "小王的电脑", "state": {"is": "up", "relayed": false, "round_trip": 3}, "trouble": "那台设备的 wishledger 太旧，还不会转发端口", "ports": []}], "checks_user": false}}},
+    {"id": "port-add", "title": "加一条", "page": "#/ports/add"},
+    {"id": "port-add-far", "title": "加一条：局域网里的另一台", "page": "#/ports/add", "steps": [{"click": "局域网里的另一台"}]},
+    {"id": "port-refused", "title": "加一条：地址不行", "page": "#/ports/add", "answers": {"add_port": {"$error": "invalid", "message": "只能连这台电脑和局域网里的，8.8.8.8 是网上的地址"}}, "steps": [{"click": "局域网里的另一台"}, {"fill": "host", "text": "8.8.8.8"}, {"click": "加上"}]},
+    {"id": "port-one", "title": "改一条", "page": "#/ports/3f9a11c20b7d4e58"},
+    {"id": "port-gone", "title": "已经删掉", "page": "#/ports/0000000000000000"}
+  ]
+}

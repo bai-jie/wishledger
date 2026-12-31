@@ -278,10 +278,13 @@ impl Brought {
     }
 }
 
-/// 不随应用文件走的设置：能用哪个密钥、碰哪个文件夹，要在这台机器上重新选。
+/// 不随应用文件走的设置：能用哪个密钥、碰哪个文件夹、连哪台设备，要在这台机器上重新选。
 fn stays(m: &Manifest, key: &str) -> bool {
     let kind = m.settings.get(key).map(|s| s.kind);
-    matches!(kind, Some(SettingKind::Secret | SettingKind::Folder))
+    matches!(
+        kind,
+        Some(SettingKind::Secret | SettingKind::Folder | SettingKind::Port)
+    )
 }
 
 /// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置；`fresh`：装上时设置都是默认的，把默认值也写出来。

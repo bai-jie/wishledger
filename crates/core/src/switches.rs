@@ -28,6 +28,7 @@ use crate::{
     limits::{self, LimitsNow},
     manifest::{Config, ItemNow, Manifest, PICKED, PermissionItem, SECRET, Scope, ScopeItem},
     picking::{self, WHAT},
+    ports,
     review::{
         PermissionReview, Risk, Secrets, hash, more, risks, said_about, scope_text, trigger_texts,
     },
@@ -281,6 +282,9 @@ fn overlap(a: &Scope, b: &Scope, home: &std::path::Path) -> Option<bool> {
         (Scope::Domains(a), Scope::Domains(b)) => a
             .iter()
             .any(|a| b.iter().any(|b| a == b || domain_matches(a, b))),
+        (Scope::Ports(a), Scope::Ports(b)) => {
+            a.iter().any(|a| b.iter().any(|b| ports::covers(a, b)))
+        }
         _ => false,
     };
     some.then_some(false)
@@ -940,6 +944,9 @@ fn still_covers(new: &Scope, old: &Scope, home: &Path) -> bool {
                 None => domain_matches(n, o),
             })
         }),
+        (Scope::Ports(new), Scope::Ports(old)) => {
+            (old.iter()).all(|o| new.iter().any(|n| ports::covers(n, o)))
+        }
         _ => new == old,
     }
 }

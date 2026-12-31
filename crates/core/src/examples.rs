@@ -83,9 +83,11 @@ impl Host for Mock<'_> {
             }
             return r.reply;
         }
-        if let Some(r) = self.world.lock().unwrap().read(capability, &args) {
+        let mut world = self.world.lock().unwrap();
+        if let Some(r) = (world.read(capability, &args)).or_else(|| world.port(capability, &args)) {
             return r.into();
         }
+        drop(world);
         let p = unexpected(&left, capability, &args);
         problem(p.clone());
         Reply::Error(RequestError::new(ErrorCode::Unavailable, p))
@@ -460,6 +462,7 @@ fn fill(r: &mut ExampleRequest) {
             json!({"data": "AAEC", "width": 1200, "height": 1600, "original_width": 3000, "original_height": 4000}),
         ),
         "notify" => put(v, json!({"delivered": true})),
+        "port.open" => put(v, json!({"address": "127.0.0.1:18080"})),
         _ => {}
     }
 }

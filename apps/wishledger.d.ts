@@ -204,6 +204,59 @@ declare namespace remind {
   }, options?: RequestOptions): Promise<{}>;
 }
 
+declare namespace port {
+  /** 看别的设备给这台用的端口，和打开着哪些。权限：哪台设备的哪个端口，由用户在设置里选；或都可以。 */
+  function list(args?: NoArgs, options?: RequestOptions): Promise<{
+    /** 配对过的设备。只列出这个应用能用的端口；没有给的，`ports` 是空的 */
+    devices: ({
+      name: string;
+      /** 现在连得上 */
+      connected: boolean;
+      /** 经过中转，比直接连慢；不知道时没有 */
+      relayed?: boolean | null;
+      /** 为什么连不上，或不知道它给了哪些 */
+      trouble?: string | null;
+      ports: ({
+        /** 是哪一个，交给 `port.open`、`port.close`；不要显示它 */
+        port: string;
+        /** 用户在那台设备上起的名字 */
+        name: string;
+        /** 那边原来的端口 */
+        number: number;
+        /** 就在那台设备上；否则是它局域网里的另一台 */
+        here: boolean;
+        /** 打开着才有 */
+        opened?: {
+          /** 填进要连的程序里的地址，如 127.0.0.1:18080 */
+          address: string;
+          /** 现在有几条连接 */
+          connections: number;
+          /** 发了多少字节 */
+          sent: number;
+          received: number;
+          /** 上一次没有连上的原因 */
+          trouble?: string | null;
+        } | null;
+      })[];
+    })[];
+    /** 打开的端口，这台设备上别的程序、别的用户也能连；为假时只有用户自己的程序能连 */
+    shared: boolean;
+  }>;
+  /** 在这台设备上打开一个端口，连到那里就是连到别的设备给的端口。权限：哪台设备的哪个端口，由用户在设置里选；或都可以。 */
+  function open(args: {
+    /** `port.list` 里的 `port`，或“端口”类型的设置的值 */
+    port: string;
+  }, options?: RequestOptions): Promise<{
+    /** 填进要连的程序里的地址，如 127.0.0.1:18080 */
+    address: string;
+  }>;
+  /** 关掉打开的端口，正在用的连接也断开。权限：哪台设备的哪个端口，由用户在设置里选；或都可以。 */
+  function close(args: {
+    /** 和 `port.open` 的一样 */
+    port: string;
+  }, options?: RequestOptions): Promise<{}>;
+}
+
 declare namespace event {
   /** 发出事件，启动订阅了它的应用。权限：事件类型。 */
   function emit(args: {
@@ -640,7 +693,7 @@ type Tab = {
 
 type TabsStyle = "pages";
 
-type TextStyle = "title" | "strong" | "hint" | "article";
+type TextStyle = "title" | "strong" | "hint" | "article" | "copy";
 
 type StatStyle = "main";
 

@@ -61,7 +61,8 @@ const APPROVE: &str = "
     trial_info trial_progress run_trial use_trial cancel_trials
     export_app share_app records
     clear_app_data remove_app_data check_delete_contents delete_contents delete_upgrade_backup set_content_retention
-    set_record_input check_updates set_daily_updates devices";
+    set_record_input check_updates set_daily_updates devices
+    ports add_port change_port remove_port revoke_port open_port close_port";
 const NEVER: &str = "
     install check find_contracts types start_agent agent_request end_agent agent_workdirs
     rename_device set_device_rights remove_device name_this_device set_linking set_identity
@@ -395,7 +396,7 @@ const COVERED: &[(&str, &str, &str)] = &[
     ),
     (
         "auto.js",
-        "remove_rule ask_instead end_whole_run set_optional",
+        "remove_rule ask_instead end_whole_run set_optional revoke_port",
         "一个按钮按情况做其中一样，写的是 set_permission",
     ),
     ("contents.js", "check_delete_contents", "点了删除以后"),
@@ -404,7 +405,11 @@ const COVERED: &[(&str, &str, &str)] = &[
         "join_device pairing accept_pairing stop_pairing",
         "加一台那一页整页看 start_pairing",
     ),
-    ("inputs.js", "set_secret", "只在应用设置和待批准的表单里"),
+    (
+        "inputs.js",
+        "set_secret ports",
+        "只在应用设置和待批准的表单里",
+    ),
     ("permissions.js", "check_provider", "点了选用以后"),
     ("resources.js", "set_model_price", "在模型配置的表单里"),
     (

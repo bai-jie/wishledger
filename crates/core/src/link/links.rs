@@ -13,8 +13,8 @@ use super::{
     listen::listen,
     lock,
     network::{Address, Network, NetworkKey, Route},
-    purpose::Refusal,
-    secure::{DeviceKey, Identity},
+    purpose::{Purpose, Refusal},
+    secure::{DeviceKey, Identity, Secure},
     streams::Streams,
 };
 
@@ -134,6 +134,11 @@ impl Line {
         let r = self.peer.ask(path, body);
         lock(&self.now).trying = false;
         Some(self.note(r))
+    }
+
+    /// 另开一条流，见 [`Peer::start`]。断着也去连：来用它的正等着。
+    pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
+        self.peer.start(purpose)
     }
 
     fn note(&self, r: Result<Answer, Unanswered>) -> Result<Answer, Unanswered> {

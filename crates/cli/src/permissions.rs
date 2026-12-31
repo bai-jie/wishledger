@@ -537,6 +537,23 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
             ),
             format!("wishledger permissions {app} --set {} ask", quoted(key)),
         ),
+        AutoWhat::Port {
+            name,
+            to,
+            device,
+            connections,
+            ..
+        } => {
+            let now = match connections {
+                0 => String::new(),
+                n => format!("，现在有 {n} 条连接"),
+            };
+            let (on, name) = (esc(&device.name), esc(name));
+            (
+                format!("“{on}”能连到 {}（{name}）{now}", esc(to)),
+                format!("wishledger ports revoke {} {}", quoted(&name), quoted(&on)),
+            )
+        }
         AutoWhat::Permission {
             key,
             title,
@@ -573,12 +590,15 @@ fn auto_item(app: Option<&str>, i: &AutoItem) -> String {
         AgreedHow::Rule => "你加的规则",
         AgreedHow::Approving => "批准时选的",
         AgreedHow::Starting => "启动 agent 时选的",
+        AgreedHow::Listed => "你写在端口转发里的",
     };
     let since = match i.since {
         Some(t) => format!("{}，{how}", show::time(t)),
         None => format!("{how}，不知道是什么时候"),
     };
     let used = match (i.used.last, i.used.partial) {
+        (Some(t), _) if i.how == AgreedHow::Listed => format!("最近一次连过来 {}", show::time(t)),
+        (None, _) if i.how == AgreedHow::Listed => "还没有用过".into(),
         (Some(t), p) => format!(
             "最近 {}，24 小时内{} {} 次",
             show::time(t),
@@ -612,6 +632,7 @@ pub fn auto(a: &AutoAllowed) -> String {
         &a.sends,
     );
     part("agent".into(), None, &a.agent);
+    part("别的设备能连到的端口".into(), None, &a.ports);
     let decider = a.decider.as_deref().map(esc).unwrap_or_default();
     part(
         format!("交给模型决定的（由 {decider} 替你决定，它可能判断错；拿不准时才问你）"),
@@ -626,7 +647,7 @@ pub fn auto(a: &AutoAllowed) -> String {
             &x.items,
         );
     }
-    let lists = [&a.sends, &a.agent, &a.model, &a.running];
+    let lists = [&a.sends, &a.agent, &a.ports, &a.model, &a.running];
     match lists.iter().all(|x| x.is_empty()) && a.apps.is_empty() {
         true => "没有不问你就会做的".into(),
         false => out,

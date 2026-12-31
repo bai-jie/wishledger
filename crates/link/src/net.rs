@@ -33,8 +33,8 @@ use wishledger_core::link::{
 use crate::{ToCore, relay};
 
 const ALPN: &[u8] = b"wishledger-link/1";
-/// 一条连接上同时开着的流。
-const STREAMS: u32 = 64;
+/// 一条连接上同时开着的流：转发着的端口最多 64 条，另给一问一答留一些。
+const STREAMS: u32 = 128;
 /// 同时开着的连接，和其中还没有核对完的。
 const LINKS: usize = 64;
 const ARRIVING: usize = 16;

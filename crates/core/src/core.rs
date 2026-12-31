@@ -459,6 +459,8 @@ pub struct Core {
     /// 和别的设备之间开着的流
     pub(crate) streams: Arc<crate::link::streams::Streams>,
     pub(crate) linking: crate::linking::Linking,
+    /// 端口转发里现在开着的
+    pub(crate) ports: crate::ports::Ports,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
     pub(crate) me: std::sync::Weak<Core>,
     #[cfg(test)]
@@ -599,6 +601,7 @@ impl Core {
             leaving: Mutex::default(),
             installing: Mutex::default(),
             streams: Default::default(),
+            ports: Default::default(),
             linking: Default::default(),
             me: me.clone(),
             #[cfg(test)]

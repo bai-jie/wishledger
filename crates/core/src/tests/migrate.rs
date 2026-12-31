@@ -386,6 +386,9 @@ fn with_devices(before: &Dump) -> Dump {
     after.insert("devices".into(), vec![]);
     after.insert("device_commands".into(), vec![]);
     after.insert("device_links".into(), vec![]);
+    for t in ["ports", "port_devices", "port_numbers"] {
+        after.insert(t.into(), vec![]);
+    }
     after
 }
 

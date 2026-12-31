@@ -20,6 +20,7 @@ use crate::{
         pair::{Card, rights},
         secure::Secure,
     },
+    ports::{serve::serve, wire},
 };
 
 const PATH: &str = "/hello";
@@ -54,10 +55,15 @@ impl Answers for Front {
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
             PATH => MOST,
+            wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
     }
     fn answer(&self, who: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
+        if path == wire::PATH {
+            let own = self.core.upgrade().and_then(|c| c.ports_given(who).ok());
+            return own.map_or_else(|| Answer::text(503, "正在退出"), Answer::bytes);
+        }
         if path != PATH {
             return self.inner.answer(who, path, body);
         }
@@ -77,6 +83,9 @@ impl Answers for Front {
         if let Some(core) = self.core.upgrade() {
             core.guest_comes(s);
         }
+    }
+    fn forward(&self, s: Secure, port: &str) {
+        serve(&self.core, s, port);
     }
 }
 
@@ -157,7 +166,7 @@ impl Core {
         }
     }
 
-    pub(super) fn greet_soon(&self, who: &DeviceKey) {
+    pub(crate) fn greet_soon(&self, who: &DeviceKey) {
         self.greet(who, LOOKING);
     }
 

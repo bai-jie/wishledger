@@ -19,6 +19,7 @@ mod models;
 mod notices;
 mod permissions;
 mod places;
+mod ports;
 mod prompt;
 mod providers;
 mod proxy;
@@ -202,6 +203,11 @@ enum Sub {
     Devices {
         #[command(subcommand)]
         action: Option<devices::DevicesAction>,
+    },
+    /// 端口转发：别的设备能连到这一台的哪里，打开别的设备给的
+    Ports {
+        #[command(subcommand)]
+        action: Option<ports::PortsAction>,
     },
     /// 密钥库：查看、添加、修改、删除密钥。应用的设置里写它的名字，看不到值
     Secrets {
@@ -1122,6 +1128,8 @@ fn run(args: Args) -> Result<(), String> {
             Some(c) => c,
             None => return Ok(()),
         },
+        Sub::Ports { action: None } => Command::Ports {},
+        Sub::Ports { action: Some(a) } => ports::command(&c, a)?,
         Sub::Secrets { action: None } => Command::Secrets {},
         Sub::Secrets {
             action:

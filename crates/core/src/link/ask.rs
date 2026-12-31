@@ -171,6 +171,18 @@ impl Peer {
         *lock(&self.at) = at;
     }
 
+    /// 另开一条流，做一问一答以外的事。对方答应了才返回。
+    pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
+        let mut s = self.open().map_err(Unanswered::NotDone)?;
+        s.until(Some(Instant::now() + HANDSHAKE));
+        let sent = write_head(&mut s.writing, &Opening { purpose });
+        match read_head(&mut s.reading) {
+            Ok(Reply::Go) => Ok(s),
+            Ok(Reply::Refused(why)) => Err(Unanswered::Refused(why)),
+            Err(e) => Err(broken(&sent, e)),
+        }
+    }
+
     pub fn ask(&self, path: &str, body: &[u8]) -> Result<Answer, Unanswered> {
         use Unanswered::{NotDone, Unknown};
         if path.len() > MAX_PATH || body.len() > LARGEST {
@@ -290,6 +302,8 @@ pub trait Answers: Send + Sync {
     }
     /// 有人来配对，从头谈到完；`pairs` 为真时才会有。
     fn pair(&self, _: Secure) {}
+    /// 认得的一台要转发单子上的一条，从头到完。能不能用由这里查。
+    fn forward(&self, _: Secure, _port: &str) {}
 }
 
 /// 在一条流上一直答，直到对方不问了、断了，或说的看不懂。

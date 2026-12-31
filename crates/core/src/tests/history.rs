@@ -113,6 +113,7 @@ fn everyday_queries_do_not_walk_the_whole_history() {
         e.sys().execute_from(&PHONE, trigger).unwrap();
         e.sys().execute_from(&PHONE, timeline(None)).unwrap();
         e.run(Command::Devices {});
+        e.run(Command::Ports {});
         e.records(RecordType::Command);
         e.sys().wait_idle();
     });

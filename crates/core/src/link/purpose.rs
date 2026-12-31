@@ -15,6 +15,8 @@ pub enum Purpose {
     Ask,
     /// 配对，见 pair.rs。还不认得的设备唯一能开的
     Pair,
+    /// 转发一个端口，见 ports/。只写对方单子上的编号，地址由对方自己查
+    Forward { port: String },
 }
 
 /// 连过来的说的第一句。

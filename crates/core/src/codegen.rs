@@ -120,6 +120,7 @@ fn scope_text(s: ScopeKind) -> &'static str {
         ScopeKind::Folders => "目录",
         ScopeKind::Domains => "域名",
         ScopeKind::Events => "事件类型",
+        ScopeKind::Ports => "哪台设备的哪个端口，由用户在设置里选；或都可以",
         ScopeKind::Workdir => "工作目录；只有 agent 能请求",
     }
 }

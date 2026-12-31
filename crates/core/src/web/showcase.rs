@@ -101,6 +101,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "devices" | "rename_device" | "set_device_rights" | "remove_device"
         | "name_this_device" | "set_linking" | "set_identity" | "join_device"
         | "accept_pairing" => "devices",
+        "ports" | "add_port" | "change_port" | "remove_port" | "revoke_port" | "open_port"
+        | "close_port" => "ports",
         "pairing" | "start_pairing" | "stop_pairing" => "pairing",
         "discard_pending"
         | "choose_provider"

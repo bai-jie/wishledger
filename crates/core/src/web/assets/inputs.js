@@ -1,7 +1,7 @@
 // 填一项设置的输入框：应用的设置里、要权限的卡上共用。
 
 import { run } from "/api.js";
-import { button, chooseFolder, h, handIn, u } from "/dom.js";
+import { button, chooseFolder, fill, h, handIn, message, u } from "/dom.js";
 import { storing } from "/secret.js";
 
 /**
@@ -10,6 +10,7 @@ import { storing } from "/secret.js";
  */
 export function settingInput(s, changed) {
   if (s.spec.type === "secret") return secretInput(s, changed);
+  if (s.spec.type === "port") return portInput(s, changed);
   if (s.spec.type === "switch") {
     const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
     return { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on"), stored: (v) => { s.value = v; } };
@@ -41,6 +42,28 @@ export function settingInput(s, changed) {
       s.value = v;
       touched = input.value.trimStart() !== v;
     } };
+}
+
+/** 别的设备给这台用的端口，从现在有的里选一个。名字由核心存的时候写上。 */
+function portInput(s, changed) {
+  const bare = (v) => (v ?? "").split("#")[0];
+  const pick = h("select", { "aria-label": s.spec.title, onchange: () => changed() });
+  const note = h("p", { class: "hint", role: "status" }, "正在问你的设备…");
+  const put = (groups) => {
+    const now = pick.value || bare(s.value);
+    const known = groups.some(([, all]) => all.some(([v]) => v === now));
+    fill(pick, h("option", { value: "" }, "还没有选"),
+      now && !known && h("option", { value: now }, `${s.value?.split("#")[1] ?? "以前选的"}（现在看不到）`),
+      groups.map(([name, all]) => h("optgroup", { label: name }, all.map(([v, text]) => h("option", { value: v }, text)))));
+    pick.value = now;
+  };
+  put([]);
+  run("ports").then(({ devices }) => {
+    const all = devices.filter((d) => d.ports.length > 0);
+    put(all.map((d) => [d.name, d.ports.map((p) => [`${d.device}/${p.id}`, `${p.name}（端口 ${p.port}）`])]));
+    fill(note, all.length === 0 && ["还没有能选的。在要连的那台电脑上，打开“我的设备 → 端口转发”加一条，勾上这台设备。"]);
+  }, (e) => fill(note, message(e)));
+  return { node: h("div", {}, pick, note), value: () => pick.value, dirty: () => pick.value !== bare(s.value), stored: (v) => { s.value = v; } };
 }
 
 /** 这一项的说明；密钥的写明只发给谁。 */

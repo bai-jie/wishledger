@@ -27,7 +27,7 @@ use crate::{
         valid_domain, valid_folder,
     },
     optional::{Closed, Group, OptionalChoice, Why, is_on, kept_in, of_group},
-    picking,
+    picking, ports,
     secrets::{same_address, site_in, site_shown},
     sends::{ALONE, ASKS, EXPIRED, Terms},
     types::{Preview, Resource},
@@ -608,6 +608,7 @@ impl Approver<'_> {
             (Scope::Domains(d), Resource::Domain(h)) => d.iter().any(|s| domain_matches(s, h)),
             (Scope::Domains(d), Resource::Address(a)) => d.iter().any(|s| same_address(s, a)),
             (Scope::Events(e), Resource::Event(t)) => e.contains(t),
+            (Scope::Ports(p), Resource::Port(r)) => p.iter().any(|s| ports::covers(s, r)),
             (Scope::Secrets(s), Resource::Secret(id)) => s.contains(id),
             // 用哪种读法另外看
             (Scope::Picked(_), Resource::Picked(_)) => true,
@@ -670,6 +671,9 @@ impl Approver<'_> {
             Some(Resource::Path(p)) if let Some(why) = moved(p) => deny(MOVED.into()).detail(&why),
             Some(Resource::Address(a)) => {
                 deny(format!("超出清单的 {key} 权限")).detail(&site_shown(a, None))
+            }
+            Some(Resource::Port(p)) => {
+                deny(format!("超出清单的 {key} 权限")).detail(ports::shown(p))
             }
             Some(
                 Resource::Path(r)
@@ -763,6 +767,7 @@ impl Approver<'_> {
                 (Some(Scope::Folders(all)), Scope::Folders(s))
                 | (Some(Scope::Domains(all)), Scope::Domains(s))
                 | (Some(Scope::Events(all)), Scope::Events(s))
+                | (Some(Scope::Ports(all)), Scope::Ports(s))
                 | (Some(Scope::Secrets(all)), Scope::Secrets(s))
                 | (Some(Scope::Picked(all)), Scope::Picked(s)) => all.extend(s),
                 (_, scope) => {
@@ -895,7 +900,9 @@ impl Approver<'_> {
             Resource::Domain(d) => r.domains.iter().any(|s| domain_matches(s, d)),
             Resource::Address(a) => r.domains.iter().any(|s| domain_matches(s, site_in(a))),
             // 不知道在哪个文件夹，管文件夹的规则对不上；是用户自己点着选的
-            Resource::Event(_) | Resource::Secret(_) | Resource::Picked(_) => false,
+            Resource::Event(_) | Resource::Port(_) | Resource::Secret(_) | Resource::Picked(_) => {
+                false
+            }
         };
         let resources = &q.preview.resources;
         let scoped = !(r.folders.is_empty() && r.domains.is_empty());

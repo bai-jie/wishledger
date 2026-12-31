@@ -10,12 +10,13 @@ use wishledger_core::{
     builtin::time::local,
     capability::{self, TextEncoding},
     command::*,
-    devices::{Device, DeviceRights, OnDevice},
+    devices::{Device, DeviceKey, DeviceRights, OnDevice},
     examples::ExampleResult,
     failure::Failure,
     linking::{DeviceNow, DevicesInfo, IdentityNow, LinkState},
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
+    ports::{PortEntry, PortsInfo},
     progress::{StepKind, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, site_in},
@@ -430,6 +431,74 @@ fn devices(i: &DevicesInfo) -> String {
     format!("{out}\n{}", lines(&i.devices, device_now, none))
 }
 
+fn size(bytes: u64) -> String {
+    match bytes as f64 {
+        n if n < 1e3 => format!("{n} 字节"),
+        n if n < 1e6 => format!("{:.1} KB", n / 1e3),
+        n if n < 1e9 => format!("{:.1} MB", n / 1e6),
+        n => format!("{:.1} GB", n / 1e9),
+    }
+}
+
+fn ports(i: &PortsInfo) -> String {
+    let names = |e: &PortEntry| {
+        let name = |k: &DeviceKey| {
+            i.devices
+                .iter()
+                .find(|d| d.device == *k)
+                .map(|d| esc(&d.name))
+        };
+        let all: Vec<_> = e.spec.devices.iter().filter_map(name).collect();
+        match all.is_empty() {
+            true => "没有给哪台设备用".into(),
+            false => format!("给 {} 用", all.join("、")),
+        }
+    };
+    let entry = |e: &PortEntry| {
+        let host = e.spec.host.as_deref().unwrap_or("这台电脑");
+        let live = match e.connections {
+            0 => String::new(),
+            n => format!("；现在有 {n} 条连接"),
+        };
+        let (name, port) = (esc(&e.spec.name), e.spec.port);
+        format!("{name}  {} 的端口 {port}，{}{live}", esc(host), names(e))
+    };
+    let none = "没有。加一条：wishledger ports add 名称 端口 --for 设备";
+    let mut out = format!("别的设备能连到这里的\n{}", lines(&i.entries, entry, none));
+    for d in &i.devices {
+        let _ = write!(out, "\n\n“{}”给你用的", esc(&d.name));
+        if let Some(LinkState::Down { why } | LinkState::Refused { why }) = &d.state {
+            let _ = write!(out, "\n现在连不上它：{}", esc(why));
+        } else if let Some(why) = &d.trouble {
+            let _ = write!(out, "\n{}", esc(why));
+        }
+        if d.ports.is_empty() {
+            out += "\n没有。要在那台设备上加：wishledger ports add";
+        }
+        for p in &d.ports {
+            let _ = write!(out, "\n{}  原来的端口 {}", esc(&p.name), p.port);
+            match &p.open {
+                None => out += "，没有打开",
+                Some(o) => {
+                    let (n, sent, got) = (o.connections, size(o.sent), size(o.received));
+                    let _ = write!(
+                        out,
+                        "\n        打开着，填 {}；{n} 条连接，发了 {sent}，收了 {got}",
+                        o.address
+                    );
+                    if let Some(why) = &o.trouble {
+                        let _ = write!(out, "\n        上一次没有连上：{}", esc(why));
+                    }
+                }
+            }
+        }
+    }
+    if !i.checks_user {
+        out += "\n\n注意：打开的端口，这台设备上别的程序也能连；对方该有的密码照样要输";
+    }
+    out
+}
+
 fn device_now(d: &DeviceNow) -> String {
     let state = match &d.state {
         None => "没有在连".into(),
@@ -801,6 +870,7 @@ fn asked_for(p: &PendingApproval) -> String {
             }
             Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
             Resource::Picked(s) => format!("你在界面里选的文件：{}", esc(s)),
+            Resource::Port(s) => format!("要用的端口：{}", esc(wishledger_core::ports::shown(s))),
         });
         for r in places {
             let _ = write!(out, "\n        {r}");
@@ -1820,6 +1890,7 @@ pub fn response(r: &Response) -> String {
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Devices(i) => devices(i),
         Response::Pairing(_) => "好了".into(),
+        Response::Ports(p) => ports(p),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

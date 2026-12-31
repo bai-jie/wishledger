@@ -92,6 +92,8 @@ pub enum Resource {
     Address(String),
     /// 事件类型
     Event(String),
+    /// 哪台设备的哪个端口，写法见 `ports::refer`
+    Port(String),
     /// 用到的密钥在密钥库里的名字
     Secret(String),
     /// 用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字

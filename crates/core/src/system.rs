@@ -175,6 +175,7 @@ impl System {
         self.core.check_clock()?;
         self.core.tick()?;
         self.core.tick_links()?;
+        self.core.tick_ports();
         self.core.settle_look()?;
         self.core.end_orphan_agents()?;
         let hour = (self.core.now() / 3_600_000) as u64;
@@ -251,6 +252,7 @@ impl System {
     /// 准备退出：不再接受命令，待批准的请求作废，agent 会话中止，再等其他运行和命令结束。
     pub fn shut_down(&self) {
         self.core.close();
+        self.core.close_all_ports();
         self.core.stop_links();
         self.core.stop_answering();
         if let Err(e) = self.core.end_all_agents() {
@@ -304,6 +306,11 @@ impl System {
     #[cfg(test)]
     pub(crate) fn use_links(&self, links: Arc<Links>) {
         self.core.use_links(links);
+    }
+
+    /// 打开着的端口正有连接，或刚用过：手机切到后台也要接着连着。
+    pub fn ports_in_use(&self, within: std::time::Duration) -> bool {
+        self.core.ports_in_use(within)
     }
 
     /// 手机上 app 打开、切到后台时调用：在后台时不连别的设备，免得费电。
@@ -1014,6 +1021,31 @@ impl System {
             Command::StopPairing {} => {
                 c.stop_pairing();
                 Response::Pairing(Box::new(c.pairing_now()?))
+            }
+            Command::Ports {} => Response::Ports(Box::new(c.ports_info()?)),
+            Command::AddPort { port } => {
+                c.add_port(port)?;
+                Response::Ports(Box::new(c.ports_info()?))
+            }
+            Command::ChangePort { id, port } => {
+                c.change_port(&id, port)?;
+                Response::Ports(Box::new(c.ports_info()?))
+            }
+            Command::RemovePort { id } => {
+                c.remove_port(&id)?;
+                Response::Ports(Box::new(c.ports_info()?))
+            }
+            Command::RevokePort { id, device } => {
+                c.revoke_port(&id, &device)?;
+                Response::Ports(Box::new(c.ports_info()?))
+            }
+            Command::OpenPort { device, id } => {
+                c.open_port(&device, &id, None)?;
+                Response::Ports(Box::new(c.ports_info()?))
+            }
+            Command::ClosePort { device, id } => {
+                c.close_port(&device, &id);
+                Response::Ports(Box::new(c.ports_info()?))
             }
             Command::Types {} => Response::Types {
                 typescript: codegen::typescript(),
@@ -1941,6 +1973,9 @@ impl Core {
         check_setting(&format!("“{}”", spec.title), spec, &v).map_err(invalid)?;
         if spec.kind == SettingKind::Secret && !v.is_empty() {
             self.check_setting_secret(&v, spec)?.map_err(invalid)?;
+        }
+        if spec.kind == SettingKind::Port && !v.is_empty() {
+            return self.named_port(&v).map_err(invalid);
         }
         if !v.is_empty() && m.chosen_folders().contains(&k) {
             return self.choose_folder(&v).map_err(invalid);

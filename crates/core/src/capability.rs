@@ -39,6 +39,8 @@ pub enum ScopeKind {
     Folders,
     Domains,
     Events,
+    /// 别的设备给这台用的端口
+    Ports,
     /// 用户启动 agent 时给的工作目录；应用不能申请
     Workdir,
 }
@@ -519,6 +521,64 @@ types! {
         #[schemars(length(min = 1, max = 200))]
         once: Option<String>,
     }
+    PortListArgs {}
+    PortListReply {
+        /// 配对过的设备。只列出这个应用能用的端口；没有给的，`ports` 是空的
+        devices: Vec<PortDevice>,
+        /// 打开的端口，这台设备上别的程序、别的用户也能连；为假时只有用户自己的程序能连
+        shared: bool,
+    }
+    PortDevice {
+        name: String,
+        /// 现在连得上
+        connected: bool,
+        /// 经过中转，比直接连慢；不知道时没有
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relayed: Option<bool>,
+        /// 为什么连不上，或不知道它给了哪些
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trouble: Option<String>,
+        ports: Vec<PortItem>,
+    }
+    PortItem {
+        /// 是哪一个，交给 `port.open`、`port.close`；不要显示它
+        port: String,
+        /// 用户在那台设备上起的名字
+        name: String,
+        /// 那边原来的端口
+        number: u16,
+        /// 就在那台设备上；否则是它局域网里的另一台
+        here: bool,
+        /// 打开着才有
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        opened: Option<PortOpened>,
+    }
+    PortOpened {
+        /// 填进要连的程序里的地址，如 127.0.0.1:18080
+        address: String,
+        /// 现在有几条连接
+        connections: u32,
+        /// 发了多少字节
+        sent: u64,
+        received: u64,
+        /// 上一次没有连上的原因
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        trouble: Option<String>,
+    }
+    PortOpenArgs {
+        /// `port.list` 里的 `port`，或“端口”类型的设置的值
+        #[schemars(length(min = 1, max = 400))]
+        port: String,
+    }
+    PortOpenReply {
+        /// 填进要连的程序里的地址，如 127.0.0.1:18080
+        address: String,
+    }
+    PortCloseArgs {
+        /// 和 `port.open` 的一样
+        #[schemars(length(min = 1, max = 400))]
+        port: String,
+    }
     NetSendReply {
         /// 状态码（非 2xx 也算成功的回复，由应用判断）
         status: u16,
@@ -764,6 +824,10 @@ pub const LLM: &str = "llm.ask";
 pub const SEND: &str = "net.send";
 /// 读取网页。
 pub const GET: &str = "net.get";
+
+/// 连到别的设备的端口：权限的键，和列出有哪些的能力。
+pub const PORT: &str = "port";
+pub const PORT_LIST: &str = "port.list";
 
 /// 读文件内容的权限。应用只能引用由用户填的设置，不能自己写读哪里。
 pub const FILE_CONTENT: &str = "fs.read";
@@ -1052,6 +1116,51 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
+        name: PORT_LIST,
+        title: "看能连到哪些端口",
+        actor: "port/main",
+        description: "看别的设备给这台用的端口，和打开着哪些",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Ports,
+        permission: PORT,
+        done: "看了 {n} 次能连到哪些端口",
+        milestone: "7 之后",
+        request: schema::<PortListArgs>,
+        reply: schema::<PortListReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "port.open",
+        title: "打开端口",
+        actor: "port/main",
+        description: "在这台设备上打开一个端口，连到那里就是连到别的设备给的端口",
+        effect: Effect::Mutating,
+        undoable: false,
+        scope: ScopeKind::Ports,
+        permission: PORT,
+        done: "打开了 {n} 次端口",
+        milestone: "7 之后",
+        request: schema::<PortOpenArgs>,
+        reply: schema::<PortOpenReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "port.close",
+        title: "关掉端口",
+        actor: "port/main",
+        description: "关掉打开的端口，正在用的连接也断开",
+        effect: Effect::Mutating,
+        undoable: false,
+        scope: ScopeKind::Ports,
+        permission: PORT,
+        done: "关掉了 {n} 次端口",
+        milestone: "7 之后",
+        request: schema::<PortCloseArgs>,
+        reply: schema::<NoReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
         name: "event.emit",
         title: "发出事件",
         actor: "event/main",
@@ -1285,6 +1394,7 @@ pub const RESERVED: &[&str] = &[
     "random",
     "notify",
     "remind",
+    "port",
     "net",
     "state",
     "event",
@@ -1323,6 +1433,7 @@ pub fn permission_title(key: &str) -> &str {
         SECRET => "用密钥",
         "state" => "保存自己的数据",
         "remind" => "定时提醒你",
+        PORT => "连到别的设备的端口",
         _ => find(key).map_or(key, |c| c.title),
     }
 }

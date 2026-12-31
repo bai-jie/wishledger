@@ -32,6 +32,7 @@ const SHELVES: &[(&str, &[&str])] = &[
             "word-digest",
         ],
     ),
+    ("设备之间", &["port-forward"]),
     ("聊天和游戏", &["chat", "breakout"]),
     (
         "给别的应用用的",
@@ -161,6 +162,7 @@ pub(crate) fn read(phone: bool) -> Vec<Package> {
         app!("quick-notes"),
         app!("notes-digest"),
         app!("word-digest"),
+        app!("port-forward"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| package(phone, manifest, source, examples))

@@ -10,7 +10,7 @@ mod hello;
 mod own;
 mod pairing;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::{
     collections::{BTreeMap, HashMap},

@@ -39,6 +39,7 @@ use crate::{
     },
     optional::OptionalAnswer,
     picking::PickedFile,
+    ports::{PortSpec, PortsInfo},
     progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
@@ -826,6 +827,35 @@ pub enum Command {
     RemoveDevice {
         device: DeviceKey,
     },
+    /// 端口转发：别的设备能连到这一台的哪里，这一台能连到别的设备的哪里，见 ports/
+    Ports {},
+    /// 让几台设备能连到一个地址的一个端口
+    AddPort {
+        port: PortSpec,
+    },
+    /// 改一条；不再许的，正连着的马上断开
+    ChangePort {
+        id: String,
+        port: PortSpec,
+    },
+    RemovePort {
+        id: String,
+    },
+    /// 一条不再给一台设备用，它正连着的马上断开
+    RevokePort {
+        id: String,
+        device: DeviceKey,
+    },
+    /// 在这一台上打开别的设备给的一条，之后连这一台的那个端口就是连它
+    OpenPort {
+        device: DeviceKey,
+        id: String,
+    },
+    /// 关掉，正开着的连接也断开
+    ClosePort {
+        device: DeviceKey,
+        id: String,
+    },
     /// 应用作者和 AI 用的类型声明
     Types {},
 }
@@ -916,6 +946,12 @@ impl Command {
                 | SetIdentity { .. }
                 | JoinDevice { .. }
                 | AcceptPairing { .. }
+                | AddPort { .. }
+                | ChangePort { .. }
+                | RemovePort { .. }
+                | RevokePort { .. }
+                | OpenPort { .. }
+                | ClosePort { .. }
         )
     }
 }
@@ -1301,6 +1337,7 @@ pub enum Response {
     LookNow(Box<LookNow>),
     Devices(Box<DevicesInfo>),
     Pairing(Box<PairingNow>),
+    Ports(Box<PortsInfo>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,

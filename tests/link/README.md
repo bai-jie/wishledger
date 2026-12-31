@@ -9,6 +9,8 @@
 | 两个真的常驻进程配对、重启、移除 | `cargo test -p wishledger --test devices` |
 | 模拟的几种网络 | `tests/link/run.sh target/debug/wishledger`，不到一分钟 |
 | 来回要 0.2 秒时，打开另一台的首页要多久 | `tests/link/open.sh target/debug/wishledger`，约 10 秒；第二个参数是那一台的程序，可以给另一个版本 |
+| 端口转发：真的服务、传 100 MB、收回 | `cargo test -p wishledger --test ports` |
+| 端口转发：慢多少、每秒多少、断网 12 秒、断网时收回 | `tests/link/ports.sh target/debug/wishledger`，约一分钟；第二个参数是线上来回多少毫秒 |
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
 

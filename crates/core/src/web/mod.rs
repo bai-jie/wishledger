@@ -182,6 +182,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
         "/devices.js" => js(file!("devices.js")),
+        "/ports.js" => js(file!("ports.js")),
         "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
@@ -412,7 +413,14 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | JoinDevice { .. }
         | Pairing {}
         | AcceptPairing { .. }
-        | StopPairing {} => Ok(()),
+        | StopPairing {}
+        | Ports {}
+        | AddPort { .. }
+        | ChangePort { .. }
+        | RemovePort { .. }
+        | RevokePort { .. }
+        | OpenPort { .. }
+        | ClosePort { .. } => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",

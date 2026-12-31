@@ -1,0 +1,12 @@
+{
+  "id": "port-forward",
+  "version": 1,
+  "name": "端口转发",
+  "description": "在外面也能连到家里的服务：打开一个，把要连的程序的地址填成这里显示的",
+  "icon": "link",
+  "color": "teal",
+  "ui": { "actor": "main" },
+  "permissions": {
+    "port": ["*"]
+  }
+}

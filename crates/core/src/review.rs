@@ -25,6 +25,7 @@ use crate::{
     },
     optional::{self, OptionalNow},
     picking::{self, WHAT},
+    ports,
     providers::{Need, offers},
     secrets::SecretSpec,
     secrets::{number, site_in, site_shown},
@@ -116,6 +117,10 @@ pub(crate) fn scope_text(s: &Scope, home: &Path, secrets: &Secrets) -> String {
             format!("：{}", v.join("、"))
         }
         Scope::Events(v) => format!("：{}", v.join("、")),
+        Scope::Ports(v) => {
+            let v: Vec<_> = v.iter().map(|p| ports::shown(p)).collect();
+            format!("：{}", v.join("、"))
+        }
         Scope::Secrets(v) => {
             let v: Vec<_> = v
                 .iter()
@@ -238,6 +243,9 @@ pub(crate) fn about(key: &str) -> &'static str {
     {
         _ if key == SECRET => "使用密钥，但看不到密钥本身",
         _ if key == capability::LLM => "问模型，内容会发给你选的模型服务；下面的用途是应用自己写的",
+        _ if key == capability::PORT => {
+            "看别的设备给这台用的端口，在这台设备上打开、关掉；打开后，你在这台设备上就能连到那里"
+        }
         Some(_) if key == "state" => "读写本应用自己的数据",
         Some(c) => capability::file_content(key).unwrap_or(c.description),
         None => "请求其他应用实现的能力",
@@ -323,6 +331,10 @@ pub(crate) fn more(new: &mut Scope, old: Option<&Scope>, home: &Path) -> bool {
         }
         (Scope::Domains(new), Some(Scope::Domains(old))) => {
             new.retain(|n| !old.iter().any(|o| o == n || domain_matches(o, n)));
+            !new.is_empty()
+        }
+        (Scope::Ports(new), Some(Scope::Ports(old))) => {
+            new.retain(|n| !old.iter().any(|o| ports::covers(o, n)));
             !new.is_empty()
         }
         (Scope::Events(new), Some(Scope::Events(old)))

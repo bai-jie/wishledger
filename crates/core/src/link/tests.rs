@@ -437,7 +437,7 @@ fn garbage_ends_only_that_stream() {
     let mut s = open();
     write_head(
         &mut s.writing,
-        &serde_json::json!({"purpose": {"port": 3389}}),
+        &serde_json::json!({"purpose": {"port": 8080}}),
     )
     .unwrap();
     let reply: Reply = read_head(&mut s.reading).unwrap();

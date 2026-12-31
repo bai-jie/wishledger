@@ -541,7 +541,7 @@ function elsewhere(p, home) {
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
     // “发到”那里、说明里写了
-    if (["address", "picked"].includes(r.kind)) return false;
+    if (["address", "picked", "port"].includes(r.kind)) return false;
     return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
@@ -572,6 +572,8 @@ function contents(p, apps, from, home) {
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
         : p.fields?.length > 0 ? p.fields.map(handed)
+        // 端口的编号人看不懂，哪台设备的哪一条在说明里（不是应用写的）
+        : p.capability.startsWith("port.") ? null
         // 当场选的只有编号，文件名在说明里
         : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),

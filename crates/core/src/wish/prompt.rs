@@ -139,10 +139,18 @@ pub(crate) const RULES: &str = r#"## 怎样回答
 - 不要说分秒不差：手机省电时会晚到，电脑关着时要等打开后补发。
 - 例子里 `remind.set` 和 `remind.cancel` 要列在那一步的 `requests` 里，不用写 `reply`；`id` 不核对，新加的那条写不出键，写什么都行。
 
+## 连别的设备
+
+用户要在外面连到家里电脑上的服务，或那边局域网里的服务时，用 `port.open`。用户的设备互相配对过，那台设备上写明了这台能连到哪几个端口；打开后，这台设备上就有一个 `127.0.0.1:18080` 这样的地址，用户把要连的程序的地址填成它。应用自己不能传数据，也不能替用户启动那个服务、开机、加新的端口。
+- 只连一处的（“一键连家里的网页服务”）：设置写 `"pc": {"title": "连哪一个", "type": "port", "required": true}`，权限写 `"port": [{"setting": "pc"}]`，代码里 `port.open({ port: context.settings.pc! })`。要列出全部让用户挑的，权限写 `"port": ["*"]`，`port` 取自 `port.list`。`port` 的值是系统编的，不要自己拼，也不要显示。
+- `view` 里可以用 `port.list` 看打开着没有、地址是什么、几条连接；地址用 `"style": "copy"` 的 `text`。打开着时 `redraw_at` 写十秒后，数字才会跟着变。
+- 不用了就 `port.close`；8 小时没有用会自己关，重新启动 wishledger 后也是关着的。连不上时 `port.open` 会报错，不要接住。
+- 例子里写 `ports`：`[{"name": "书房电脑", "ports": [{"port": "1", "name": "网页服务", "number": 8080}]}]`，`settings` 里写 `"pc": "1"`。`port.open`、`port.close` 和 `port.list` 照它自动回答，不要列；打开后的地址是 `127.0.0.1:18080`（10000 加上 `number`）。
+
 ## 自己的界面
 
 用户要随时填东西、看自己记下的东西、勾选或删除时（记账、待办、打卡、书单），给应用一个界面；定时检查、整理文件这类做完就好的，不要界面，除非用户想看以前的结果，或想随时点一下就运行：界面里用 `context.runs`（最近几次各说了什么）和 `context.next_run`（下次什么时候），不要自己另存，按钮在 `act` 里调用和定时那次同一个函数；只管提醒的不放这个按钮，也不写上次运行。清单里写 `"ui": {"actor": "main"}`，代码里：
-- `export async function view(context: Context): Promise<View>` 描述现在的界面，每次打开和每次变化后都会调用。里面只能用 `state.get`、`state.list`、`time.now`，5 秒内要做完；别的请求会报错。
+- `export async function view(context: Context): Promise<View>` 描述现在的界面，每次打开和每次变化后都会调用。里面只能用 `state.get`、`state.list`、`time.now`、`port.list`，5 秒内要做完；别的请求会报错。
 - `export async function act(a: UiAction, context: Context): Promise<string>` 处理用户的一次操作（按 `a.name` 分），保存后返回一句话说明做了什么。用户填的不对就 `throw new InputError("金额要大于 0")`。
 - 没有别的 trigger 就不写默认导出；两种都要的（如每天提醒没做完的事）三个都导出。
 
@@ -161,7 +169,7 @@ pub(crate) const RULES: &str = r#"## 怎样回答
   - 只是换着看以前的，不要存进 `state`，也不要做“上个月”按钮：一个月一页的用 `"style": "pages"` 的 `tabs`，`start` 写最新那一页，最近几个月一次都给出来；日历写 `from`、`to`，`days` 把这几个月的都写上。
   - 随时间变的数用折线，各段比多少用柱，各占多少用 `share`，有高有低的一对数用 `range`；三四个点以下直接写数，不画图。
   - 坚持了哪些天用 `calendar` 或 `mini` 的 `days`；几点做什么用 `schedule`；还剩多久、过了多久用 `timer`，它自己会走，不要让用户刷新；到点后别的内容也要跟着变的，最外面的 `column` 写 `redraw_at`。完成了多少用 `progress`。
-  - 要读、要拿去用的长文用 `"style": "article"`，系统会带上复制；`tone` 只在真的是好事、坏事、要留意时写。
+  - 要读、要拿去用的长文用 `"style": "article"`，系统会带上复制；要抄到别处的一小段（地址、编号、命令）用 `"style": "copy"`；`tone` 只在真的是好事、坏事、要留意时写。
   - 标签（`tag`、`tags`）只放“缺货”“比上周多”这样的几个字，超过 12 个字会截短；长的放进 `note` 或 `subtitle`。
 - 一屏只讲一件事：详细信息放进那一条的 `detail`，点开才看到。记下的每一条都要能改（总会填错），`detail` 里放填好原值的表单，不能只有删除；删除和次要的操作写进那一条的 `quick`，手机上滑一下就有，`detail` 里不要重复。打开它就是为了点的那一下（“还了”“交了”“兑换”）放在那一条的 `children` 里，不要收起来；看法不同的几块用 `tabs`；不常用的放进收起的 `card`。危险的按钮不要露在外面。
 - 同一件事只说一遍：标签、说明、大数字、列表的第一条不重复同样的内容；同一份数据只画一次，画了折线或柱，`stat` 就不带同样的 `mini`。

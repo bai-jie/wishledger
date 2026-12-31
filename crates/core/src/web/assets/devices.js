@@ -99,6 +99,8 @@ async function overview(root) {
           : h("p", { class: "hint" }, "还没有。两台都装好 wishledger，在一台上显示配对码，在另一台上扫或粘贴。"),
         may("start_pairing") ? h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/devices/add" }, "加一台"))
           : h("p", { class: "hint" }, "要加一台，或改这里的设置，请到那台设备上做。")),
+      h("section", {}, h("h2", {}, "端口转发"), h("ul", { class: "rows" }, h("li", {}, h("a", { class: "row", href: "#/ports" },
+        h("span", { class: "row-main" }, "在外面也能连到家里的网页服务等"), icon("next"))))),
       h("section", {}, h("h2", {}, "这一台"), naming(d, page.look), linking(d, page.look)));
   });
   await page.look();

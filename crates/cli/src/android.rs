@@ -201,6 +201,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     Ok(())
 }
 
+/// 打开的端口这么久没有连接，切到后台就不再为它连着。
+const FORWARDING: Duration = Duration::from_secs(600);
+
 /// 到点的发出去，有变化就告诉外壳，直到要退出。
 fn keep_time(system: &System) {
     let mut told = None;
@@ -210,11 +213,13 @@ fn keep_time(system: &System) {
         if AGAIN.swap(false, Ordering::Relaxed) {
             (told, next) = (None, None);
         }
-        system.links_asleep(!VISIBLE.load(Ordering::Relaxed));
+        // 打开了端口的，这时用户多半在别的 app 里用着它：接着连着，也不让系统冻结
+        let forwarding = system.ports_in_use(FORWARDING);
+        system.links_asleep(!VISIBLE.load(Ordering::Relaxed) && !forwarding);
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }
-        let busy = system.is_busy();
+        let busy = system.is_busy() || forwarding;
         let record = system.last_record().unwrap_or_default();
         if next.is_none_or(|(at, t, _)| at != record || t.elapsed() > Duration::from_secs(60)) {
             match system.next_timer() {

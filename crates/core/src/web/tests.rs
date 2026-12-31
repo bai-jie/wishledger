@@ -484,7 +484,7 @@ fn samples_are_valid() {
         .collect();
     want.sort_unstable();
     assert_eq!(ids, want);
-    assert_eq!(ids.len(), 16);
+    assert_eq!(ids.len(), 17);
 
     let last = &all.last().unwrap()["shelf"];
     for s in all {

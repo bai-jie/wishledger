@@ -23,7 +23,7 @@ use crate::{
 
 const SOON: Duration = Duration::from_secs(30);
 
-fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+pub(crate) fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     let limit = Instant::now() + SOON;
     loop {
         if let Some(v) = f() {
@@ -39,13 +39,13 @@ fn is(b: bool) -> Option<()> {
 }
 
 /// 同一个网络里的几台。
-struct Net {
+pub(crate) struct Net {
     root: tempfile::TempDir,
-    wires: Arc<Wires>,
+    pub(crate) wires: Arc<Wires>,
 }
 
 /// 一台：开着的系统，和重新打开它要的。
-struct One {
+pub(crate) struct One {
     system: Option<Arc<System>>,
     options: SystemOptions,
     /// 开网络时给的端口
@@ -53,7 +53,7 @@ struct One {
 }
 
 impl Net {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             root: tempfile::tempdir().unwrap(),
             wires: Arc::default(),
@@ -64,7 +64,7 @@ impl Net {
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
-    fn one(&self, name: &str) -> One {
+    pub(crate) fn one(&self, name: &str) -> One {
         self.at(name, name)
     }
     /// 在文件夹 `dir` 里，机器叫 `name`。
@@ -74,6 +74,9 @@ impl Net {
         let ports = Arc::<Mutex<Vec<u16>>>::default();
         let (wires, given) = (self.wires.clone(), ports.clone());
         options.updates = None;
+        // 端口转发的测试里要运行应用
+        options.helper = Some(crate::helper::Helper::current().unwrap());
+        options.check_types = false;
         options.machine = Some(format!("机器 {name}"));
         options.device_name = Some(name.into());
         options.device_kind = Some(DeviceKind::Computer);
@@ -105,16 +108,16 @@ impl One {
     fn stop(&mut self) {
         self.system.take().unwrap().shut_down();
     }
-    fn sys(&self) -> &Arc<System> {
+    pub(crate) fn sys(&self) -> &Arc<System> {
         self.system.as_ref().unwrap()
     }
-    fn core(&self) -> &Core {
+    pub(crate) fn core(&self) -> &Core {
         self.sys().core()
     }
-    fn run(&self, c: Command) -> Response {
+    pub(crate) fn run(&self, c: Command) -> Response {
         self.sys().execute(c).unwrap()
     }
-    fn fails(&self, c: Command) -> String {
+    pub(crate) fn fails(&self, c: Command) -> String {
         self.sys().execute(c).unwrap_err().message
     }
     fn info(&self) -> DevicesInfo {
@@ -173,7 +176,7 @@ impl One {
     fn accept(&self, g: &Guest, name: &str, rights: DeviceRights) {
         self.run(accept(g, name, rights));
     }
-    fn key(&self) -> DeviceKey {
+    pub(crate) fn key(&self) -> DeviceKey {
         self.core().linking.state().on.as_ref().unwrap().me.key()
     }
     fn open(&self) -> bool {
@@ -215,7 +218,7 @@ fn accept(g: &Guest, name: &str, rights: DeviceRights) -> Command {
 }
 
 /// `b` 扫 `a` 的码，配好。返回两边的公钥。
-fn pair_up(a: &One, b: &One, rights: DeviceRights) -> [DeviceKey; 2] {
+pub(crate) fn pair_up(a: &One, b: &One, rights: DeviceRights) -> [DeviceKey; 2] {
     let answer = b.join(&a.code());
     let g = a.guest();
     a.accept(&g, &g.name, rights);

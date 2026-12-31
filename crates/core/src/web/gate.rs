@@ -213,6 +213,10 @@ pub(super) fn serve<B: Behind>(
     connections: &Arc<AtomicUsize>,
 ) {
     for l in listeners {
+        // 别的设备经端口转发连不进来
+        if let Ok(at) = l.local_addr() {
+            crate::ports::own::mark(at.port());
+        }
         let (behind, connections) = (behind.clone(), connections.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {

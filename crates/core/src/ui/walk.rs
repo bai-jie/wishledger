@@ -24,7 +24,9 @@ use super::{
 };
 use crate::{
     builtin::{state::Memory, time},
-    capability::{self, to_value},
+    capability::{
+        self, PORT, PORT_LIST, PortDevice, PortListReply, PortOpenReply, PortOpened, to_value,
+    },
     examples::{Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
     manifest::{
@@ -75,6 +77,8 @@ pub(crate) struct World {
     played: Vec<Played>,
     /// 在搜什么
     search: Option<String>,
+    /// 别的设备给的端口
+    ports: Vec<PortDevice>,
 }
 
 impl World {
@@ -87,6 +91,7 @@ impl World {
             runs: vec![],
             played: vec![],
             search: None,
+            ports: e.map(|e| ports_in(&e.ports)).unwrap_or_default(),
         }
     }
 
@@ -140,6 +145,32 @@ impl World {
         Ok(json!({}))
     }
 
+    /// 打开、关掉一个端口；例子里没有写有哪些的为空。
+    pub fn port(&mut self, capability: &str, args: &Value) -> Option<RequestResult> {
+        if !["port.open", "port.close"].contains(&capability) || self.ports.is_empty() {
+            return None;
+        }
+        let which = args["port"].as_str().unwrap_or_default();
+        let mut all = self.ports.iter_mut().flat_map(|d| &mut d.ports);
+        let Some(p) = all.find(|p| p.port == which) else {
+            let m = "没有这个端口，或那台设备没有给你用";
+            return Some(Err(RequestError::new(ErrorCode::NotFound, m)));
+        };
+        if capability == "port.close" {
+            p.opened = None;
+            return Some(Ok(json!({})));
+        }
+        let address = format!("127.0.0.1:{}", 10_000 + u32::from(p.number));
+        p.opened.get_or_insert(PortOpened {
+            address: address.clone(),
+            connections: 0,
+            sent: 0,
+            received: 0,
+            trouble: None,
+        });
+        Some(Ok(to_value(&PortOpenReply { address })))
+    }
+
     /// 读数据、看时间、取随机数的回复；别的能力为空。
     pub fn read(&mut self, capability: &str, args: &Value) -> Option<RequestResult> {
         if !READS.contains(&capability) && capability != "random.bytes" {
@@ -157,6 +188,10 @@ impl World {
                 return Some(page.map(|p| to_value(&p)));
             }
             "time.now" => to_value(&time::reply(&self.now)),
+            PORT_LIST => to_value(&PortListReply {
+                devices: self.ports.clone(),
+                shared: false,
+            }),
             "random.bytes" => {
                 let n = args["length"].as_u64().unwrap_or_default();
                 // 每次不同，但每回跑例子都一样
@@ -175,10 +210,26 @@ impl World {
     }
 }
 
+/// 例子里写的设备和端口，没有写的几项补上平常的值。写错的不算。
+fn ports_in(all: &[Value]) -> Vec<PortDevice> {
+    let one = |d: &Value| {
+        let mut d = d.clone();
+        let o = d.as_object_mut()?;
+        o.entry("connected").or_insert(json!(true));
+        o.entry("ports").or_insert(json!([]));
+        for p in o["ports"].as_array_mut()?.iter_mut() {
+            p.as_object_mut()?.entry("here").or_insert(json!(true));
+        }
+        serde_json::from_value(d).ok()
+    };
+    all.iter().filter_map(one).collect()
+}
+
 struct Stage<'a> {
     stop: Stop<'a>,
-    /// 没有权限 state
+    /// 清单里没有写 state、port 权限
     no_state: bool,
+    no_port: bool,
     world: Mutex<World>,
     view: bool,
     /// 这一步交出去的，看得出当场选了哪些文件
@@ -225,12 +276,23 @@ impl Stage<'_> {
             let m = format!("没有得到允许：{capability}（清单里没有写权限 state）");
             return Err(RequestError::new(ErrorCode::Denied, m));
         }
+        if capability.starts_with("port.") && self.no_port {
+            let m = format!("没有得到允许：{capability}（清单里没有写权限 port）");
+            return Err(RequestError::new(ErrorCode::Denied, m));
+        }
         if capability == "state.set" {
             listed(&mut self.left.lock().unwrap());
             return w.set(&args);
         }
         if let Some(r) = w.read(capability, &args) {
             return r;
+        }
+        if let Some(r) = w.port(capability, &args) {
+            // 例子里写了打不开的，照例子的
+            return match listed(&mut self.left.lock().unwrap()).map(|r| r.reply) {
+                Some(Reply::Error(e)) => Err(e),
+                _ => r,
+            };
         }
         let mut left = self.left.lock().unwrap();
         if let Some(r) = listed(&mut left) {
@@ -316,6 +378,7 @@ impl Walker<'_> {
         Stage {
             stop: self.stop,
             no_state: !self.package.manifest.permissions.contains_key("state"),
+            no_port: !self.package.manifest.permissions.contains_key(PORT),
             world: Mutex::new(world.clone()),
             view: act.is_none(),
             values: act.map(|a| a.values.clone()).unwrap_or_default(),
@@ -510,6 +573,13 @@ impl Walker<'_> {
                 settings
                     .entry(k.clone())
                     .or_insert_with(|| "~/选的文件夹".into());
+            }
+            if x.required && x.kind == SettingKind::Port {
+                let first =
+                    e.and_then(|e| e.ports.iter().find_map(|d| d["ports"][0]["port"].as_str()));
+                settings
+                    .entry(k.clone())
+                    .or_insert_with(|| first.unwrap_or("选的端口").into());
             }
         }
         settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());
