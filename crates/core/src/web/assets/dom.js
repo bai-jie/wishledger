@@ -3,6 +3,7 @@
 
 import { deceptive, invisible } from "/characters.js";
 import { colors } from "/code-colors.js";
+import { may, onlyThere } from "/guest.js";
 import { moving, pull, small } from "/touch.js";
 
 const within = (ranges, c) => {
@@ -41,17 +42,31 @@ export function exactLines(text) {
   return { lines, special };
 }
 
-/** 建一个元素。`onclick` 之类是函数，其余是属性；子项是元素、文字或数组，文字会转义。 */
-export function h(tag, props = {}, ...children) {
+/**
+ * 建一个元素。`onclick` 之类是函数，其余是属性；子项是元素、文字或数组，文字会转义。
+ * `needs`：它是用来做哪个用户命令的。从别的设备来看、又不能做的（guest.js）：整张表单和输入框只能看，别的不显示。
+ */
+export function h(tag, props, ...children) {
+  const { needs, ...all } = props ?? {};
   const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props ?? {})) {
+  for (const [k, v] of Object.entries(all)) {
     if (v === undefined || v === null || v === false) continue;
     if (typeof v === "function") e.addEventListener(k.slice(2), v);
     else if (k === "value") e.value = v;
     else e.setAttribute(k, v === true ? "" : escape(v));
   }
   append(e, children);
+  if (needs && !may(needs)) lock(e, tag);
   return e;
+}
+const inputs = ["input", "select", "textarea"];
+function lock(e, tag) {
+  if (inputs.includes(tag)) return e.setAttribute("disabled", "");
+  if (tag !== "form") return e.setAttribute("hidden", "");
+  const all = (which) => Element.prototype.querySelectorAll.call(e, which);
+  for (const x of all(inputs.join())) x.setAttribute("disabled", "");
+  for (const x of all("button")) x.setAttribute("hidden", "");
+  add.call(e, h("p", { class: "hint" }, `${onlyThere("改")}。`));
 }
 
 // 表单里的字段名会盖住表单自己的方法（有个字段叫 append，form.append 就成了那个输入框），
@@ -326,7 +341,7 @@ export function action(text, f, props = {}, waiting = "正在执行…") {
       b.removeAttribute("aria-busy");
     }
   }, props);
-  return h("span", { class: "action" }, b, note);
+  return h("span", { class: "action", needs: props.needs }, b, note);
 }
 
 export const message = (e) => {

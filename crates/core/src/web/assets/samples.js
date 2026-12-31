@@ -2,6 +2,7 @@
 
 import { installSample, run } from "/api.js";
 import { action, failed, h, message, thenGo, u } from "/dom.js";
+import { may } from "/guest.js";
 import { tile } from "/icons.js";
 
 /** 装一个；没装上就说清楚，可以接着再试。 */
@@ -27,8 +28,9 @@ async function install(s) {
 export const update = (a, props = {}) => action("更新", () => thenGo(() => run("update_bundled", { app: a.app }), () => `#/app/${encodeURIComponent(a.app)}`),
   { "aria-label": `更新${a.name}`, ...props }, "正在检查…");
 
-/** `apps`：已经装了的，有新版才列。没有可列的就什么也没有。 */
+/** `apps`：已经装了的，有新版才列。没有可列的、不能装的，就什么也没有。 */
 export function samples(all, apps, title = "或者先装一个现成的") {
+  if (!may("update_bundled")) return null;
   // 打开就能用的在前：不用先选文件夹、接模型
   const left = all.filter((s) => !apps.some((a) => a.app === s.id)).sort((a, b) => Number(b.ui) - Number(a.ui));
   const newer = apps.filter((a) => a.bundled_update);

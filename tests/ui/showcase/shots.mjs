@@ -1,5 +1,6 @@
 // 在容器里运行，由 showcase.py --shots 启动：给每个状态截图，查脚本错误、横向溢出和布局约定，拼成一张。
 import fs from "node:fs";
+import { address } from "./data.js";
 import { layout } from "./layout.mjs";
 import { count, pressed } from "./press.mjs";
 import { NAME, launch } from "/ui/browsers.mjs";
@@ -58,7 +59,7 @@ async function worker() {
       await page.goto("about:blank");
       await page.setViewport(viewport);
       if (FEATURES.length) await page.emulateMediaFeatures(FEATURES);
-      await page.goto(`${base}/?state=${encodeURIComponent(s.id)}${wear ? `&${wear}` : ""}${s.page}`, { waitUntil: "domcontentloaded" });
+      await page.goto(`${base}${address(s, wear ? `&${wear}` : "")}`, { waitUntil: "domcontentloaded" });
       await page.waitForFunction(() => window.showcase?.done, { polling: 30, timeout: 15_000 });
       (await page.evaluate(() => window.showcase.problems)).forEach(say);
       await page.evaluate((simple, large) => {

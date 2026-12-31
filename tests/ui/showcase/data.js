@@ -22,15 +22,19 @@ export function resolve(v, templates, now) {
   return { ...base, ...Object.fromEntries(Object.entries(own).map(([k, x]) => [k, resolve(x, templates, now)])) };
 }
 
+/** 状态的网址。`outer`：打开别的设备时外面的那一页。 */
+export const address = (s, more = "") => `${s.outer ? "/there/" : "/"}?state=${encodeURIComponent(s.id)}${more}${s.page}`;
+
 /** 一个状态要用的：全部模板，和合在一起的回复。 */
 export function find(groups, id) {
   const group = groups.find((g) => g.states.some((s) => s.id === id));
   if (!group) return null;
   const common = groups.find((g) => g.id === "common");
   const state = group.states.find((s) => s.id === id);
+  const like = state.like && find(groups, state.like);
   return {
-    state,
+    state: { ...like?.state, ...state },
     templates: Object.assign({}, ...groups.map((g) => g.templates)),
-    answers: { ...common.answers, ...group.answers, ...state.answers },
+    answers: { ...common.answers, ...like?.answers, ...group.answers, ...state.answers },
   };
 }

@@ -70,7 +70,7 @@ impl Answers for Desk {
         if path == "/cut" {
             self.wires.cut();
         }
-        Answer { status: 200, body }
+        Answer::bytes(body)
     }
 }
 
@@ -176,7 +176,7 @@ fn a_stranger_is_told_no_and_nothing_is_done() {
     let stranger = identity();
     let at = r.far.address().unwrap();
     let peer = Peer::new(r.phone.clone(), stranger, r.far_key, at);
-    let no = Unanswered::NotDone(Refusal::Stranger.to_string());
+    let no = Unanswered::Refused(Refusal::Stranger);
     assert_eq!(peer.ask("/echo", b"x").unwrap_err(), no);
     // 大的还没有发完就回绝了，也看得到原因
     assert_eq!(peer.ask("/big", &vec![0; 4 << 20]).unwrap_err(), no);

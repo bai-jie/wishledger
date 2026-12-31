@@ -4,7 +4,10 @@ use std::{
     net::TcpStream,
 };
 
-use super::*;
+use super::{
+    gate::{CODE_TIME, IDLE_TIME},
+    *,
+};
 use crate::{
     approver::RuleSpec,
     core::SystemOptions,
@@ -29,7 +32,7 @@ impl Env {
         let home = root.path().canonicalize().unwrap().join("home");
         std::fs::create_dir(&home).unwrap();
         let options = SystemOptions::new(home.join("data"), &home);
-        let web = Web::start(Arc::new(System::open(options).unwrap())).unwrap();
+        let web = Web::start(Arc::new(System::open(options).unwrap()), None).unwrap();
         Self {
             _root: root,
             host: web.address().to_string(),
@@ -125,6 +128,9 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/widgets.js",
         "/main.js",
         "/api.js",
+        "/guest.js",
+        "/there.css",
+        "/there.js",
         "/dom.js",
         "/secret.js",
         "/inputs.js",
@@ -201,7 +207,7 @@ fn login_codes_work_once() {
     assert_eq!(e.post("/api/login", &[], r#"{"code":""}"#).status, 401);
     // 太久没用的作废
     let code = e.code();
-    lock(&e.web.codes)[0].1 = Instant::now().checked_sub(CODE_TIME).unwrap();
+    lock(&e.web.gate.codes)[0].1 = Instant::now().checked_sub(CODE_TIME).unwrap();
     let body = json!({"code": code}).to_string();
     assert_eq!(e.post("/api/login", &[], &body).status, 401);
 }
@@ -279,7 +285,7 @@ fn every_request_is_authenticated() {
         assert!(!a.head.contains("access-control"));
     }
     // 很久没动静就作废
-    for s in lock(&e.web.sessions).iter_mut() {
+    for s in lock(&e.web.gate.sessions).iter_mut() {
         s.used = Instant::now().checked_sub(IDLE_TIME).unwrap();
     }
     assert_eq!(status(&[]), 401);
@@ -403,13 +409,13 @@ fn slow_connections_are_dropped() {
     let mut held = vec![];
     loop {
         assert!(Instant::now() < limit, "占不满");
-        for _ in count()..MAX_CONNECTIONS {
+        for _ in count()..Web::MOST {
             let mut s = TcpStream::connect(e.web.address()).unwrap();
             let _ = s.write_all(b"GET / HT");
             held.push(s);
         }
         std::thread::sleep(Duration::from_millis(20));
-        if count() < MAX_CONNECTIONS {
+        if count() < Web::MOST {
             continue;
         }
         // 满了：直接关掉，不排队
@@ -630,6 +636,8 @@ fn every_page_says_how_much_of_the_look_it_takes() {
     let main = include_str!("assets/main.js");
     let pages: Vec<_> = (main.lines())
         .filter_map(|l| l.strip_prefix("  [\"")?.split('"').next())
+        // 另外的一页（there.js）
+        .chain(["there"])
         .collect();
     assert!(pages.len() > 15, "{pages:?}");
     for p in &pages {
@@ -648,6 +656,7 @@ fn spacing_comes_from_the_scale() {
         ("looks.css", include_str!("assets/looks.css")),
         ("effects.css", include_str!("assets/effects.css")),
         ("view.css", include_str!("assets/view.css")),
+        ("there.css", include_str!("assets/there.css")),
     ] {
         for (n, line) in css.lines().enumerate() {
             if line.contains("不是间距") {
@@ -692,7 +701,7 @@ fn only_the_canvas_worker_runs_wasm() {
         let found = headers
             .iter()
             .find(|(k, _)| *k == "Content-Security-Policy");
-        found.unwrap().1
+        found.unwrap().1.clone()
     };
     assert_eq!(
         csp("/canvas-worker.js"),

@@ -313,7 +313,7 @@ enum Sub {
     /// 安卓版运行它，不是给人用的
     #[command(name = "__android", hide = true)]
     Android,
-    /// 试设备互联的网络，两台机器上各跑一头；不碰数据目录
+    /// 试设备互联；写法见 link_try.rs
     #[command(name = "__try-link", hide = true)]
     TryLink {
         #[command(subcommand)]

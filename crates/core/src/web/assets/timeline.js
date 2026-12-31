@@ -319,7 +319,7 @@ function runDetail(d, renew, body, merged, heading) {
       !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
         erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
           && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
-        { class: "link bad" }, "正在看有哪些内容…"))));
+        { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…"))));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
@@ -329,7 +329,7 @@ function undone(r, e) {
     action("停用它", async () => {
       await run("disable", { app: e.app_id });
       fill(still, "应用停用了，不会再自己运行。");
-    }, {}, "正在停用…"));
+    }, { needs: "disable" }, "正在停用…"));
   return h("div", { class: "result", role: "status" },
     h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
     ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
@@ -377,7 +377,7 @@ function operation(o, e, undo, erase, only) {
         [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
           ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
           : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
-      { class: "link bad" }, "正在看有哪些内容…")));
+      { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…")));
 }
 /** 点开以后不再套着折起来的，长的由 `block` 自己截。 */
 const part = (name, ...what) => h("div", { class: "part" }, h("p", { class: "label" }, name), what);

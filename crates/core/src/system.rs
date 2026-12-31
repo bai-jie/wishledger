@@ -266,6 +266,16 @@ impl System {
         self.core.knows_device(device)
     }
 
+    /// 记下的这台设备；不认得、移除了的没有。不算它在线。
+    pub(crate) fn device(&self, device: &DeviceKey) -> Option<devices::Device> {
+        self.core.device(device).ok().flatten()
+    }
+
+    /// 记下一台设备。只给试验的开关用（link/trial.rs），配对做好后一起删。
+    pub(crate) fn add_device(&self, new: devices::NewDevice) -> CommandResult<devices::Device> {
+        self.core.add_device(new)
+    }
+
     /// 这台设备现在能不能做要这种权限的事。
     pub(crate) fn check_device(
         &self,

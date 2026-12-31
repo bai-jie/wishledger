@@ -47,10 +47,11 @@ def page(path):
     """返回内容和类型；没有就是 None。"""
     if path == "/showcase/states.json":
         return states(), "application/json"
-    if path == "/":
-        html = (ASSETS / "index.html").read_text()
-        before = '<script type="module" src="/main.js">'
-        assert before in html, "index.html 变了，不知道把 page.js 放在哪里"
+    if path in ("/", "/there/"):
+        name, script = ("index.html", "main.js") if path == "/" else ("there.html", "there.js")
+        html = (ASSETS / name).read_text()
+        before = f'<script type="module" src="/{script}">'
+        assert before in html, f"{name} 变了，不知道把 page.js 放在哪里"
         return html.replace(before, '<script src="/showcase/page.js"></script>\n' + before).encode(), "text/html"
     if path == "/showcase/":
         path = "/showcase/index.html"

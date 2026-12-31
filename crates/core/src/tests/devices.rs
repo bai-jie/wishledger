@@ -347,6 +347,103 @@ fn every_path_says_what_it_takes() {
     }
 }
 
+fn page_file(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets");
+    fs::read_to_string(dir.join(name)).unwrap()
+}
+
+/// 网页里照着决定给不给按钮的两份单子（guest.js），和上面的一样。
+#[test]
+fn the_page_has_the_same_lists() {
+    let js = page_file("guest.js");
+    let words = |s: &str| -> Vec<String> { s.split_whitespace().map(String::from).collect() };
+    for (name, want) in [("APPROVE", APPROVE), ("NEVER", NEVER)] {
+        let (_, rest) = js.split_once(&format!("const {name} = new Set(`")).unwrap();
+        assert_eq!(
+            words(rest.split_once('`').unwrap().0),
+            words(want),
+            "{name}"
+        );
+    }
+}
+
+/// 用到了这些用户命令，却不在同一个文件里写 `needs` 或 `may` 的：为什么从别的设备点不到。
+const COVERED: &[(&str, &str, &str)] = &[
+    (
+        "approvals.js",
+        "add_rule dismiss",
+        "和批准、重新运行在同一张卡片上，那里问了",
+    ),
+    (
+        "apps.js",
+        "confirm_permissions agree_and_enable discard_pending",
+        "启用前的那一块，整块看 enable",
+    ),
+    (
+        "auto.js",
+        "remove_rule ask_instead end_whole_run set_optional",
+        "一个按钮按情况做其中一样，写的是 set_permission",
+    ),
+    ("contents.js", "check_delete_contents", "点了删除以后"),
+    ("inputs.js", "set_secret", "只在应用设置和待批准的表单里"),
+    ("permissions.js", "check_provider", "点了选用以后"),
+    ("resources.js", "set_model_price", "在模型配置的表单里"),
+    (
+        "saved.js",
+        "export_app",
+        "从别的设备打开时都没有：存不了文件",
+    ),
+    ("settings.js", "records", "同上"),
+    ("share.js", "share_app", "同上"),
+    ("settings.js", "set_llm_config", "那一页整页看 llm_config"),
+    (
+        "trial.js",
+        "trial_progress run_trial use_trial cancel_trials list_models",
+        "展开以后的，入口看 trial_info",
+    ),
+    ("uninstall.js", "check_uninstall", "点了卸载以后"),
+];
+
+/// 从别的设备打开时不能做的，页面要先说，不能点了才知道：每个文件里用到的这种命令，
+/// 都写了 `needs: "…"`、`may("…")`，或在上面说了为什么不用。
+#[test]
+fn the_page_says_first_what_cannot_be_done() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets");
+    let guarded: Vec<_> = [APPROVE, NEVER]
+        .map(str::split_whitespace)
+        .into_iter()
+        .flatten()
+        .collect();
+    let covered = |file: &str, c: &str| {
+        (COVERED.iter()).any(|(f, all, _)| *f == file && all.split_whitespace().any(|x| x == c))
+    };
+    let (mut silent, mut needless, mut seen) = (vec![], vec![], 0);
+    for f in fs::read_dir(dir).unwrap() {
+        let file = f.unwrap().file_name().into_string().unwrap();
+        if !file.ends_with(".js") || file == "guest.js" {
+            continue;
+        }
+        let js = page_file(&file);
+        for c in &guarded {
+            let has = |ways: &[&str]| ways.iter().any(|w| js.contains(&w.replace('X', c)));
+            if !has(&[r#"run("X""#, r#"storing("X""#]) {
+                continue;
+            }
+            seen += 1;
+            // 最后一种：交给画按钮的函数
+            let says = has(&[r#"needs: "X""#, r#"may("X")"#, r#", "X")"#]);
+            match (says, covered(&file, c)) {
+                (false, false) => silent.push(format!("{file}：{c}")),
+                (true, true) => needless.push(format!("{file}：{c}")),
+                _ => {}
+            }
+        }
+    }
+    assert!(silent.is_empty(), "没有说能不能做：{silent:#?}");
+    assert!(needless.is_empty(), "写了，不用再列：{needless:#?}");
+    assert!(seen > 50, "{seen}");
+}
+
 /// 只能操作的，点按钮引起的请求照样要批准：看得到，怎么答复都不行，换条路也不行。
 #[test]
 fn a_click_from_a_device_does_not_carry_the_approval() {

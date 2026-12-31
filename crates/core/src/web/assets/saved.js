@@ -7,6 +7,7 @@ import { forget } from "/apps.js";
 import { deceptive } from "/characters.js";
 import { action, block, button, confirm, download, exact, field, fill, h, list as ul, message, toast, u } from "/dom.js";
 import { size } from "/contents.js";
+import { guest } from "/guest.js";
 import { tile } from "/icons.js";
 import { amount, clear } from "/uninstall.js";
 import { time } from "/words.js";
@@ -28,7 +29,7 @@ export function fileText({ data, ...head }) {
 /** 起的文件名，和 app_file.rs 的 name 相同。 */
 export const fileName = (f) => `${f.manifest.id}-${f.exported_at.slice(0, 10)}.wishledger`;
 
-/** “导出备份”按钮。存成文件后在旁边说明里面有什么。 */
+/** “导出备份”按钮。存成文件后在旁边说明里面有什么。从别的设备来看的没有：在那里存不了文件。 */
 export function exporting(app) {
   const said = h("p", { class: "hint", role: "status" });
   const save = async () => {
@@ -41,7 +42,7 @@ export function exporting(app) {
       f.left_out.length > 0 && ["没有带上这些设置（密钥、文件夹），装回来时重新填：", u(f.left_out.join("、")), "。"],
       "里面可能有隐私，自己留着；要发给别人，用应用页“更多”里的“分享…”。");
   };
-  return { button: action("导出备份", save, {}, "正在读取…"), said };
+  return { button: !guest() && action("导出备份", save, {}, "正在读取…"), said };
 }
 
 export const MAX_FILE = 30 << 20;
@@ -58,7 +59,7 @@ export function choosing(f) {
 }
 
 /** 现成的应用下面：打开一个应用文件，先看里面有什么。 */
-export const importing = () => h("details", { class: "importing" }, h("summary", {}, "打开应用文件"),
+export const importing = () => h("details", { class: "importing", needs: "import_app" }, h("summary", {}, "打开应用文件"),
   h("p", { class: "hint" }, "别人分享给你的，或你以前导出的备份。先看里面有什么，再决定装不装。", !onPhone() && "也可以直接把文件拖进来。"), choosing(take));
 
 /** 从没启用过的应用：应用文件带来了什么，哪些没有用上。 */
@@ -126,8 +127,8 @@ export async function show(root, { id: app, reload }) {
     await reload();
   };
   const tools = () => fill(bar,
-    action(chosen.size > 0 ? `删掉选中的 ${chosen.size} 条…` : "删掉选中的…", remove, { class: "danger-outline", disabled: chosen.size === 0 }),
-    action("全部清除…", () => clear({ app, name: info?.name ?? app }, () => forget(app), reload), { class: "danger-outline" }, ""));
+    action(chosen.size > 0 ? `删掉选中的 ${chosen.size} 条…` : "删掉选中的…", remove, { class: "danger-outline", disabled: chosen.size === 0, needs: "remove_app_data" }),
+    action("全部清除…", () => clear({ app, name: info?.name ?? app }, () => forget(app), reload), { class: "danger-outline", needs: "clear_app_data" }, ""));
 
   const row = (i) => {
     const box = h("div", {});
@@ -138,7 +139,7 @@ export async function show(root, { id: app, reload }) {
       fill(box, !shown && content(app, i));
     }, { class: "link", "aria-expanded": "false", "aria-label": `看 ${i.key} 的内容` });
     const pick = h("input", {
-      type: "checkbox", name: "key",
+      type: "checkbox", name: "key", needs: "remove_app_data",
       onchange: () => {
         chosen[pick.checked ? "add" : "delete"](i.key);
         tools();

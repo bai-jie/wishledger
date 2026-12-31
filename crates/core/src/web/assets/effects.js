@@ -82,11 +82,16 @@ export const tired = () => document.documentElement.hasAttribute("data-tired");
 /** 关掉光，或再试一次。 */
 export function dim(yes) {
   document.documentElement.toggleAttribute("data-tired", yes);
-  if (yes) sessionStorage.setItem(TIRED, "1");
-  else sessionStorage.removeItem(TIRED);
+  try {
+    if (yes) sessionStorage.setItem(TIRED, "1");
+    else sessionStorage.removeItem(TIRED);
+  } catch {
+    // 不许存（开在别的设备的框里时可能这样）：刷新以后再看一次画不画得过来
+  }
   [count, spent] = [0, 0];
 }
-if (sessionStorage.getItem(TIRED)) dim(true);
+const was = () => { try { return sessionStorage.getItem(TIRED); } catch { return null; } };
+if (was()) dim(true);
 function watch() {
   watching = true;
   let last;

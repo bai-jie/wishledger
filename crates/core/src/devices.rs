@@ -423,25 +423,27 @@ fn read<T: DeserializeOwned>(r: &Row, i: usize) -> DbResult<T> {
         .map_err(|e| rusqlite::Error::FromSqlConversionFailure(i, Type::Text, Box::new(e)))
 }
 
+const DEVICES: &str = "SELECT key, name, said, kind, mine, rights, paired, seen FROM devices
+    WHERE removed IS NULL";
+
+fn device(r: &Row) -> DbResult<Device> {
+    Ok(Device {
+        key: read(r, 0)?,
+        name: r.get(1)?,
+        said: r.get(2)?,
+        kind: read(r, 3)?,
+        mine: r.get(4)?,
+        rights: read(r, 5)?,
+        paired: r.get(6)?,
+        seen: r.get(7)?,
+    })
+}
+
 /// 认得的设备，先配对的在前。
 pub(crate) fn devices_in(tx: &Transaction) -> DbResult<Vec<Device>> {
-    tx.prepare_cached(
-        "SELECT key, name, said, kind, mine, rights, paired, seen FROM devices
-         WHERE removed IS NULL ORDER BY paired, key",
-    )?
-    .query_map([], |r| {
-        Ok(Device {
-            key: read(r, 0)?,
-            name: r.get(1)?,
-            said: r.get(2)?,
-            kind: read(r, 3)?,
-            mine: r.get(4)?,
-            rights: read(r, 5)?,
-            paired: r.get(6)?,
-            seen: r.get(7)?,
-        })
-    })?
-    .collect()
+    tx.prepare_cached(&format!("{DEVICES} ORDER BY paired, key"))?
+        .query_map([], device)?
+        .collect()
 }
 
 /// 已经移除的，没有记录提到它了就不留。
@@ -500,7 +502,16 @@ impl Core {
         self.store.tx(devices_in)
     }
 
-    /// 认不认得这台设备；出错当作不认得。
+    /// 记下的这一台；不认得、移除了的没有。
+    pub(crate) fn device(&self, key: &DeviceKey) -> DbResult<Option<Device>> {
+        self.store.tx(|tx| {
+            tx.prepare_cached(&format!("{DEVICES} AND key = ?1"))?
+                .query_row([key.to_string()], device)
+                .optional()
+        })
+    }
+
+    /// 认不认得这台设备，认得就记下它在线；出错当作不认得。
     pub(crate) fn knows_device(&self, device: &DeviceKey) -> bool {
         let met = self.store.tx(|tx| met(tx, self.now(), device));
         met.is_ok_and(|rights| rights.is_some())

@@ -77,7 +77,7 @@ impl Answers for Echo {
         LARGEST
     }
     fn answer(&self, _: &DeviceKey, _: &str, body: Vec<u8>) -> Answer {
-        Answer { status: 200, body }
+        Answer::bytes(body)
     }
 }
 

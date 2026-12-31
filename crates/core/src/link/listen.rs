@@ -22,10 +22,10 @@ const UNPROVEN: usize = 16;
 const PROVEN: usize = 64;
 
 /// 占一个位子，丢掉就让出来。
-struct Seat(Arc<AtomicUsize>);
+pub(crate) struct Seat(Arc<AtomicUsize>);
 
 impl Seat {
-    fn take(all: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
+    pub(crate) fn take(all: &Arc<AtomicUsize>, most: usize) -> Option<Self> {
         let one_more = |n| (n < most).then_some(n + 1);
         all.try_update(Ordering::SeqCst, Ordering::SeqCst, one_more)
             .ok()
