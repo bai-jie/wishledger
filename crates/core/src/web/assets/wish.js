@@ -256,6 +256,7 @@ function result(w, review, made) {
       h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("strong", {}, made ? u(made.name, "name") : u(r.app)),
         h("p", { class: "hint" }, u(r.app, "id"), ` 版本 ${r.version}`, !w.uninstalled && state))),
       current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
+      current && review.needs?.filter((n) => n.makers?.length > 0).map((n) => h("p", {}, "“", u(n.title), "”要由别的应用来做，还没有装。wishledger 附带的", quoted(n.makers), n.makers.length > 1 && "都", "能做，下一步带你去装。")),
       !w.uninstalled && h("div", { class: "buttons wide" }, next,
       h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")))),
   !w.erased && r.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"),

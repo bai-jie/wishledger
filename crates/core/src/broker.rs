@@ -29,6 +29,7 @@ use crate::{
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     filling::can_fill,
+    handed::Handed,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
     optional::{self, Closed, Group, NOT_GIVEN, Why},
@@ -629,6 +630,7 @@ impl Core {
                 .unwrap_or_default(),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
+            handed: handed_to(step),
             raw_files: (step.raw_files)
                 .filter(|_| {
                     step.capability == capability::LLM
@@ -1282,6 +1284,17 @@ impl Core {
         }
         self.execute(&step, actor, &now, None)
     }
+}
+
+/// 应别的应用的请求往网站提交：直接请求它的那个应用交出来的。执行计划时没有。
+fn handed_to(step: &Step) -> Option<Handed> {
+    let last = (step.askers.last()).filter(|_| step.capability == capability::SEND)?;
+    let agreed = step.app.contracts.get(&last.by.capability)?;
+    (!last.args.is_null()).then(|| Handed {
+        from: last.by.app_id.clone(),
+        agreed: agreed.clone(),
+        args: last.args.clone(),
+    })
 }
 
 /// 格式对的 `net.send` 的参数。

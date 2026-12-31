@@ -33,6 +33,7 @@ const SHELVES: &[(&str, &[&str])] = &[
         ],
     ),
     ("聊天和游戏", &["chat", "breakout"]),
+    ("发消息", &["to-discord", "to-feishu"]),
     (
         "给别的应用用的",
         &["docx-reader", "xlsx-reader", "pdf-reader"],
@@ -107,7 +108,11 @@ pub(crate) fn info(app: &str) -> Option<BundledInfo> {
     let (icon, color) = m.look();
     let mut triggers = trigger_texts(m, None);
     triggers.extend(ui_texts(m));
-    let by = |key: &str| (packages().iter()).find(|x| x.manifest.provides.contains_key(key));
+    // 有权限的由用户自己选，不会一起启用
+    let by = |key: &str| {
+        let mut all = packages().iter().filter(|x| x.manifest.is_pure());
+        all.find(|x| x.manifest.provides.contains_key(key))
+    };
     Some(BundledInfo {
         app: m.id.clone(),
         version: m.version,
@@ -161,6 +166,8 @@ pub(crate) fn read(phone: bool) -> Vec<Package> {
         app!("quick-notes"),
         app!("notes-digest"),
         app!("word-digest"),
+        app!("to-discord"),
+        app!("to-feishu"),
     ]
     .into_iter()
     .filter_map(|(manifest, source, examples)| package(phone, manifest, source, examples))

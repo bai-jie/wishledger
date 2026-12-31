@@ -518,6 +518,9 @@ types! {
         #[serde(default)]
         #[schemars(length(min = 1, max = 200))]
         once: Option<String>,
+        /// 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted_if: Option<std::collections::BTreeMap<String, Value>>,
     }
     NetSendReply {
         /// 状态码（非 2xx 也算成功的回复，由应用判断）

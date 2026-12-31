@@ -82,6 +82,17 @@ pub struct Need {
     /// 差的可以由 wishledger 附带的应用来做，和它一起启用
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub offer: Option<Offer>,
+    /// 没有装能做的：wishledger 附带的里哪几个能做，但它们有权限、要填设置，得先单独装好、启用，再来选用
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub makers: Vec<Maker>,
+}
+
+/// 附带的、能做它的一个应用，还没有装。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Maker {
+    pub app: String,
+    pub name: String,
+    pub description: String,
 }
 
 /// 建议一起启用的附带应用。只有没有任何权限、只算数据的才建议。
@@ -353,8 +364,18 @@ impl Core {
                 Some(_) => self.offer(&everyone, &c.sha256, selected_app)?,
                 None => None,
             };
+            let makers = match (&problem, &offer, state) {
+                (Some(_), None, NeedState::Missing) => self.makers(c)?,
+                _ => vec![],
+            };
             let problem = match (problem, &offer) {
                 (Some(m), Some(o)) => Some(format!("{m}；wishledger 附带的“{}”能做", o.name)),
+                (Some(m), None) if !makers.is_empty() => {
+                    let names = quoted(makers.iter().map(|x| x.name.clone()));
+                    Some(format!(
+                        "{m}；wishledger 附带的{names}能做，先装好一个并启用"
+                    ))
+                }
                 (m, _) => m,
             };
             out.push(Need {
@@ -367,8 +388,26 @@ impl Core {
                 denied,
                 problem,
                 offer,
+                makers,
                 candidates,
             });
+        }
+        Ok(out)
+    }
+
+    /// 没有装的附带应用里，有权限、又能做它的。
+    fn makers(&self, c: &Agreed) -> DbResult<Vec<Maker>> {
+        let mut out = vec![];
+        for p in bundled::packages() {
+            let (m, name) = (&p.manifest, &c.file.id);
+            let does = m.provides.contains_key(name) && p.contracts.get(name) == Some(&c.file);
+            if does && !m.is_pure() && self.app(&m.id)?.is_none() {
+                out.push(Maker {
+                    app: m.id.clone(),
+                    name: m.name.clone(),
+                    description: m.description.clone(),
+                });
+            }
         }
         Ok(out)
     }

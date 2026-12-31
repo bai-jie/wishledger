@@ -345,7 +345,11 @@ function providers(r, redraw) {
           n.offer && ["：可以由“", u(n.offer.name), "”来做"]),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
         n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
+          : n.makers?.length > 0 ? h("p", {}, "还没有装能做它的应用。wishledger 附带的这", n.makers.length > 1 ? "几" : "一", "个能做：先装好一个、启用，再回到这里选用它。")
           : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        n.makers?.length > 0 && h("ul", { class: "plain candidates" }, n.makers.map((x) => h("li", {},
+          h("div", {}, u(x.name), h("p", { class: "hint" }, u(x.description))),
+          h("a", { class: "button", href: `#/sample/${encodeURIComponent(x.app)}`, "aria-label": `去看看${x.name}` }, "去看看")))),
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")

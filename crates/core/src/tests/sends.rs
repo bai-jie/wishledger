@@ -17,6 +17,7 @@ use crate::{
 };
 
 mod addresses;
+mod handed;
 mod limits;
 pub(super) mod others;
 mod terms;
@@ -523,6 +524,87 @@ fn a_refusal_can_be_tried_again() {
         assert!(says(&d).starts_with("network"), "{}", says(&d));
         assert!(says(&d).contains("没有提交"));
         assert_eq!(sent(&d)[0].status, OperationStatus::Failed);
+    }
+}
+
+/// 服务回了 200，正文里说没有收下：编号不占用。没说的、看不懂的都算收下了。
+#[test]
+fn a_refusal_may_be_said_only_in_the_body() {
+    let s = site();
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} return tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', text: 'x',
+          once: context.settings.once, accepted_if: {{ code: 0 }} }}));"
+    );
+    let mut p = sender("post", &body);
+    let once = json!({"once": {"title": "编号", "required": true}});
+    p.manifest.settings = serde_json::from_value(once).unwrap();
+    e.install(p);
+    let set = |once: &str| {
+        e.run(Command::SetSettings {
+            app: "post".into(),
+            values: [("once".to_string(), once.to_string())].into(),
+        });
+    };
+    set("一");
+    e.finish_pending("post");
+    choose(&e, "post", KEY, Choice::Allow);
+    let (mut n, mut now) = (0, "一");
+    for (once, status, got, says_) in [
+        (
+            "一",
+            "200 OK",
+            "{\"code\":19024}",
+            "sent 200  {\"code\":19024}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":\"0\"}",
+            "sent 200  {\"code\":\"0\"}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":0.0,\"x\":1}",
+            "sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "",
+            "already_sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        ("二", "200 OK", "{}", "sent 200  {}"),
+        ("二", "200 OK", "", "already_sent 200  {}"),
+        ("三", "200 OK", "好", "sent 200  好"),
+        ("三", "200 OK", "", "already_sent 200  好"),
+        (
+            "四",
+            "201 Created",
+            "[{\"code\":1}]",
+            "sent 201  [{\"code\":1}]",
+        ),
+        ("四", "200 OK", "", "already_sent 201  [{\"code\":1}]"),
+        // 出错的不看正文：不知道做了没有
+        (
+            "五",
+            "500 Internal Server Error",
+            "{\"code\":1}",
+            "sent 500  {\"code\":1}",
+        ),
+        ("五", "200 OK", "", "denied: 没有得到允许"),
+    ] {
+        if once != now {
+            set(once);
+            e.finish_pending("post");
+            now = once;
+        }
+        page(&s, "/hook", &answer(status, got));
+        let (d, _) = run_and_answer(&e, "post", false);
+        assert!(says(&d).starts_with(says_), "{once} {got}：{}", says(&d));
+        n += usize::from(says_.starts_with("sent"));
+        assert_eq!(hits(&s), n, "{once} {got}");
     }
 }
 

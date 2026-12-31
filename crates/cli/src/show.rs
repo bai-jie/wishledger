@@ -10,9 +10,11 @@ use wishledger_core::{
     builtin::time::local,
     capability::{self, TextEncoding},
     command::*,
+    contract_value::AskedField,
     devices::{Device, OnDevice},
     examples::ExampleResult,
     failure::Failure,
+    handed::HandedOver,
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
@@ -732,18 +734,8 @@ fn unanswered(x: &Unanswered) -> String {
 /// 请求了什么、为什么问。
 fn asked_for(p: &PendingApproval) -> String {
     let mut out = format!("{:>6}  {} 请求 {}", p.id, esc(&p.app), esc(&p.capability));
-    let text = |s: &str| {
-        let (lines, special) = exact(s);
-        let shown: Vec<_> = lines.iter().map(|l| format!("\n        | {l}")).collect();
-        let note = if special {
-            "（有看不见的字符，已写成 \\u{…} 等；原有的 \\ 写成两个）"
-        } else {
-            ""
-        };
-        format!("共 {} 行{note}：{}", lines.len(), shown.concat())
-    };
     if let Some(c) = &p.command {
-        let _ = write!(out, "\n        命令，{}", text(&c.text));
+        let _ = write!(out, "\n        命令，{}", verbatim(&c.text));
         let _ = write!(out, "\n        执行目录：{}", esc(&c.dir));
         if c.dir != c.workdir {
             let _ = write!(out, "\n        能改的范围：{}", esc(&c.workdir));
@@ -764,39 +756,20 @@ fn asked_for(p: &PendingApproval) -> String {
         for r in places {
             let _ = write!(out, "\n        {r}");
         }
-        for f in &p.fields {
-            let name = match &f.title {
-                Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
-                None => format!("{}（约定里没有写这一项）", esc(&f.name)),
-            };
-            let _ = match (&f.binary, &f.text) {
-                (Some(b), _) => write!(
-                    out,
-                    "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
-                    b.bytes,
-                    esc(&b.sha256),
-                    esc(&b.what)
-                ),
-                (_, Some(t)) if f.decoded => {
-                    write!(out, "\n        {name}，解开后是文字，{}", text(t))
-                }
-                (_, t) => write!(
-                    out,
-                    "\n        {name}，{}",
-                    text(t.as_deref().unwrap_or(""))
-                ),
-            };
-            if !f.meaning.is_empty() {
-                let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
-            }
-        }
+        out.extend(p.fields.iter().map(asked_field));
         if p.detail.is_empty() && p.fields.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
                 let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-                let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
+                let _ = write!(out, "\n        {}，{}", esc(k), verbatim(&v));
             }
         } else if !p.detail.is_empty() {
-            if let Some(x) = &p.items {
+            if let Some(x) = &p.handed {
+                out += &handed_over(x);
+            }
+            // 和交来的一样，就不再列一遍
+            if let Some(x) =
+                (p.items.as_ref()).filter(|_| !p.handed.as_ref().is_some_and(|x| x.same))
+            {
                 out += &send_items(x);
             }
             let detail = p.detail.trim_end_matches('\n');
@@ -804,7 +777,7 @@ fn asked_for(p: &PendingApproval) -> String {
                 out,
                 "\n        {}，{}",
                 detail_title(&p.capability),
-                text(detail)
+                verbatim(detail)
             );
             if p.capability == capability::SEND {
                 out += "\n        批准以后发出的就是这一份，发出去收不回";
@@ -848,6 +821,57 @@ fn asked_for(p: &PendingApproval) -> String {
             permissions::of_app(&p.app)
         );
     }
+    out
+}
+
+/// 一段原文，一行一行写。
+fn verbatim(s: &str) -> String {
+    let (lines, special) = exact(s);
+    let shown: Vec<_> = lines.iter().map(|l| format!("\n        | {l}")).collect();
+    let note = if special {
+        "（有看不见的字符，已写成 \\u{…} 等；原有的 \\ 写成两个）"
+    } else {
+        ""
+    };
+    format!("共 {} 行{note}：{}", lines.len(), shown.concat())
+}
+
+/// 照约定列出的一项。
+fn asked_field(f: &AskedField) -> String {
+    let name = match &f.title {
+        Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
+        None => format!("{}（约定里没有写这一项）", esc(&f.name)),
+    };
+    let mut out = match (&f.binary, &f.text) {
+        (Some(b), _) => format!(
+            "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
+            b.bytes,
+            esc(&b.sha256),
+            esc(&b.what)
+        ),
+        (_, Some(t)) if f.decoded => format!("\n        {name}，解开后是文字，{}", verbatim(t)),
+        (_, t) => format!("\n        {name}，{}", verbatim(t.as_deref().unwrap_or(""))),
+    };
+    if !f.meaning.is_empty() {
+        let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
+    }
+    out
+}
+
+/// 应别的应用的请求提交的：那个应用交来了什么，要发的是不是就是这些。
+fn handed_over(x: &HandedOver) -> String {
+    let mut out = format!("\n        应用 {} 交给它的：", esc(&x.from));
+    if !x.ours {
+        out += "（各项叫什么，是应用自己定的）";
+    }
+    match x.too_long {
+        Some(n) => out += &format!("太长，没有列出来，一共 {n} 字节"),
+        None => out.extend(x.fields.iter().map(asked_field)),
+    }
+    out += match x.same {
+        true => "\n        要发出去的文字就是这些，一字不差",
+        false => "\n        要发出去的以下面的为准，和它交来的不一定一样",
+    };
     out
 }
 

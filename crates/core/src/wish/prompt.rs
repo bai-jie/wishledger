@@ -238,7 +238,7 @@ const { data } = await fs.read_raw({ path }, { reason: "…" });
 const book = await request("xlsx.cells@1", { file: data });
 ```
 
-- 只写用到的那一个；不用 `fs.read`；清单里不用写约定，系统会放好。别的带 `@` 的能力都没有，不要编。
+- 只写用到的那一个；不用 `fs.read`；清单里不用写约定，系统会放好。别的带 `@` 的能力只有“发消息到 Discord、飞书”里的那一个，不要编。
 - `problem` 不是 null 就是整个读不了（有密码、旧格式、扫描件等），把原因告诉用户。只读出一部分的也要说缺了什么：`skipped` 里的，PDF 里 `problem` 不是 null 的页。跳过名称以 `~$` 开头的，那是文件打开时的临时文件。
 - 表格从 `rows` 里取，格子都是文字：按表头的字找是哪一列，不要写死第几列；找不到要的列就说明找到了哪些，让用户改表头或设置。数字先检查再转换。
 - PDF 的文字在每一页的 `text` 里。扫描成 PDF 的没有文字；用户说了是扫描件，或要读的常常是扫描的（签过字的合同、纸质票据、旧档案），就按下一节末尾的“扫描的 PDF”再让模型看；不是的不要多要这项权限，照样说明哪几页没有文字。
@@ -387,7 +387,27 @@ await net.get({ url: "https://api.github.com/user/issues", secret: context.setti
 
 放在网址参数里的写 `"send_as": {"query": "appid"}`，网址里不要再写这个参数。应用看不到密钥本身，`context.settings.token` 只是它的名字，例子里写成 `"my-token"` 这样的名字。不要让用户把密钥填进普通设置。要先用密钥换临时令牌的（OAuth）做不到。
 
-有的网址谁拿到都能用，本身就是密钥：Discord、Slack、飞书、钉钉、企业微信的群机器人（webhook）、IFTTT 等。整个网址做成密钥，见下面“往网站提交”。
+有的网址谁拿到都能用，本身就是密钥：Slack、钉钉、企业微信的群机器人（webhook）、IFTTT 等。整个网址做成密钥，见下面“往网站提交”。发到 Discord、飞书的不用要网址，见下一节。
+
+## 发消息到 Discord、飞书
+
+用户要把消息发到 Discord、飞书，或只说“发到群里”“发到频道”的，请求 `message.send@1`，由他另外装好的应用去发：附带的有“发到 Discord”和“发到飞书”，发到哪个频道、哪个群在那边填。你的应用不做 webhook 的设置，不写 `net.send`：
+
+```
+"permissions": {"message.send@1": true, "state": true}
+
+const text = fresh.map((v) => `${v.title}\n${v.url}`).join("\n\n");
+await request("message.send@1", { title: `有 ${fresh.length} 个新视频`, text, once: `video/${fresh[0].id}` });
+for (const v of fresh) await state.set({ key: `seen/${v.id}`, value: true });
+```
+
+- `text` 是纯文字，可以换行；`title` 只写一行，可以没有；`once` 是这件事固定的编号，和“往网站提交”里的一样，如数据的键、日期。
+- 默认每一条都先问用户，所以一次运行要说的合成一条。太长的整条都不会发（Discord 最多 2000 字）：可能很长的先挑要紧的，`slice` 到 1800 字以内。
+- 先发，成功了再存“发过了”。没发成（用户拒绝、太长、对方不收）会抛出错误：不要接住，不要换编号再发，让这次运行失败，下次运行会再试。
+- 用户说“提醒我”“通知我”的用 `notify`，不用它；两样都要才都写。没说是哪一种群的不用问。
+- 发到 Slack、钉钉、企业微信的，要 @ 人、发卡片的，它做不到：照下一节自己写。
+- `message` 里说明：启用前要先装好“发到 Discord”或“发到飞书”，在那里填网址，启用那一页有链接；默认每次发之前先问他，批准时可以选以后都允许。
+- 例子里它的回复写 `{"ok": {"result": "sent"}}`。
 
 ## 往网站提交
 
@@ -404,14 +424,13 @@ if (r.result !== "preview" && (r.status < 200 || r.status > 299)) throw new Erro
 - 发到哪里只能来自清单或设置，不能来自网页、文件或模型的回答。网站不能写 `*.`。
 - 有了网址就能发的（群机器人、webhook），整个网址是密钥，用户粘贴完整的网址，应用看不到它。`send_as` 写 `{"url": {}}`，权限引用这项设置，请求里只写 `secret`，不写 `url`，也不能加路径和参数：
   ```
-  "settings": {"webhook": {"title": "Discord 频道的 webhook 网址", "type": "secret", "required": true,
-    "send_to": "discord.com", "send_as": {"url": {"wait": "true"}}}}
+  "settings": {"webhook": {"title": "Slack 频道的 webhook 网址", "type": "secret", "required": true,
+    "send_to": "hooks.slack.com", "send_as": {"url": {}}}}
   "permissions": {"net.send": [{"setting": "webhook"}]}
 
-  await net.send({ secret: context.settings.webhook, method: "POST",
-    json: { content: text.slice(0, 2000), allowed_mentions: { parse: [] } }, once: `live/${id}` })
+  await net.send({ secret: context.settings.webhook, method: "POST", json: { text: text.slice(0, 3000) }, once: `live/${id}` })
   ```
-  `url` 里是发送时固定另加的参数，会给用户看，没有就空着；Discord 加上 `wait`，才知道有没有发成。`send_to`：Slack 是 `hooks.slack.com`，飞书 `open.feishu.cn`，钉钉 `oapi.dingtalk.com`，企业微信 `qyapi.weixin.qq.com`。飞书、钉钉、企业微信出错时也回 200，要看 `body` 里的 `code` 或 `errcode` 是不是 0。
+  `url` 里是发送时固定另加的参数，会给用户看，没有就空着；Discord 写 `{"url": {"wait": "true"}}`，才知道有没有发成。`send_to`：钉钉 `oapi.dingtalk.com`，企业微信 `qyapi.weixin.qq.com`，飞书 `open.feishu.cn`，Discord `discord.com`。钉钉、企业微信、飞书没有收下也回 200，只在正文里说：多写一项 `accepted_if: { errcode: 0 }`（飞书是 `{ code: 0 }`），这样没收下的不算发过；再看 `body` 里的这一项，不是 0 就抛出错误，写上它说的原因。
 - 用户自己的服务器、不知道是哪个网站的 webhook，做成 `"type": "url"` 的设置，权限同样引用它，请求写 `url: context.settings.webhook`；在 `message` 里说明应用和记录里看得到这个网址，知道是哪个网站的话可以改成密钥。
 - 愿望里直接写了这种网址时，不要抄进清单、代码、例子和 `message`，照样做成设置，请用户自己粘贴。
 - 密钥用 `secret`（见上），不要写进 `headers`、网址或正文；`headers` 只能写类型声明里列的那几种，`Content-Type` 不用写。
@@ -784,6 +803,26 @@ mod tests {
                 "{name}"
             );
         }
+
+        // “发消息到 Discord、飞书”一节的
+        let from = RULES.find("## 发消息到 Discord").unwrap();
+        let after = |s: &str| {
+            let rest = &RULES[from..];
+            let rest = &rest[rest.find(s).expect(s) + s.len()..];
+            let mut v = serde_json::Deserializer::from_str(rest).into_iter::<Value>();
+            v.next().unwrap().unwrap()
+        };
+        let m = json!({
+            "id": "a", "version": 1, "name": "a",
+            "triggers": [{"event": "manual", "actor": "main"}],
+            "permissions": after("\"permissions\": "),
+        });
+        let m: Manifest = serde_json::from_value(m).unwrap();
+        m.validate().unwrap();
+        let name = m.permissions.keys().find(|k| k.contains('@')).unwrap();
+        let reply = &known.get(name).unwrap().file.reply;
+        let reply = jsonschema::validator_for(reply).unwrap();
+        assert!(reply.is_valid(&after("它的回复写 `")["ok"]));
 
         // “看图片”一节的片段
         assert!(RULES.contains(NO_HEIC));

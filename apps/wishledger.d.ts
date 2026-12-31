@@ -249,6 +249,8 @@ declare namespace net {
     headers?: Record<string, string> | null;
     /** 这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key */
     once?: string | null;
+    /** 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定 */
+    accepted_if?: {} | null;
   }, options?: RequestOptions): Promise<{
     /** 状态码（非 2xx 也算成功的回复，由应用判断） */
     status: number;

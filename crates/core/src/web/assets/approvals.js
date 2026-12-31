@@ -519,7 +519,11 @@ const plainly = {
 };
 function told(p, apps) {
   const c = p.contract;
-  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}` : plainly[p.capability]?.(p.args ?? {});
+  const to = sendsTo(p);
+  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}`
+    // 整个网址是密钥的，“发到”那里写了
+    : p.capability === "net.send" && to?.kind === "address" ? `向 ${siteIn(to.value)} 提交内容：${p.detail.split("\n")[0]}`
+    : plainly[p.capability]?.(p.args ?? {});
   return p.summary !== same && h("p", {}, exact(p.summary));
 }
 
@@ -546,6 +550,8 @@ const places = { path: "实际位置", domain: "网站", event: "事件类型", 
 function contents(p, apps, from, home) {
   const c = p.command;
   const k = p.contract;
+  const to = sendsTo(p);
+  const items = !p.handed?.same && p.items;
   return h("div", { class: "card-body" },
     p.optional && h("p", {}, "这要用到“", u(p.optional.title), "”的权限，你还没有给它。先看这次要做什么，最后是它要的权限。"),
     from && h("p", {}, "由应用", from(), "引起，不是它自己要做的。"),
@@ -559,10 +565,11 @@ function contents(p, apps, from, home) {
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
       p.capability === "net.send" ? [
-        object("发到", exact(sendsTo(p) ? siteIn(sendsTo(p).value) : "?")),
-        object("密钥", p.args?.secret ? [sendsTo(p)?.kind === "address" && "整个网址都是密钥，名字是 ", exact(p.args.secret)] : "不带密钥"),
-        p.items && [h("h3", {}, "内容"), sendItems(p.items)],
-        h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
+        to?.kind === "address" ? object("发到", exact(siteIn(to.value)), h("span", { class: "hint" }, "（整个网址都是密钥，名字是 ", exact(p.args?.secret ?? "?"), "）"))
+          : [object("发到", exact(to ? siteIn(to.value) : "?")), object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥")],
+        p.handed && handedOver(p.handed, apps),
+        items && [h("h3", {}, "内容"), sendItems(items)],
+        h("h3", {}, items || p.handed ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
         h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
@@ -596,6 +603,17 @@ function sendItems({ items, why }) {
     : h("span", { class: "hint" }, v.kind === "group" ? (v.count > 0 ? `（${v.count} 项）` : "（没有内容）") : v.kind === "empty" ? "（空的）" : "（没有值）"));
   return h("ul", { class: "send-items" }, items.map((i) => h("li", { class: `depth-${i.depth}` },
     h("span", { class: "label" }, i.name.nth ? `第 ${i.name.nth} 个` : exact(i.name.name), "："), value(i.value))));
+}
+
+/** 应别的应用的请求提交的：那个应用交来了什么，要发的是不是就是这些。是不是，原始请求都在下面。 */
+function handedOver(x, apps) {
+  return [
+    h("h3", {}, called(x.from, apps), "交给它的"),
+    !x.ours && h("p", { class: "hint" }, "各项叫什么，是应用自己定的。"),
+    x.too_long ? h("p", {}, `太长，没有列出来，一共 ${size(x.too_long)}。`)
+      : x.fields?.length > 0 ? x.fields.map(handed) : h("p", { class: "hint" }, "没有交来内容。"),
+    h("p", {}, x.same ? "要发出去的文字就是这些，一字不差。" : "要发出去的以下面的为准，和它交来的不一定一样。"),
+  ];
 }
 
 /** 全部显示，不收起来。 */

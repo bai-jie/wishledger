@@ -1171,6 +1171,14 @@
             "minLength": 1,
             "maxLength": 200,
             "default": null
+          },
+          "accepted_if": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true,
+            "description": "有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定"
           }
         },
         "required": [
@@ -11212,6 +11220,30 @@
                             "provides",
                             "package"
                           ]
+                        },
+                        "makers": {
+                          "description": "没有装能做的：wishledger 附带的里哪几个能做，但它们有权限、要填设置，得先单独装好、启用，再来选用",
+                          "type": "array",
+                          "items": {
+                            "description": "附带的、能做它的一个应用，还没有装。",
+                            "type": "object",
+                            "properties": {
+                              "app": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "description": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "app",
+                              "name",
+                              "description"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -12266,6 +12298,30 @@
                         "provides",
                         "package"
                       ]
+                    },
+                    "makers": {
+                      "description": "没有装能做的：wishledger 附带的里哪几个能做，但它们有权限、要填设置，得先单独装好、启用，再来选用",
+                      "type": "array",
+                      "items": {
+                        "description": "附带的、能做它的一个应用，还没有装。",
+                        "type": "object",
+                        "properties": {
+                          "app": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "app",
+                          "name",
+                          "description"
+                        ]
+                      }
                     }
                   },
                   "required": [
@@ -17152,6 +17208,30 @@
                                 "provides",
                                 "package"
                               ]
+                            },
+                            "makers": {
+                              "description": "没有装能做的：wishledger 附带的里哪几个能做，但它们有权限、要填设置，得先单独装好、启用，再来选用",
+                              "type": "array",
+                              "items": {
+                                "description": "附带的、能做它的一个应用，还没有装。",
+                                "type": "object",
+                                "properties": {
+                                  "app": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "description": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "app",
+                                  "name",
+                                  "description"
+                                ]
+                              }
                             }
                           },
                           "required": [
@@ -21964,6 +22044,105 @@
                     ]
                   }
                 },
+                "handed": {
+                  "description": "应别的应用的请求往网站提交时：那个应用交出来的。要发出去的是 `detail`，以它为准",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "from": {
+                      "description": "直接请求它的应用；前面还有谁见 `askers`",
+                      "type": "string"
+                    },
+                    "ours": {
+                      "description": "约定是 wishledger 定的；否则每一项叫什么，是应用自己定的说法",
+                      "type": "boolean"
+                    },
+                    "fields": {
+                      "description": "照约定的先后逐项列出来",
+                      "type": "array",
+                      "items": {
+                        "description": "待批准的请求这一次实际交出的一项，和约定里的意思。",
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "description": "约定里的短名字；约定里没有写这一项就没有",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "meaning": {
+                            "description": "约定里写的意思",
+                            "type": "string"
+                          },
+                          "text": {
+                            "description": "内容；看不了的二进制内容没有",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "decoded": {
+                            "description": "原来是二进制的写法，解开后是文字，`text` 是解开后的",
+                            "type": "boolean"
+                          },
+                          "binary": {
+                            "description": "看不了的二进制内容。原文不给界面。",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "bytes": {
+                                "type": "integer",
+                                "format": "uint64",
+                                "minimum": 0
+                              },
+                              "sha256": {
+                                "type": "string"
+                              },
+                              "what": {
+                                "description": "是什么：由系统查，不听应用说",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "bytes",
+                              "sha256",
+                              "what"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name"
+                        ]
+                      }
+                    },
+                    "too_long": {
+                      "description": "太长，没有列：一共多少字节",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "uint",
+                      "minimum": 0
+                    },
+                    "same": {
+                      "description": "要发出去的正文里会变的只有一处，正好是这些按先后排在一起（编号本来就不发）；\n其余在清单里写死了。不是这样的、说不清的，都以 `detail` 为准",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "from",
+                    "ours",
+                    "same"
+                  ]
+                },
                 "detail": {
                   "description": "细节，如文件改动",
                   "type": "string"
@@ -23392,6 +23571,105 @@
                           "name"
                         ]
                       }
+                    },
+                    "handed": {
+                      "description": "应别的应用的请求往网站提交时：那个应用交出来的。要发出去的是 `detail`，以它为准",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "from": {
+                          "description": "直接请求它的应用；前面还有谁见 `askers`",
+                          "type": "string"
+                        },
+                        "ours": {
+                          "description": "约定是 wishledger 定的；否则每一项叫什么，是应用自己定的说法",
+                          "type": "boolean"
+                        },
+                        "fields": {
+                          "description": "照约定的先后逐项列出来",
+                          "type": "array",
+                          "items": {
+                            "description": "待批准的请求这一次实际交出的一项，和约定里的意思。",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "description": "约定里的短名字；约定里没有写这一项就没有",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "meaning": {
+                                "description": "约定里写的意思",
+                                "type": "string"
+                              },
+                              "text": {
+                                "description": "内容；看不了的二进制内容没有",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "decoded": {
+                                "description": "原来是二进制的写法，解开后是文字，`text` 是解开后的",
+                                "type": "boolean"
+                              },
+                              "binary": {
+                                "description": "看不了的二进制内容。原文不给界面。",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "bytes": {
+                                    "type": "integer",
+                                    "format": "uint64",
+                                    "minimum": 0
+                                  },
+                                  "sha256": {
+                                    "type": "string"
+                                  },
+                                  "what": {
+                                    "description": "是什么：由系统查，不听应用说",
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "bytes",
+                                  "sha256",
+                                  "what"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ]
+                          }
+                        },
+                        "too_long": {
+                          "description": "太长，没有列：一共多少字节",
+                          "type": [
+                            "integer",
+                            "null"
+                          ],
+                          "format": "uint",
+                          "minimum": 0
+                        },
+                        "same": {
+                          "description": "要发出去的正文里会变的只有一处，正好是这些按先后排在一起（编号本来就不发）；\n其余在清单里写死了。不是这样的、说不清的，都以 `detail` 为准",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "from",
+                        "ours",
+                        "same"
+                      ]
                     },
                     "detail": {
                       "description": "细节，如文件改动",

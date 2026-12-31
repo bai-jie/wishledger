@@ -1,0 +1,215 @@
+[
+  {
+    "name": "只有内容",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "text": "今天 23 度，下午有雨\n出门带伞"
+      },
+      "from": "example"
+    },
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "msg_type": "text",
+            "content": {
+              "text": "今天 23 度，下午有雨\n出门带伞"
+            }
+          },
+          "accepted_if": {
+            "code": 0
+          }
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"StatusCode\":0,\"StatusMessage\":\"success\",\"code\":0,\"data\":{},\"msg\":\"success\"}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "有标题，写了编号",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "title": "有新视频",
+        "text": "一起学做面包\nhttps://www.example.com/watch?v=1",
+        "once": "video/1"
+      },
+      "from": "example"
+    },
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "msg_type": "text",
+            "content": {
+              "text": "有新视频\n一起学做面包\nhttps://www.example.com/watch?v=1"
+            }
+          },
+          "accepted_if": {
+            "code": 0
+          },
+          "once": "video/1"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"StatusCode\":0,\"StatusMessage\":\"success\",\"code\":0,\"data\":{},\"msg\":\"success\"}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "群里要求带关键词：回的是 200，也算没有发",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "text": "开播了",
+        "once": "live/1"
+      },
+      "from": "example"
+    },
+    "fails_with": "只收带关键词的",
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "msg_type": "text",
+            "content": {
+              "text": "开播了"
+            }
+          },
+          "accepted_if": {
+            "code": 0
+          },
+          "once": "live/1"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"code\":19024,\"msg\":\"Key Words Not Found\",\"data\":{}}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "内容里写了 @ 的记号，也不提醒谁",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "text": "<at user_id=\"all\">所有人</at> 交周报"
+      },
+      "from": "example"
+    },
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "msg_type": "text",
+            "content": {
+              "text": "＜at user_id=\"all\">所有人＜/at> 交周报"
+            }
+          },
+          "accepted_if": {
+            "code": 0
+          }
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"StatusCode\":0,\"StatusMessage\":\"success\",\"code\":0,\"data\":{},\"msg\":\"success\"}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "在界面里发一条测试消息",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "steps": [
+      {
+        "shows": [
+          "还没有试过"
+        ]
+      },
+      {
+        "act": {
+          "name": "test"
+        },
+        "requests": [
+          {
+            "capability": "net.send",
+            "args": {
+              "method": "POST",
+              "secret": "my-webhook",
+              "json": {
+                "msg_type": "text",
+                "content": {
+                  "text": "测试消息：看得到这一条，就是设置好了"
+                }
+              },
+              "accepted_if": {
+                "code": 0
+              }
+            },
+            "reply": {
+              "ok": {
+                "status": 200,
+                "result": "sent",
+                "content_type": "application/json",
+                "body": "{\"StatusCode\":0,\"StatusMessage\":\"success\",\"code\":0,\"data\":{},\"msg\":\"success\"}"
+              }
+            }
+          }
+        ],
+        "shows": [
+          "发出去了，到群里看看"
+        ]
+      }
+    ]
+  }
+]

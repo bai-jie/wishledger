@@ -292,6 +292,7 @@ impl Core {
             askers: vec![],
             contract: None,
             agreed: None,
+            handed: None,
             tapped: false,
             live: true,
             once: Default::default(),

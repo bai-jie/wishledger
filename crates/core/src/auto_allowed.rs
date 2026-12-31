@@ -215,6 +215,7 @@ fn probe(a: &LoadedApp, capability: &str, args: Value, resources: Vec<Resource>)
         askers: vec![],
         contract: None,
         agreed: None,
+        handed: None,
         tapped: false,
         live: true,
         once: Default::default(),

@@ -20,6 +20,7 @@ use crate::{
     contract_value::{self, RawFiles, Shown},
     core::find_app,
     failure::ASKER,
+    handed::Handed,
     ledger::{DbResult, Store},
     limits::LimitsNow,
     manifest::{
@@ -330,6 +331,9 @@ pub struct DecideRequest {
     /// 约定的全文，用来说明每一项参数
     #[serde(skip)]
     pub agreed: Option<std::sync::Arc<Agreed>>,
+    /// 应别的应用的请求往网站提交时，那个应用交出来了什么；只给用户看
+    #[serde(skip)]
+    pub(crate) handed: Option<Handed>,
     /// 这次运行里原样读过的文件、看过的图片，用来认出交出的是哪一个
     #[serde(skip)]
     pub raw_files: RawFiles,
