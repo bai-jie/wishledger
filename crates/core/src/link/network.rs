@@ -1,7 +1,11 @@
 //! 网络的接口。实现它的不用保证安全：内容已经加密过，连到的是不是那台设备由安全层核对，
 //! 所以换一种实现（iroh 换成别的、普通 TCP、蓝牙）不用重新配对。
 
-use std::{net::SocketAddr, os::unix::net::UnixStream, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr},
+    os::unix::net::UnixStream,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +60,9 @@ pub struct Helping {
     pub host: Option<NetworkKey>,
     /// 还不在它的名单里时，凭它临时放行（`relay::Pass`）
     pub pass: Option<String>,
+    /// 它在自己的局域网里的地址，端口一样。和它在同一个局域网里时，路由器可能不让连它的公网地址。
+    /// 别的局域网里也可能有一台是这个地址，所以要先看证书对不对
+    pub near: Vec<IpAddr>,
 }
 
 impl From<Relay> for Helping {
@@ -64,6 +71,7 @@ impl From<Relay> for Helping {
             relay,
             host: None,
             pass: None,
+            near: vec![],
         }
     }
 }
@@ -104,4 +112,6 @@ pub trait Network: Send + Sync {
     fn trouble(&self) -> Option<String>;
     /// 换成这份名单，马上生效：以前认得、现在不认得的断开。
     fn known(&self, _: Known) {}
+    /// 用这张证书的那台帮忙连接的，换了局域网地址。已经连着的不断。
+    fn near(&self, _: CertificateSum, _: Vec<IpAddr>) {}
 }

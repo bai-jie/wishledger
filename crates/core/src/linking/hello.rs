@@ -109,11 +109,15 @@ impl Core {
             .on
             .as_ref()
             .map(|on| on.network.clone());
+        let at = network.and_then(|n| n.address().ok());
+        // 别人的设备不用这一台帮忙，不用告诉它局域网地址
+        let ips = at.as_ref().filter(|_| d.mine).map(|a| &a.ips[..]);
+        let helps = self.own_offer(ips.unwrap_or_default())?;
         let hello = Hello {
             who: self.own_card()?,
-            at: network.and_then(|n| n.address().ok()),
+            at,
             gives: d.rights,
-            helps: self.own_offer()?,
+            helps,
         };
         Ok(serde_json::to_vec(&hello).ok())
     }

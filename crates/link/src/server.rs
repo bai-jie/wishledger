@@ -228,7 +228,7 @@ impl Door {
     }
 }
 
-fn tls(certificate: &CertificateSeed) -> Result<(TlsAcceptor, CertificateSum), String> {
+pub(crate) fn tls(certificate: &CertificateSeed) -> Result<(TlsAcceptor, CertificateSum), String> {
     let c = certificate.certificate()?;
     let private = PrivateKeyDer::from(PrivatePkcs8KeyDer::from(c.private));
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
