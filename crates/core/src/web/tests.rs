@@ -158,6 +158,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/settings.js",
         "/about.js",
         "/download.js",
+        "/phone-update.js",
         "/uninstall.js",
         "/permissions.js",
         "/characters.js",

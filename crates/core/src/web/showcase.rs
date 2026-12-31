@@ -279,6 +279,19 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 .then_some(())
                 .ok_or("手机的状态有 maker、failure 和七个是否".into());
         }
+        // 见 `Update.kt` 的 `said`
+        "phone_update" => {
+            let ok = data.as_object().is_some_and(|o| {
+                let text = |k| o.get(k).is_some_and(|v| v.is_string());
+                let number = |k| o.get(k).is_some_and(|v| v.is_u64());
+                o.len() == 5
+                    && ["state", "name", "why"].into_iter().all(text)
+                    && ["got", "total"].into_iter().all(number)
+            });
+            return ok
+                .then_some(())
+                .ok_or("要有 state、name、why、got、total".into());
+        }
         // 没有就是空的
         "phone_wallpaper" => {
             let ok = data.as_object().is_some_and(|o| {

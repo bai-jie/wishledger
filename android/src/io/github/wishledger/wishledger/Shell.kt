@@ -113,6 +113,8 @@ class Shell(private val at: MainActivity) {
                 it.done = done
                 it.settle()
             } ?: done(none)
+            // 下载并安装新版本。只说做什么、是哪一版
+            "update" -> Update.asked(at, args, done)
             "browse" -> done(JSONObject().put("opened", browse(args.getString("page"))))
             else -> Log.w("wishledger", "页面要的事做不了：$what")
         }
@@ -303,6 +305,7 @@ class Shell(private val at: MainActivity) {
 
     /** 界面关了。 */
     fun close() {
+        if (at.isFinishing) Update.stop(at)
         writer.execute { end(false) }
         writer.shutdown()
     }
