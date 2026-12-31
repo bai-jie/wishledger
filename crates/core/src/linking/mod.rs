@@ -60,6 +60,8 @@ pub(crate) const PORT: &str = "link_port";
 const RETRY: Duration = Duration::from_secs(30);
 /// 配对停下以后，网络过多久才关。
 const LINGER: Duration = Duration::from_secs(3);
+/// 移除了最后一台以后，网络过多久才关：它马上会重新来连，要告诉它不再认得了，不然它只看到连不上。
+const FAREWELL: Duration = Duration::from_secs(60);
 /// 开网络最多等多久：取私钥可能要等用户解锁钥匙串。
 const OPENING: Duration = Duration::from_secs(45);
 
@@ -171,6 +173,8 @@ struct State {
     /// 记下过的端口
     port: Option<u16>,
     pairing: Pairing,
+    /// 上次移除一台设备是什么时候
+    removed: Option<Instant>,
     /// 上次去问候各台设备是什么时候
     greeted: HashMap<DeviceKey, Instant>,
 }
@@ -286,10 +290,15 @@ impl Core {
             () if s.answers.is_none() => Want::No,
             () if s.pairing.is_on() || helps || any && !s.asleep => Want::Yes,
             // 刚谈完：最后一句“不同意”要送得到
-            () => match s.pairing.ended_for() {
-                Some(t) if t < LINGER => Want::ForNow(LINGER - t),
-                _ => Want::No,
-            },
+            () => {
+                let ended = s.pairing.ended_for().map(|t| LINGER.saturating_sub(t));
+                let removed = s.removed.filter(|_| !s.asleep);
+                let removed = removed.map(|t| FAREWELL.saturating_sub(t.elapsed()));
+                match ended.max(removed) {
+                    Some(left) if !left.is_zero() => Want::ForNow(left),
+                    _ => Want::No,
+                }
+            }
         })
     }
 
@@ -525,6 +534,7 @@ impl Core {
         })?;
         if let Some(links) = self.links() {
             links.forget(device);
+            self.linking.state().removed = Some(Instant::now());
         }
         self.forget_offer(device)?;
         self.settle_links();
