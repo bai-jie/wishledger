@@ -50,6 +50,8 @@ pub struct Line {
     patience: Patience,
     /// 边收边记，给用户看进度的
     pub live: Option<Arc<Live>>,
+    /// 给了模型工具：要收下它调用了什么，和要原样传回的思考
+    pub tools: bool,
     state: Mutex<LineState>,
 }
 
@@ -118,6 +120,7 @@ impl Line {
         Self {
             patience,
             live,
+            tools: false,
             state: Mutex::new(LineState {
                 agent: None,
                 cut: false,
@@ -311,6 +314,13 @@ impl Live {
         }
     }
 
+    /// 正在写要调用什么工具：只数字数。
+    fn call(&self, s: &str) {
+        let mut l = self.lock();
+        l.seen.text_from.get_or_insert_with(Instant::now);
+        l.seen.text.add(s);
+    }
+
     /// 到现在为止的回答。
     pub fn text(&self) -> String {
         self.lock().text.clone()
@@ -441,6 +451,138 @@ struct Answer {
     finish: Option<String>,
     /// 对方说发完了，后面不会再有
     done: bool,
+    /// 只在给了工具时收
+    calls: Vec<Calling>,
+    /// 要原样传回的思考。只在内存里，不进账本、出错信息
+    thoughts: Thoughts,
+}
+
+/// 一次工具调用，分成几段送来。
+struct Calling {
+    index: u64,
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+/// 各家放思考的地方不同，从哪里来的就放回哪里。
+#[derive(Default)]
+struct Thoughts {
+    /// `reasoning_content`、`reasoning`
+    plain: [String; 2],
+    details: Vec<Value>,
+}
+
+/// 各家放思考文字的地方。
+const THOUGHTS: [&str; 2] = ["reasoning_content", "reasoning"];
+/// 一次回答里最多调用几次工具。
+pub const MAX_CALLS: usize = 64;
+
+impl Thoughts {
+    fn take(&mut self, d: &Value) {
+        for (k, all) in THOUGHTS.iter().zip(&mut self.plain) {
+            all.push_str(d[k].as_str().unwrap_or_default());
+        }
+        for new in d["reasoning_details"].as_array().into_iter().flatten() {
+            self.detail(new);
+        }
+    }
+
+    /// 同一段分成几次送来的，接成一段。
+    fn detail(&mut self, new: &Value) {
+        let same = |k: &str, old: &Value| old[k] == new[k];
+        let last = (self.details.last_mut())
+            .filter(|old| !new["index"].is_null() && same("index", old) && same("type", old));
+        let (Some(old), Some(all)) = (last, new.as_object()) else {
+            self.details.push(new.clone());
+            return;
+        };
+        for (k, v) in all {
+            match (&mut old[k], v) {
+                (Value::String(a), Value::String(b))
+                    if ["text", "summary", "data"].contains(&k.as_str()) =>
+                {
+                    a.push_str(b);
+                }
+                (_, Value::Null) => {}
+                (a, b) => *a = b.clone(),
+            }
+        }
+    }
+
+    fn put(self, message: &mut Value) {
+        for (k, t) in THOUGHTS.iter().zip(self.plain) {
+            if !t.is_empty() {
+                message[k] = t.into();
+            }
+        }
+        if !self.details.is_empty() {
+            message["reasoning_details"] = self.details.into();
+        }
+    }
+}
+
+impl Answer {
+    /// 收下一段工具调用。
+    fn call(&mut self, all: &Value) -> Result<String, Problem> {
+        let mut said = String::new();
+        for (i, c) in all.as_array().into_iter().flatten().enumerate() {
+            let index = c["index"].as_u64().unwrap_or(i as u64);
+            let id = c["id"].as_str().unwrap_or_default();
+            let known = self.calls.iter().rposition(|k| k.index == index);
+            // 有的服务每一次调用都写 0，只有编号不同
+            let known = known.filter(|k| {
+                let old = &self.calls[*k].id;
+                id.is_empty() || old.is_empty() || old == id
+            });
+            let at = known.unwrap_or(self.calls.len());
+            if at == self.calls.len() {
+                if at >= MAX_CALLS {
+                    return Err(Problem::TooBig);
+                }
+                self.calls.push(Calling {
+                    index,
+                    id: String::new(),
+                    name: String::new(),
+                    arguments: String::new(),
+                });
+            }
+            let k = &mut self.calls[at];
+            // 编号和名字只取一次：有的每一段都重复写
+            for (old, new) in [
+                (&mut k.id, id),
+                (&mut k.name, c["function"]["name"].as_str().unwrap_or("")),
+            ] {
+                if old.is_empty() {
+                    *old = new.into();
+                    said += new;
+                }
+            }
+            let more = match &c["function"]["arguments"] {
+                Value::String(s) => s.clone(),
+                Value::Null => String::new(),
+                v => v.to_string(),
+            };
+            k.arguments += &more;
+            said += &more;
+        }
+        Ok(said)
+    }
+
+    /// 拼成一次给全的样子里的 `message`。
+    fn message(&mut self) -> Value {
+        let mut m = json!({"content": std::mem::take(&mut self.text)});
+        std::mem::take(&mut self.thoughts).put(&mut m);
+        if !self.calls.is_empty() {
+            m["tool_calls"] = (self.calls.drain(..))
+                .map(|c| {
+                    json!({"id": c.id, "type": "function",
+                        "function": {"name": c.name, "arguments": c.arguments}})
+                })
+                .collect();
+        }
+        m
+    }
 }
 
 /// 读完一个回答。返回错误表示一次给全的没有读完。
@@ -550,12 +692,17 @@ pub fn read(
     if let Some(Problem::Said(_, m)) = &mut problem {
         *m = hide(std::mem::take(m));
     }
-    let a = s.a;
+    let mut a = s.a;
+    let mut message = a.message();
+    // 回答已经边收边抹掉了；别的在这里抹
+    if let Some(k) = key.filter(|_| line.tools) {
+        k.hide_in(&mut message);
+    }
     Ok(Reply::Streamed(Streamed {
         value: json!({
             "id": a.id.map(hide),
             "model": a.model.map(hide),
-            "choices": [{"message": {"content": a.text}, "finish_reason": a.finish.map(hide)}],
+            "choices": [{"message": message, "finish_reason": a.finish.map(hide)}],
             "usage": line.so_far().usage,
         }),
         problem,
@@ -680,7 +827,7 @@ impl Stream<'_> {
         };
         let d = &c["delta"];
         // 各家放思考的地方不同；同一段常常在几个地方各写一遍，只取一个
-        let thought = ["reasoning_content", "reasoning"].map(|k| d[k].as_str().unwrap_or_default());
+        let thought = THOUGHTS.map(|k| d[k].as_str().unwrap_or_default());
         let thought = match thought.iter().find(|s| !s.is_empty()) {
             Some(s) => s.to_string(),
             None => text_of(&d["reasoning_details"]).unwrap_or_default(),
@@ -700,7 +847,27 @@ impl Stream<'_> {
         {
             self.line.heard(Stage::Writing);
         }
-        self.a.bytes += thought.len() + text.len();
+        let mut called = String::new();
+        if self.line.tools {
+            // 装在一个事件里的，都在 `message` 里
+            let from = match d.is_null() {
+                true => &c["message"],
+                false => d,
+            };
+            self.a.thoughts.take(from);
+            called = self.a.call(&from["tool_calls"])?;
+            // 加密的思考也占内存
+            for x in from["reasoning_details"].as_array().into_iter().flatten() {
+                self.a.bytes += x.to_string().len();
+            }
+        }
+        if !called.is_empty() {
+            self.line.heard(Stage::Writing);
+            if let Some(l) = &self.line.live {
+                l.call(&called);
+            }
+        }
+        self.a.bytes += thought.len() + text.len() + called.len();
         if self.a.bytes > MAX_TEXT {
             return Err(Problem::TooBig);
         }
@@ -708,6 +875,7 @@ impl Stream<'_> {
             let mut l = self.line.lock();
             l.got.words.add(&thought);
             l.got.words.add(&text);
+            l.got.words.add(&called);
         }
         if !thought.is_empty() {
             let thought = self.hide.1.push(&thought);

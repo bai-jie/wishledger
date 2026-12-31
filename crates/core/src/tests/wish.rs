@@ -6,6 +6,7 @@ use crate::{
     wish::{Wish, WishStatus},
 };
 
+mod agent;
 mod talk;
 
 struct Fake {

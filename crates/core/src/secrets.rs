@@ -16,6 +16,7 @@ use std::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use ureq::http::HeaderName;
 use url::Url;
 
@@ -91,6 +92,16 @@ impl SecretValue {
         self.forms()
             .iter()
             .fold(text.to_string(), |t, f| t.replace(f, HIDDEN))
+    }
+
+    /// 抹掉一个 JSON 里每段文字中的密钥。
+    pub fn hide_in(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = self.hide(s),
+            Value::Array(a) => a.iter_mut().for_each(|v| self.hide_in(v)),
+            Value::Object(o) => o.values_mut().for_each(|v| self.hide_in(v)),
+            _ => {}
+        }
     }
 }
 

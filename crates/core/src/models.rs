@@ -256,6 +256,9 @@ pub struct ListedModel {
     pub images: Option<bool>,
     /// 适不适合写应用
     pub hints: Vec<ModelHint>,
+    /// 对方说缓存着的输入按单价的几成算（0～1）；只用来估算花费，不给界面
+    #[serde(skip)]
+    pub cached: Option<f64>,
 }
 
 fn error(code: CommandErrorCode, m: impl Into<String>) -> CommandError {
@@ -1168,6 +1171,7 @@ mod tests {
             max_output: None,
             images: None,
             hints: vec![],
+            cached: None,
         };
         assert!(ok.check_with(&m).is_ok());
         for bad in [

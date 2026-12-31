@@ -144,6 +144,7 @@ fn same(a: &ModelConfig, b: &ModelConfig) -> bool {
 
 fn question<'a>(what: &'a str, a: &'a LlmAskArgs, timeout: Duration) -> Question<'a> {
     Question {
+        dialog: None,
         what,
         source: None,
         instructions: &a.instructions,

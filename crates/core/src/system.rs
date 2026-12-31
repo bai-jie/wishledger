@@ -2009,6 +2009,7 @@ impl Core {
     fn try_model(&self, id: &str) -> CommandResult<ModelTried> {
         let model = self.model(id)?.ok_or(not_found("没有这套模型配置"))?;
         let q = Question {
+            dialog: None,
             what: "try",
             source: None,
             instructions: "用一句话介绍你自己。",

@@ -242,6 +242,7 @@ impl Core {
         let a = match &chosen {
             Chosen::Model(m) => {
                 let q = Question {
+                    dialog: None,
                     what: WISH,
                     source: Some(Source::Look(id)),
                     instructions: prompt::SYSTEM,
