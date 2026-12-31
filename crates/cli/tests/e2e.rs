@@ -77,16 +77,20 @@ impl Env {
             .stderr(Stdio::null())
             .spawn()
             .unwrap();
-        let socket = self.path("data/socket");
-        let start = Instant::now();
-        while wishledger_core::server::connect(&socket).is_err() {
-            assert!(
-                start.elapsed() < Duration::from_secs(10),
-                "常驻进程没有启动"
-            );
-            std::thread::sleep(Duration::from_millis(20));
-        }
+        until_up(self);
         Server(child)
+    }
+}
+
+fn until_up(e: &Env) {
+    let socket = e.path("data/socket");
+    let start = Instant::now();
+    while wishledger_core::server::connect(&socket).is_err() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "常驻进程没有启动"
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -158,6 +162,45 @@ fn no_core_dumps_unless_asked() {
     // 别的值不算打开
     let o = e.command(&["apps"]).env(key, "0").output().unwrap();
     assert!(o.status.success() && !String::from_utf8_lossy(&o.stderr).contains(key));
+}
+
+/// 能打开的文件太少时常驻进程自己提高；它启动的外部命令用你原来的上限。
+#[test]
+fn enough_files_can_be_open() {
+    let e = Env::new();
+    let dir = e.path("").display().to_string();
+    let real = e.command(&["serve"]);
+    let mut c = Command::new("/bin/sh");
+    c.args(["-c", r#"ulimit -S -n 256; exec "$0" "$@""#])
+        .arg(real.get_program())
+        .args(real.get_args())
+        .stderr(Stdio::null());
+    for (k, v) in real.get_envs() {
+        match v {
+            Some(v) => c.env(k, v),
+            None => c.env_remove(k),
+        };
+    }
+    let server = Server(c.spawn().unwrap());
+    until_up(&e);
+    #[cfg(target_os = "linux")]
+    {
+        let of = fs::read_to_string(format!("/proc/{}/limits", server.0.id())).unwrap();
+        let l = of.lines().find(|l| l.contains("open files")).unwrap();
+        let l: Vec<u64> = l
+            .split_whitespace()
+            .filter_map(|x| x.parse().ok())
+            .collect();
+        assert_eq!(l[0], l[1].min(4096), "{of}");
+    }
+    let script = r#"ulimit -S -n > "$0/files""#;
+    e.ok(&[
+        "models", "external", "--wish", "--", "/bin/sh", "-c", script, &dir,
+    ]);
+    // 它没有回答，许愿不会成功
+    e.err(&["wish", "--agree", "打个招呼"]);
+    assert_eq!(fs::read_to_string(e.path("files")).unwrap().trim(), "256");
+    drop(server);
 }
 
 /// 样例 A 全程：安装 → 确认权限 → 预演 → 确认 → 触发 → 时间线 → 撤销。

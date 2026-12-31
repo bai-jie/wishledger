@@ -52,7 +52,7 @@ use wishledger_core::{
     keyring, link,
     llm::{Place, find_program},
     manifest::Package,
-    os_sandbox,
+    open_files, os_sandbox,
     review::PermissionReview,
     sandbox,
     secrets::{SecretPlace, SecretValue},
@@ -743,7 +743,7 @@ fn show_ui(o: &Opening, no_open: bool, used: Result<Vec<PathBuf>, String>) {
             untrusted: &used,
         };
         let (found, path) = find_program(program, &[], &place)?;
-        core_dump::as_user(&mut std::process::Command::new(found))
+        open_files::as_user(&mut std::process::Command::new(found))
             .env("PATH", path)
             .arg(&o.page)
             .stdin(Stdio::null())
@@ -1304,6 +1304,7 @@ fn main() -> ExitCode {
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }
+    open_files::raise();
     if keep {
         eprintln!(
             "{}=1：崩溃时会按系统的设置留下核心转储，里面可能有密钥和你的内容，用完记得删",

@@ -12,8 +12,8 @@ use wishledger_core::{
     SystemOptions,
     agent::is_system_dir,
     autostart::{check_place, config_dir, quoted, this_program},
-    core_dump,
     llm::{Place, find_program},
+    open_files,
 };
 
 use crate::{Client, places::places, show};
@@ -261,7 +261,7 @@ fn systemctl(args: &[&str], used: Option<&[PathBuf]>) -> Result<(), String> {
             (found.ok_or("找不到 systemctl")?, path)
         }
     };
-    let out = core_dump::as_user(&mut std::process::Command::new(program))
+    let out = open_files::as_user(&mut std::process::Command::new(program))
         .env("PATH", path)
         .arg("--user")
         .args(args)

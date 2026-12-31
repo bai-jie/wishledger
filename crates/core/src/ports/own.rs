@@ -4,9 +4,10 @@
 use std::{
     collections::BTreeMap,
     io,
-    net::{IpAddr, TcpListener},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream},
     ops::Deref,
     sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
 };
 
 /// 记了几次：旧的还没有停完，新的又开了同一个时，要两个都停了才算没有。端口归整个进程，所以不放在 `Core` 里。
@@ -18,6 +19,21 @@ fn own() -> MutexGuard<'static, BTreeMap<u16, usize>> {
 
 pub(super) fn is(port: u16) -> bool {
     own().contains_key(&port)
+}
+
+/// 这台设备上有没有程序在这个端口听。标准库听的时候允许重用地址（不然刚关掉的端口要等一阵才能再听），
+/// 所以 Mac 上别的程序在全部地址上听着，仍然听得了 127.0.0.1 的同一个；只有 IPv6 在听的，各个系统上都是这样。
+/// 那时本来连那个程序的，会悄悄连到我们这里。
+pub(super) fn is_taken(port: u16) -> bool {
+    let all: [IpAddr; 2] = [Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()];
+    all.into_iter().any(|ip| {
+        match TcpStream::connect_timeout(&(ip, port).into(), Duration::from_millis(200)) {
+            // 没有人听时，系统可能正好拿这个端口去连，连到的是自己
+            Ok(s) => s.local_addr().ok() != s.peer_addr().ok(),
+            // 在听，但排着队的太多
+            Err(e) => e.kind() == io::ErrorKind::TimedOut,
+        }
+    })
 }
 
 /// 拿着它，这个端口就算自己的；端口放开以后才丢掉。

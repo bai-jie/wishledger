@@ -106,26 +106,41 @@ fn what_is_being_asked_is_answered_first() {
 fn it_does_not_wait_for_ever() {
     let patience = Patience {
         free: Duration::from_millis(200),
-        most: Duration::from_millis(600),
+        most: Duration::from_secs(3),
     };
     let t = Two::new();
     let held = t.desk.hold.lock().unwrap();
+    let mut unknown = 0;
     std::thread::scope(|s| {
         let slow = s.spawn(|| t.line.ask("/slow", b""));
         until("开始做", || t.did("/slow") == 1);
         let since = Instant::now();
         let changing = s.spawn(|| t.reopen(&t.far, 3, patience));
-        std::thread::sleep(Duration::from_millis(300));
+        // 在这以前问出去的，机器忙时可能到时限还没有答复，也会断
+        until("不接新的了", || t.desk.streams.doors.now().is_none());
         // 先不接新的，换好了才做
-        assert_eq!(t.line.ask("/echo", b"x").unwrap().body, b"x");
+        let mut r = t.line.ask("/echo", b"x");
+        let a = loop {
+            match r {
+                Ok(a) => break a,
+                // 停的那一刻正好在问的也断了：到了那边、还没有轮到的，换好以后可能照样做了
+                Err(Unanswered::Unknown(_)) => unknown += 1,
+                Err(Unanswered::NotDone(_)) => assert!(t.did("/echo") <= 1 + unknown),
+                Err(e) => panic!("{e:?}"),
+            }
+            assert!(since.elapsed() < Duration::from_secs(60));
+            // 断过了，要重新连
+            r = t.line.reach("/echo", b"x").unwrap();
+        };
+        assert_eq!(a.body, b"x");
         assert!(since.elapsed() >= patience.most);
         assert!(changing.join().unwrap());
-        assert!(since.elapsed() < Duration::from_secs(10));
         let e = slow.join().unwrap().unwrap_err();
         assert!(matches!(e, Unanswered::Unknown(_)), "{e:?}");
         drop(held);
     });
-    assert_eq!((t.did("/slow"), t.did("/echo")), (1, 2));
+    assert_eq!(t.did("/slow"), 1);
+    assert!((2..=2 + unknown).contains(&t.did("/echo")));
 }
 
 /// 不用换了，就什么都没有动。
@@ -173,10 +188,11 @@ fn nothing_is_lost_or_done_twice_while_it_changes() {
             });
         }
         for _ in 0..8 {
-            assert!(t.reopen(&t.far, 3, LONG));
-            std::thread::sleep(Duration::from_millis(50));
-            assert!(t.reopen(&t.phone, 1, LONG));
-            std::thread::sleep(Duration::from_millis(50));
+            for (who, n) in [(&t.far, 3), (&t.phone, 1)] {
+                assert!(t.reopen(who, n, LONG));
+                let before = asked.load(Ordering::SeqCst);
+                until("又有了答复", || asked.load(Ordering::SeqCst) > before);
+            }
         }
         over.store(true, Ordering::SeqCst);
     });
