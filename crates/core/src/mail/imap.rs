@@ -25,6 +25,8 @@ const MAX_ITEMS: usize = 50_000;
 /// 一封信最多看几部分。
 const MAX_PARTS: usize = 500;
 const MAX_FOLDERS: usize = 500;
+/// 一个文件夹最多几封。真的不会有这么多；再大，后面算第几封时会超出 `u32`。
+const MAX_MAILS: u64 = 100_000_000;
 
 /// 回答里的一项。
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -228,6 +230,9 @@ impl Imap {
                 clip(&escape(folder), 100)
             );
             return Err(MailError::Gone(m));
+        }
+        if count.is_some_and(|n| n > MAX_MAILS) {
+            return Err(unclear());
         }
         let small = |n: Option<u64>| n.and_then(|n| u32::try_from(n).ok());
         // 0 不合规定，我们用它表示还没有看过

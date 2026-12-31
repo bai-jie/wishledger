@@ -1,6 +1,6 @@
 use std::{net::TcpListener, thread::JoinHandle};
 
-use rustls::{ServerConfig, ServerConnection, pki_types::PrivateKeyDer};
+use rustls::{ServerConfig, ServerConnection, StreamOwned, pki_types::PrivateKeyDer};
 
 use super::*;
 use crate::contract_value::unbase64;
@@ -137,4 +137,55 @@ fn not_a_tls_server_and_limits() {
         .unwrap();
     let e = connect(&[addr], soon()).unwrap_err().to_string();
     assert!(e.contains("拒绝了连接"), "{e}");
+}
+
+/// 说好有一条 16 KB 的记录，再一个字节一个字节地给，给 6 秒。
+fn drip(s: &mut TcpStream, kind: u8) {
+    let _ = s.write_all(&[kind, 3, 3, 0x40, 0]);
+    let end = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < end && s.write_all(&[0]).is_ok() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// 到了时间、要停下，都马上回来，不等这条记录凑齐。
+fn gives_up(mut f: impl FnMut(Wait) -> Option<MailError>) {
+    let start = Instant::now();
+    let e = f(Wait::new(Duration::from_millis(600), FREE));
+    assert!(matches!(e, Some(MailError::Offline(_))), "{e:?}");
+    assert!(start.elapsed() < Duration::from_secs(3));
+    let start = Instant::now();
+    let stop = || (start.elapsed() > Duration::from_millis(300)).then(|| "停".to_string());
+    let e = f(Wait::new(Duration::from_secs(20), &stop));
+    assert_eq!(e, Some(MailError::Stopped("停".into())));
+    assert!(start.elapsed() < Duration::from_secs(3));
+}
+
+#[test]
+fn a_byte_at_a_time_in_the_handshake_does_not_hold_us() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for s in listener.incoming().take(2) {
+            std::thread::spawn(|| drip(&mut s.unwrap(), 22));
+        }
+    });
+    gives_up(|wait| {
+        let socket = connect(&[addr], soon()).unwrap();
+        secure(socket, "imap.example.com", ours(), wait).err()
+    });
+}
+
+#[test]
+fn a_byte_at_a_time_after_the_handshake_does_not_hold_us() {
+    let (socket, _) = server(|mut s| {
+        s.write_all(b"* OK ready\r\n").unwrap();
+        s.flush().unwrap();
+        drip(&mut s.sock, 23);
+    });
+    let tls = secure(socket, "imap.example.com", ours(), soon()).unwrap();
+    let mut c = Conn::new(Stream::Tls(Box::new(tls)));
+    c.budget = 100_000;
+    assert_eq!(c.line(soon()).unwrap(), b"* OK ready");
+    gives_up(|wait| c.line(wait).err());
 }

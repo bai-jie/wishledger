@@ -8,7 +8,7 @@ use std::{
 };
 
 use rustls::{
-    ClientConfig, ClientConnection, RootCertStore, StreamOwned,
+    ClientConfig, ClientConnection, RootCertStore,
     pki_types::ServerName,
     version::{TLS12, TLS13},
 };
@@ -53,36 +53,87 @@ impl<'a> Wait<'a> {
     }
 }
 
+/// 做一次读或写。每次之前都看该不该停；套接字自己最多等 `POLL`。
+fn once<T>(wait: Wait, mut f: impl FnMut() -> std::io::Result<T>) -> Result<T, MailError> {
+    loop {
+        wait.check()?;
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(e) if again(&e) => {}
+            Err(e) => return Err(broken(&e)),
+        }
+    }
+}
+
+/// 不用 rustls 的 `complete_io` 和 `StreamOwned`：它们凑齐一条记录才回来，
+/// 对方一个字节一个字节地给，就一直看不到该停了。
+struct Tls {
+    conn: ClientConnection,
+    socket: TcpStream,
+}
+
+impl Tls {
+    /// 收或发一次，返回几个字节；0 是对方断了。
+    fn step(&mut self, wait: Wait) -> Result<usize, MailError> {
+        let Self { conn, socket } = self;
+        if conn.wants_write() {
+            return once(wait, || conn.write_tls(socket));
+        }
+        let n = once(wait, || conn.read_tls(socket))?;
+        if let Err(e) = conn.process_new_packets() {
+            // 告诉对方为什么断，发不出去就算了
+            let _ = conn.write_tls(socket);
+            return Err(not_safe(&std::io::Error::new(ErrorKind::InvalidData, e)));
+        }
+        Ok(n)
+    }
+
+    fn flush(&mut self, wait: Wait) -> Result<(), MailError> {
+        while self.conn.wants_write() {
+            if self.step(wait)? == 0 {
+                return Err(gone());
+            }
+        }
+        Ok(())
+    }
+
+    fn read(&mut self, b: &mut [u8], wait: Wait) -> Result<usize, MailError> {
+        loop {
+            match self.conn.reader().read(b) {
+                Err(e) if again(&e) => self.step(wait)?,
+                r => return r.map_err(|e| broken(&e)),
+            };
+        }
+    }
+
+    fn write(&mut self, b: &[u8], wait: Wait) -> Result<usize, MailError> {
+        let n = self.conn.writer().write(b).map_err(|e| broken(&e))?;
+        self.flush(wait)?;
+        Ok(n)
+    }
+}
+
 enum Stream {
-    Tls(Box<StreamOwned<ClientConnection, TcpStream>>),
+    Tls(Box<Tls>),
     /// 只在测试里有：连本机的假服务器
     #[cfg(any(test, debug_assertions))]
     Plain(TcpStream),
 }
 
-impl Read for Stream {
-    fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+impl Stream {
+    fn read(&mut self, b: &mut [u8], wait: Wait) -> Result<usize, MailError> {
         match self {
-            Self::Tls(s) => s.read(b),
+            Self::Tls(s) => s.read(b, wait),
             #[cfg(any(test, debug_assertions))]
-            Self::Plain(s) => s.read(b),
+            Self::Plain(s) => once(wait, || s.read(b)),
         }
     }
-}
 
-impl Write for Stream {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+    fn write(&mut self, b: &[u8], wait: Wait) -> Result<usize, MailError> {
         match self {
-            Self::Tls(s) => s.write(b),
+            Self::Tls(s) => s.write(b, wait),
             #[cfg(any(test, debug_assertions))]
-            Self::Plain(s) => s.write(b),
-        }
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        match self {
-            Self::Tls(s) => s.flush(),
-            #[cfg(any(test, debug_assertions))]
-            Self::Plain(s) => s.flush(),
+            Self::Plain(s) => once(wait, || s.write(b)),
         }
     }
 }
@@ -122,20 +173,12 @@ impl Conn {
     pub fn send(&mut self, b: &[u8], wait: Wait) -> Result<(), MailError> {
         let mut left = b;
         while !left.is_empty() {
-            match self.stream.write(left) {
-                Ok(0) => return Err(gone()),
-                Ok(n) => left = &left[n..],
-                Err(e) if again(&e) => wait.check()?,
-                Err(e) => return Err(broken(&e)),
+            match self.stream.write(left, wait)? {
+                0 => return Err(gone()),
+                n => left = &left[n..],
             }
         }
-        loop {
-            match self.stream.flush() {
-                Ok(()) => return Ok(()),
-                Err(e) if again(&e) => wait.check()?,
-                Err(e) => return Err(broken(&e)),
-            }
-        }
+        Ok(())
     }
 
     /// 一行，不带换行。
@@ -180,19 +223,15 @@ impl Conn {
         self.got.drain(..self.at);
         self.at = 0;
         let mut b = [0; 16 * 1024];
-        loop {
-            // 一个字节一个字节地慢慢给的，也不能超过时间
-            wait.check()?;
-            match self.stream.read(&mut b) {
-                Ok(0) => return Err(gone()),
-                Ok(n) => {
-                    self.budget = (self.budget.checked_sub(n as u64))
-                        .ok_or_else(|| MailError::Failed("邮箱的回答太长".into()))?;
-                    self.got.extend_from_slice(&b[..n]);
-                    return Ok(());
-                }
-                Err(e) if again(&e) => {}
-                Err(e) => return Err(broken(&e)),
+        // 一个字节一个字节地慢慢给的，也不能超过时间
+        wait.check()?;
+        match self.stream.read(&mut b, wait)? {
+            0 => Err(gone()),
+            n => {
+                self.budget = (self.budget.checked_sub(n as u64))
+                    .ok_or_else(|| MailError::Failed("邮箱的回答太长".into()))?;
+                self.got.extend_from_slice(&b[..n]);
+                Ok(())
             }
         }
     }
@@ -295,20 +334,18 @@ fn secure(
     host: &str,
     config: Arc<ClientConfig>,
     wait: Wait,
-) -> Result<StreamOwned<ClientConnection, TcpStream>, MailError> {
+) -> Result<Tls, MailError> {
     let name = ServerName::try_from(host.to_string());
     let name = name.map_err(|_| MailError::Offline("服务器地址写得不对".into()))?;
     let conn = ClientConnection::new(config, name);
     let conn = conn.map_err(|e| MailError::Failed(format!("建立不了加密连接：{e}")))?;
-    let mut s = StreamOwned::new(conn, socket);
+    let mut s = Tls { conn, socket };
     while s.conn.is_handshaking() {
-        match s.conn.complete_io(&mut s.sock) {
-            Ok((0, 0)) => return Err(gone()),
-            Ok(_) => {}
-            Err(e) if again(&e) => wait.check()?,
-            Err(e) => return Err(broken(&e)),
+        if s.step(wait)? == 0 {
+            return Err(gone());
         }
     }
+    s.flush(wait)?;
     Ok(s)
 }
 

@@ -354,3 +354,20 @@ fn slow_and_broken_connections() {
     assert_eq!(e, Err(MailError::Stopped("停用了".into())));
     assert!(from.elapsed() < Duration::from_secs(10));
 }
+
+#[test]
+fn a_folder_can_not_have_absurdly_many_letters() {
+    let m = FakeMail::start();
+    for (count, ok) in [
+        ("100000000", true),
+        ("100000001", false),
+        ("4294967295", false),
+        ("99999999999", false),
+    ] {
+        let text = format!("* {count} EXISTS\r\n* OK [UIDVALIDITY 7] x\r\nTAG OK\r\n");
+        m.change(|s| s.tricks = None);
+        let mut i = log_in(&m).unwrap();
+        say(&m, "EXAMINE", Box::leak(text.into_boxed_str()));
+        assert_eq!(i.open("INBOX", soon()).is_ok(), ok, "{count}");
+    }
+}
