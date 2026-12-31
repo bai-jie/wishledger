@@ -588,7 +588,9 @@ impl Env {
             r => panic!("{r:?}"),
         }
     }
+    /// 整份写的那条退路；用工具改草稿的进度见 `wish/agent.rs`。
     fn wish(&self, text: &str) -> i64 {
+        self.sys().core().pretend_no_tools();
         let Response::WishNotice(n) = self.run(Command::WishNotice {}) else {
             panic!()
         };
@@ -788,6 +790,7 @@ fn half_written_code_is_limited_and_compared() {
             panic!()
         };
         e.run(Command::AcceptWishNotice { to: n.to });
+        e.sys().core().pretend_no_tools();
         let w = e.run(Command::Wish {
             text: "改一行".into(),
             app: Some("m".into()),

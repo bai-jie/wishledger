@@ -43,7 +43,6 @@ use crate::{
     sends::{self, StagedSend},
     types::RequestResult,
     updates::Channel,
-    wish::Way,
 };
 
 /// 各种上限。
@@ -117,10 +116,11 @@ pub struct Limits {
     pub wish_calls: u32,
     /// 等模型写一次最多多久
     pub wish_call_time: Duration,
-    /// 许愿用工具改草稿时：最多问几轮；加起来最多多久，连检查一起算
+    /// 许愿用工具改草稿时，用户说一次话：最多问几轮；一共用几次工具；加起来最多多久，连检查一起算
     pub wish_rounds: u32,
+    pub wish_tools: u32,
     pub wish_time: Duration,
-    /// 一次许愿已经花了这么多就不再继续（美元；按外部命令自己报的算）
+    /// 一次许愿已经花了这么多就停下，用户每点一次再给这么多（美元；按外部命令自己报的算）
     pub wish_cost_usd: f64,
     /// 同时进行几次许愿
     pub wishes: usize,
@@ -184,6 +184,7 @@ impl Default for Limits {
             wish_calls: 4,
             wish_call_time: Duration::from_secs(600),
             wish_rounds: 20,
+            wish_tools: 60,
             wish_time: Duration::from_secs(2400),
             wish_cost_usd: 1.0,
             wishes: 2,
@@ -274,8 +275,6 @@ pub struct SystemOptions {
     pub helper: Option<Helper>,
     /// 检查应用时做类型检查（约 3 秒）。只有测试会关掉
     pub check_types: bool,
-    /// 许愿时模型怎样写和改。平常只用整份写，别的还在试
-    pub wish_way: Way,
     /// wishledger 定的约定
     pub contracts: Arc<Catalog>,
     /// 用户的配置在哪里：里面写着登录后自动启动什么，不能让 agent 换掉
@@ -352,7 +351,6 @@ impl SystemOptions {
             may_pop: Arc::new(|| true),
             helper: None,
             check_types: true,
-            wish_way: Way::chosen(),
             contracts: Catalog::bundled().clone(),
             config_dir: crate::autostart::config_dir().ok(),
             keyring: Arc::new(NoKeyring),

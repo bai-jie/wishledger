@@ -9154,6 +9154,35 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "more_for_wish"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "times": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "command",
+          "wish",
+          "times"
+        ],
+        "description": "花到了上限的许愿：用户再给一份，接着做。`times` 是 `over` 里的，别处已经加过就不再加；\n`text` 是补充说明，可以为空"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "cancel_wish"
           },
           "wish": {
@@ -20934,7 +20963,7 @@
                                 ]
                               },
                               "values": {
-                                "description": "从旧到新",
+                                "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                                 "type": "array",
                                 "items": {
                                   "type": "number",
@@ -21459,7 +21488,7 @@
                             ]
                           },
                           "values": {
-                            "description": "从旧到新",
+                            "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                             "type": "array",
                             "items": {
                               "type": "number",
@@ -21781,7 +21810,7 @@
                                   ]
                                 },
                                 "values": {
-                                  "description": "从旧到新",
+                                  "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                                   "type": "array",
                                   "items": {
                                     "type": "number",
@@ -23343,7 +23372,7 @@
                     ]
                   },
                   "values": {
-                    "description": "从旧到新",
+                    "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                     "type": "array",
                     "items": {
                       "type": "number",
@@ -31480,6 +31509,43 @@
                   "string",
                   "null"
                 ]
+              },
+              "kept": {
+                "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "over": {
+                "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "spent": {
+                    "description": "已经花了多少，美元",
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "add": {
+                    "description": "再给一份是多少，美元",
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "times": {
+                    "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "spent",
+                  "add",
+                  "times"
+                ]
               }
             },
             "required": [
@@ -32799,6 +32865,43 @@
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "kept": {
+                  "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "over": {
+                  "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "spent": {
+                      "description": "已经花了多少，美元",
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "add": {
+                      "description": "再给一份是多少，美元",
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "times": {
+                      "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "spent",
+                    "add",
+                    "times"
                   ]
                 }
               },
@@ -34133,6 +34236,43 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "kept": {
+                      "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "over": {
+                      "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "spent": {
+                          "description": "已经花了多少，美元",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "add": {
+                          "description": "再给一份是多少，美元",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "times": {
+                          "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "spent",
+                        "add",
+                        "times"
+                      ]
                     }
                   },
                   "required": [
@@ -34535,6 +34675,21 @@
                           "description": "修一次运行时：用旧代码跑新例子，看是不是真的修好了",
                           "type": "string",
                           "const": "prove"
+                        },
+                        {
+                          "description": "查说明",
+                          "type": "string",
+                          "const": "guide"
+                        },
+                        {
+                          "description": "看写到现在的样子",
+                          "type": "string",
+                          "const": "read"
+                        },
+                        {
+                          "description": "换掉一段；`size` 是第几处",
+                          "type": "string",
+                          "const": "edit"
                         }
                       ]
                     },
@@ -38862,7 +39017,7 @@
                           ]
                         },
                         "values": {
-                          "description": "从旧到新",
+                          "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                           "type": "array",
                           "items": {
                             "type": "number",
@@ -39522,7 +39677,7 @@
                         ]
                       },
                       "values": {
-                        "description": "从旧到新",
+                        "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                         "type": "array",
                         "items": {
                           "type": "number",
@@ -40193,7 +40348,7 @@
                             ]
                           },
                           "values": {
-                            "description": "从旧到新",
+                            "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                             "type": "array",
                             "items": {
                               "type": "number",
@@ -56233,7 +56388,7 @@
                           "type": "number",
                           "format": "double"
                         },
-                        "description": "从旧到新"
+                        "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1"
                       }
                     },
                     "required": [
@@ -56757,7 +56912,7 @@
                       "type": "number",
                       "format": "double"
                     },
-                    "description": "从旧到新"
+                    "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1"
                   }
                 },
                 "required": [
@@ -57075,7 +57230,7 @@
                           ]
                         },
                         "values": {
-                          "description": "从旧到新",
+                          "description": "从旧到新。`trend` 写原来的数；`days` 写做到了几成，0 到 1，不是次数、杯数：目标 8 杯喝了 6 杯写 0.75，超过目标写 1",
                           "type": "array",
                           "items": {
                             "type": "number",

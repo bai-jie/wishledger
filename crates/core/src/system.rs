@@ -913,6 +913,9 @@ impl System {
             Command::ReplyWish { wish, text } => {
                 Response::Wish(Box::new(c.reply_wish(wish, text)?))
             }
+            Command::MoreForWish { wish, times, text } => {
+                Response::Wish(Box::new(c.more_for_wish(wish, times, text)?))
+            }
             Command::SayNext { wish, text } => {
                 Response::WishTalk(Box::new(c.say_next(parent, wish, text)?))
             }

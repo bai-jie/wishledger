@@ -247,6 +247,16 @@ pub struct Seen {
     pub text: Count,
     /// 最外层的字段，和各自什么时候开始写的
     pub fields: Vec<(Field, Instant)>,
+    /// 正在调用的工具，按先后
+    pub calls: Vec<Called>,
+}
+
+/// 正在写的一次工具调用。参数可能还没有写完，不可信。
+#[derive(Debug, Clone)]
+pub struct Called {
+    pub name: String,
+    pub arguments: String,
+    pub began: Instant,
 }
 
 #[derive(Default)]
@@ -314,11 +324,23 @@ impl Live {
         }
     }
 
-    /// 正在写要调用什么工具：只数字数。
-    fn call(&self, s: &str) {
+    /// 正在写第 `at` 次工具调用：叫什么，新来的参数（已经抹掉密钥）。
+    fn call(&self, at: usize, name: &str, more: &str) {
         let mut l = self.lock();
-        l.seen.text_from.get_or_insert_with(Instant::now);
-        l.seen.text.add(s);
+        let now = Instant::now();
+        l.seen.text_from.get_or_insert(now);
+        l.seen.text.add(more);
+        if at == l.seen.calls.len() {
+            l.seen.calls.push(Called {
+                name: String::new(),
+                arguments: String::new(),
+                began: now,
+            });
+        }
+        if let Some(c) = l.seen.calls.get_mut(at) {
+            c.name = name.into();
+            c.arguments.push_str(more);
+        }
     }
 
     /// 到现在为止的回答。
@@ -623,6 +645,8 @@ pub fn read(
     let mut s = Stream {
         a: Answer::default(),
         hide: (Hider::new(key), Hider::new(key)),
+        key,
+        hide_calls: vec![],
         event: String::new(),
         events: 0,
         line,
@@ -738,6 +762,9 @@ struct Stream<'a> {
     a: Answer,
     /// 回答的和思考的
     hide: (Hider, Hider),
+    key: Option<&'a SecretValue>,
+    /// 每次工具调用的参数，和已经给 `line.live` 看过多少字节
+    hide_calls: Vec<(Hider, usize)>,
     /// 一个事件分成几行的 `data`
     event: String,
     events: usize,
@@ -864,7 +891,18 @@ impl Stream<'_> {
         if !called.is_empty() {
             self.line.heard(Stage::Writing);
             if let Some(l) = &self.line.live {
-                l.call(&called);
+                for (at, c) in self.a.calls.iter().enumerate() {
+                    if at == self.hide_calls.len() {
+                        self.hide_calls.push((Hider::new(self.key), 0));
+                    }
+                    let (hider, seen) = &mut self.hide_calls[at];
+                    let more = c.arguments.get(*seen..).unwrap_or_default();
+                    let new = at == l.seen().calls.len();
+                    if new || !more.is_empty() {
+                        *seen += more.len();
+                        l.call(at, &c.name, &hider.push(more));
+                    }
+                }
             }
         }
         self.a.bytes += thought.len() + text.len() + called.len();

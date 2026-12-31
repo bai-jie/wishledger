@@ -1,16 +1,15 @@
-//! 小的循环（`wish/agent.rs`）和只交回几段的做法。模型服务是假的。
+//! 小的循环（`wish/agent.rs`）。模型服务是假的。
 
 use super::*;
 use crate::{
     command::AppStatus,
     contents::ContentScope,
+    progress::{CodeSeen, StepKind},
     tests::models::{
         Fake as Service, KEY, Part, config, delta, finish, info, reply, save_config, set_price,
     },
-    wish::Way,
 };
 
-const AGENT: Way = Way::Agent { guide: false };
 /// 模型想的：要原样传回，不能留下。
 const THOUGHT: &str = "先想一想zqthought";
 
@@ -19,10 +18,9 @@ struct World {
     e: Env,
 }
 
-fn world(way: Way, f: impl FnOnce(&mut SystemOptions)) -> World {
+fn world(f: impl FnOnce(&mut SystemOptions)) -> World {
     let e = Env::with(|o| {
         o.check_types = false;
-        o.wish_way = way;
         f(o);
     });
     let s = Service::new();
@@ -77,6 +75,17 @@ impl World {
     fn says(&self, all: &[(&str, Value)]) {
         self.s.raw(200, calls(all));
     }
+    /// 这一轮调用几个工具，下一轮正写着就不动了。
+    fn says_then_holds(&self, all: &[(&str, Value)]) {
+        let one = |(i, (name, args)): (usize, &(&str, Value))| {
+            delta(json!({"tool_calls": [{"index": i, "id": format!("c{i}"),
+                "function": {"name": name, "arguments": args.to_string()}}]}))
+        };
+        let mut parts: Vec<_> = all.iter().enumerate().map(one).collect();
+        parts.extend(finish("tool_calls", 0.01));
+        self.s.streams(parts);
+        (self.s).streams(vec![delta(json!({"content": "想"})), Part::Hold]);
+    }
     fn start(&self, app: Option<&str>) -> i64 {
         let c = Command::Wish {
             text: "提醒我喝水".into(),
@@ -112,6 +121,26 @@ impl World {
             .map(|m| m["content"].as_str().unwrap().into())
             .collect()
     }
+    fn reply(&self, wish: i64) {
+        let text = String::new();
+        self.e.run(Command::ReplyWish { wish, text });
+        self.e.sys().wait_idle();
+    }
+    /// 存着几份草稿。
+    fn drafts(&self) -> usize {
+        let sql = "SELECT COUNT(*) FROM wish_drafts";
+        let n: i64 = (self.e.sys().core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| r.get(0)))
+            .unwrap();
+        n as usize
+    }
+    fn until_asked(&self, n: usize) {
+        let start = std::time::Instant::now();
+        while self.s.asked().len() < n {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
     fn no_apps(&self) {
         let Response::Apps(a) = self.e.run(Command::Apps {}) else {
             panic!()
@@ -132,7 +161,7 @@ impl World {
 
 #[test]
 fn a_new_app_is_written_with_tools_and_only_waits() {
-    let w = world(AGENT, |o| o.check_types = true);
+    let w = world(|o| o.check_types = true);
     let mut all = whole(&water(GOOD));
     all.push(check());
     w.says(&all);
@@ -156,19 +185,9 @@ fn a_new_app_is_written_with_tools_and_only_waits() {
     assert_eq!(steps, ["send", "reply", "tools", "installed", "end"]);
 }
 
-/// 平常的做法里没有工具。
-#[test]
-fn the_usual_way_has_no_tools() {
-    assert_eq!(Way::default(), Way::Rewrite);
-    let w = world(Way::default(), |_| {});
-    w.s.says(&water(GOOD).to_string());
-    assert_eq!(w.wish(None).status, WishStatus::Installed);
-    assert!(w.s.asked()[0].body["tools"].is_null());
-}
-
 #[test]
 fn a_change_touches_only_what_it_replaces() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.enabled();
     // 先改错，再照检查结果补一处
     w.says(&[edit("main.ts", "该喝水了", "喝一大杯"), check()]);
@@ -225,7 +244,7 @@ fn a_change_touches_only_what_it_replaces() {
 
 #[test]
 fn tools_reach_only_the_draft() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let secret = w.e.root.path().join("secret.txt");
     fs::write(&secret, "zqsecret").unwrap();
     let at = secret.display().to_string();
@@ -280,7 +299,7 @@ fn tools_reach_only_the_draft() {
 
 #[test]
 fn a_question_ends_the_round() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.says(&[
         ("reply", json!({"kind": "question", "message": " "})),
         (
@@ -321,7 +340,7 @@ fn every_limit_ends_the_loop() {
         all
     };
     // 检查的次数
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     for n in 1..=9 {
         w.says(&all(&wrong(n)));
     }
@@ -336,7 +355,7 @@ fn every_limit_ends_the_loop() {
     w.no_apps();
 
     // 问题一直一样：先提醒，再结束
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     for _ in 1..=9 {
         w.says(&all(&wrong(1)));
     }
@@ -346,7 +365,7 @@ fn every_limit_ends_the_loop() {
     assert!(w.results().last().unwrap().contains("一模一样"));
 
     // 轮数
-    let w = world(AGENT, |o| o.limits.wish_rounds = 3);
+    let w = world(|o| o.limits.wish_rounds = 3);
     for _ in 1..=9 {
         w.says(&[("read", json!({"file_path": "main.ts"}))]);
     }
@@ -354,8 +373,21 @@ fn every_limit_ends_the_loop() {
     assert!(e.contains("3 轮"), "{e}");
     assert_eq!(w.s.asked().len(), 3);
 
+    // 用工具的次数，几轮加起来
+    let w = world(|o| o.limits.wish_tools = 5);
+    for _ in 1..=9 {
+        w.says(&[
+            ("read", json!({"file_path": "main.ts"})),
+            write("main.ts", "a"),
+        ]);
+    }
+    let done = w.wish(None);
+    let e = done.error.as_ref().unwrap();
+    assert!(e.contains("用了 5 次工具"), "{e}");
+    assert_eq!(w.s.asked().len(), 3);
+
     // 花费：每轮之前查，所以最多超出一轮
-    let w = world(AGENT, |o| o.limits.wish_cost_usd = 0.015);
+    let w = world(|o| o.limits.wish_cost_usd = 0.015);
     for _ in 1..=9 {
         w.says(&[("read", json!({"file_path": "main.ts"}))]);
     }
@@ -364,20 +396,25 @@ fn every_limit_ends_the_loop() {
     assert_eq!(w.s.asked().len(), 2);
 
     // 时间，等模型的时候也算
-    let w = world(AGENT, |o| o.limits.wish_time = Duration::from_millis(700));
+    let w = world(|o| o.limits.wish_time = Duration::from_millis(700));
     w.s.delay.store(400, Ordering::SeqCst);
     for _ in 1..=9 {
         w.says(&[("read", json!({"file_path": "main.ts"}))]);
     }
     let start = std::time::Instant::now();
     let e = w.wish(None).error.unwrap();
-    // 正等着模型时到了，说的是模型没有答完
-    assert!(e.contains("时间上限") || e.contains("没有答完"), "{e}");
+    assert!(e.contains("时间上限"), "{e}");
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(w.s.asked().len() <= 2);
+    // 正等着模型时到了，也说是到了时限
+    let w = world(|o| o.limits.wish_time = Duration::from_millis(700));
+    w.s.delay.store(3000, Ordering::SeqCst);
+    w.says(&[("read", json!({"file_path": "main.ts"}))]);
+    let e = w.wish(None).error.unwrap();
+    assert!(e.contains("时间上限"), "{e}");
 
     // 收回的总量：一个文件不能太长，写得太多就结束
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let long = "a".repeat(1_100_000);
     for _ in 1..=9 {
         w.says(&[write("main.ts", &long)]);
@@ -385,13 +422,13 @@ fn every_limit_ends_the_loop() {
     let e = w.wish(None).error.unwrap();
     assert!(e.contains("对话太长"), "{e}");
     assert_eq!(w.s.asked().len(), 1);
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.says(&[write("main.ts", "a".repeat(2_200_000))]);
     let e = w.wish(None).error.unwrap();
     assert!(e.contains("写得太多"), "{e}");
 
     // 一直对不上
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     for _ in 1..=9 {
         w.says(&[edit("main.ts", "没有", "x"), edit("main.ts", "没有", "y")]);
     }
@@ -401,7 +438,7 @@ fn every_limit_ends_the_loop() {
     assert!(w.results().last().unwrap().contains("改用 write"));
 
     // 中途不再用工具
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.says(&[write("main.ts", "x")]);
     for _ in 1..=9 {
         w.s.says("做好了！");
@@ -414,7 +451,7 @@ fn every_limit_ends_the_loop() {
 
 #[test]
 fn cancelling_stops_the_round_at_once() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let (name, args) = write("main.ts", "x");
     let one = json!({"tool_calls": [{"index": 0, "id": "a",
         "function": {"name": name, "arguments": args.to_string()}}]});
@@ -445,7 +482,7 @@ fn cancelling_stops_the_round_at_once() {
 #[test]
 fn only_the_first_round_falls_back() {
     // 明说不支持
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let no = json!({"error": {"message": "No endpoints found that support tool use"}});
     w.s.raw(404, no.clone());
     w.s.says(&water(GOOD).to_string());
@@ -467,7 +504,7 @@ fn only_the_first_round_falls_back() {
     assert!(!w.s.asked()[3].body["tools"].is_null());
 
     // 只回了文字：已花的算在一起
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.s.says("好的，我来写");
     w.s.says(&water(GOOD).to_string());
     let done = w.wish(None);
@@ -476,14 +513,14 @@ fn only_the_first_round_falls_back() {
 
     // 别的错误不退：不重试，也不再花一遍
     for (status, m) in [(500, "tool server down"), (400, "context too long")] {
-        let w = world(AGENT, |_| {});
+        let w = world(|_| {});
         w.s.raw(status, json!({"error": {"message": m}}));
         w.s.says(&water(GOOD).to_string());
         assert_eq!(w.wish(None).status, WishStatus::Failed, "{m}");
         assert_eq!(w.s.asked().len(), 1, "{m}");
     }
     // 后来才说的也不退
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.says(&[write("main.ts", "x")]);
     w.s.raw(400, no);
     w.s.says(&water(GOOD).to_string());
@@ -494,7 +531,7 @@ fn only_the_first_round_falls_back() {
 /// 说做好了不算：最后一次改动以后检查通过才算。
 #[test]
 fn only_a_check_after_the_last_change_counts() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let mut all = whole(&water(GOOD));
     all.push(check());
     all.push(write("main.ts", "坏了"));
@@ -515,7 +552,7 @@ fn only_a_check_after_the_last_change_counts() {
 /// 检查结果里应用自己写的字关不上标签，也不会太长。
 #[test]
 fn check_results_stay_inside_their_fence() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.says(&[write("main.ts", "x")]);
     w.says(&[("reply", json!({"kind": "impossible", "message": "不行"}))]);
     w.wish(None);
@@ -538,7 +575,7 @@ fn check_results_stay_inside_their_fence() {
 /// 分成几段送来的工具调用拼得回来；里面的密钥抹掉。
 #[test]
 fn streamed_calls_are_put_together() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let call = |v: Value| delta(json!({"tool_calls": [v]}));
     let args = json!({"file_path": "main.ts", "content": format!("甲\n{KEY}")}).to_string();
     let cut = args.char_indices().nth(30).unwrap().0;
@@ -583,7 +620,7 @@ fn streamed_calls_are_put_together() {
 #[test]
 fn cached_input_is_cheaper_only_when_known() {
     let cost = |model: &str| {
-        let w = world(AGENT, |_| {});
+        let w = world(|_| {});
         let s = info(&w.e).services[0].id.clone();
         w.e.run(set_price(&s, model, Some((10.0, 0.0))));
         let c = info(&w.e).configs[0].id.clone();
@@ -605,7 +642,7 @@ fn cached_input_is_cheaper_only_when_known() {
 /// 中途换了模型就停：对话不交给别的模型。
 #[test]
 fn a_changed_model_stops_the_loop() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     w.s.delay.store(300, Ordering::SeqCst);
     w.says(&[write("main.ts", "x")]);
     let id = w.start(None);
@@ -623,13 +660,17 @@ fn a_changed_model_stops_the_loop() {
 
 #[test]
 fn explanations_are_looked_up_when_needed() {
-    let w = world(Way::Agent { guide: true }, |_| {});
+    let w = world(|_| {});
+    w.enabled();
     let look = |names: Value| ("guide", json!({"names": names}));
     w.says(&[look(json!(["读邮件", "应用 待办"])), look(json!(["密码"]))]);
-    let mut all = whole(&water(GOOD));
-    all.push(check());
-    w.says(&all);
-    let done = w.wish(None);
+    let examples = edit(
+        "examples.json",
+        "\"body\": \"该喝水了\"",
+        "\"body\": \"喝\"",
+    );
+    w.says(&[edit("main.ts", "该喝水了", "喝"), examples, check()]);
+    let done = w.wish(Some("drink-water"));
     assert_eq!(done.status, WishStatus::Installed, "{done:?}");
     let r = w.results();
     assert!(r[0].contains("mail.received") && r[0].contains("declare namespace mail"));
@@ -637,8 +678,8 @@ fn explanations_are_looked_up_when_needed() {
     let first = w.sent(0)[0]["content"].as_str().unwrap().to_string();
     assert!(first.contains("- 读邮件：") && !first.contains("declare namespace mail"));
     assert!(first.contains("## 规则"));
-    // 全文的那种
-    let f = world(AGENT, |_| {});
+    // 新做一个应用时给全文
+    let f = world(|_| {});
     f.says(&[("reply", json!({"kind": "impossible", "message": "不行"}))]);
     f.wish(None);
     let full = f.sent(0)[0]["content"].as_str().unwrap().to_string();
@@ -654,7 +695,7 @@ fn explanations_are_looked_up_when_needed() {
 /// 发给模型的完整内容：开着才记，对话不重复存，思考不记。
 #[test]
 fn the_ledger_keeps_each_round_once() {
-    let w = world(AGENT, |_| {});
+    let w = world(|_| {});
     let on = Command::SetRecordInput {
         app: None,
         on: true,
@@ -687,70 +728,330 @@ fn the_ledger_keeps_each_round_once() {
     assert!(!kept());
 }
 
-fn pieces(edits: Value) -> String {
-    json!({"outcome": "app", "message": "改好了", "edits": edits}).to_string()
-}
-
-#[test]
-fn only_pieces_are_handed_back() {
-    let w = world(Way::Pieces, |_| {});
-    // 新应用第一次是整份，没通过才换几段
-    w.s.says(&water("await notify({ title: '喝水', body: '错' });").to_string());
-    let one = json!({"file_path": "main.ts", "old_string": "'错'", "new_string": "'该喝水了'"});
-    w.s.says(&pieces(json!([one])));
-    let done = w.wish(None);
-    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
-    let prompt = |n: usize| w.sent(n)[1]["content"].as_str().unwrap().to_string();
-    assert!(!prompt(0).contains("你上次的输出") && prompt(0).contains("removed_examples"));
-    let second = prompt(1);
-    assert!(second.contains("old_string") && second.contains("body: '错'"));
-    assert!(second.contains("到点提醒") && !second.contains("你上次的输出"));
-    w.e.finish_pending("drink-water");
-
-    // 改现有的：对不上就一处都不换，再说清楚
-    w.s.got.lock().unwrap().clear();
-    let file = |f: &str, old: &str, new: &str| json!({"file_path": f, "old_string": old, "new_string": new});
-    let a = file("main.ts", "该喝水了", "喝一大杯");
-    let b = file(
-        "examples.json",
-        "\"body\": \"该喝水了\"",
-        "\"body\": \"喝一大杯\"",
-    );
-    w.s.says(&pieces(json!([a, file("main.ts", "没有的", "x")])));
-    w.s.says(&pieces(json!([a, b])));
-    let done = w.wish(Some("drink-water"));
-    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
-    let p = done.calls[0].problems.join("\n");
-    assert!(p.contains("第 2 处") && p.contains("0 次"), "{p}");
-    let second = prompt(1);
-    assert!(second.contains("该喝水了") && second.contains("没有换上"));
-    assert_eq!(done.result.unwrap().version, 2);
-
-    // 还是最多 4 次；也能问
-    w.e.run(Command::DiscardPending {
-        app: "drink-water".into(),
-        version: None,
-    });
-    w.s.got.lock().unwrap().clear();
-    for _ in 1..=9 {
-        w.s.says(&pieces(json!([file("main.ts", "没有的", "x")])));
-    }
-    let done = w.wish(Some("drink-water"));
-    assert_eq!((done.status, w.s.asked().len()), (WishStatus::Failed, 4));
-    w.s.answers.lock().unwrap().clear();
-    w.s.says(&json!({"outcome": "question", "message": "多大杯？"}).to_string());
-    assert_eq!(w.wish(Some("drink-water")).status, WishStatus::Question);
-}
-
 /// 用外部命令写的、修一次运行的，一直整份写。
 #[test]
 fn commands_always_rewrite() {
-    let f = Fake::with(|o| {
-        o.check_types = false;
-        o.wish_way = AGENT;
-    });
+    let f = Fake::new(false);
     f.says(1, water(GOOD));
     let w = f.wish("提醒我喝水", None);
     assert_eq!(w.status, WishStatus::Installed, "{w:?}");
     assert!(f.prompt(1).contains("removed_examples"));
+}
+
+/// 停下的许愿留着写到一半的，接着做时从那里改；退出、删了内容就没有了。
+#[test]
+fn an_unfinished_draft_is_carried_on() {
+    let mut w = world(|o| o.limits.wish_rounds = 1);
+    let bad = water("await notify({ title: '喝水', body: '错的' });");
+    let mut all = whole(&bad);
+    all.push(check());
+    w.says(&all);
+    let done = w.wish(None);
+    assert_eq!(done.status, WishStatus::Failed);
+    let kept = done.kept.unwrap();
+    assert!(
+        kept.contains("2 个例子") && kept.contains("没有装上"),
+        "{kept}"
+    );
+    w.no_apps();
+
+    // 用户补充了一句：草稿、上次的问题、两句话都给它；没有改过的也能直接检查
+    w.says(&[edit("main.ts", "错的", "该喝水了"), check()]);
+    let id = done.id;
+    w.e.run(Command::ReplyWish {
+        wish: id,
+        text: "照例子来".into(),
+    });
+    w.e.sys().wait_idle();
+    let sent = w.sent(1)[1]["content"].as_str().unwrap().to_string();
+    for part in ["body: '错的'", "上次检查出的问题", "提醒我喝水", "照例子来"] {
+        assert!(sent.contains(part), "{part}");
+    }
+    let done = w.get(id);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    assert_eq!(done.kept, None);
+    w.e.run(Command::DiscardPending {
+        app: "drink-water".into(),
+        version: None,
+    });
+
+    // 做好了就不留；没有改过的也不留
+    assert_eq!(w.drafts(), 0);
+    w.says(&[("read", json!({"file_path": "main.ts"}))]);
+    assert_eq!(w.wish(None).kept, None);
+    assert_eq!(w.drafts(), 0);
+
+    let stop = |w: &World| {
+        w.says(&[write("main.ts", "a")]);
+        w.wish(None).id
+    };
+    // 退出再打开还在，删除内容就没有了
+    let id = stop(&w);
+    w.e.restart();
+    assert!(w.get(id).kept.is_some());
+    w.e.delete(ContentScope::Wish(id));
+    assert_eq!((w.get(id).kept, w.drafts()), (None, 0));
+
+    // 存着的坏了、太大，当作没有
+    let id = stop(&w);
+    for bad in [
+        json!({"files": ["", "a"]}),
+        json!({"files": ["", "a", ""], "x": 1}),
+        json!({"files": ["", "a".repeat(300 << 10), ""]}),
+    ] {
+        let sql = "UPDATE wish_drafts SET body = ?1";
+        (w.e.sys().core().store)
+            .tx(|tx| tx.execute(sql, [bad.to_string()]))
+            .unwrap();
+        assert_eq!(w.get(id).kept, None);
+    }
+
+    // 只留最近的几份
+    for _ in 0..=crate::bounds::MAX_DRAFTS {
+        stop(&w);
+    }
+    assert_eq!(w.drafts(), crate::bounds::MAX_DRAFTS);
+    assert_eq!(w.get(id).kept, None);
+    // 过了保留时间，和别的内容一起清理
+    w.e.days_pass(31);
+    w.e.sys().core().purge().unwrap();
+    assert_eq!(w.drafts(), 0);
+    // 许愿记录没了，也跟着没了
+    stop(&w);
+    w.e.days_pass(3);
+    let before = w.e.clock.load(Ordering::SeqCst) - 86_400_000;
+    w.e.run(Command::DeleteHistory { before });
+    assert_eq!(w.drafts(), 0);
+}
+
+/// 正在写的时候突然被停掉（没有机会收尾）：打开后说没有做完，从写到一半的接着改，照样重新检查。
+#[test]
+fn a_killed_wish_goes_on_from_its_draft() {
+    let w = world(|_| {});
+    let bad = water("await notify({ title: '喝水', body: '错的' });");
+    w.says_then_holds(&whole(&bad));
+    let id = w.start(None);
+    w.until_asked(2);
+    // 这时数据目录里有什么，被停掉以后就有什么
+    let copy = tempfile::tempdir().unwrap();
+    for f in std::fs::read_dir(&w.e.options.data_dir).unwrap() {
+        let f = f.unwrap();
+        if f.file_type().unwrap().is_file() {
+            std::fs::copy(f.path(), copy.path().join(f.file_name())).unwrap();
+        }
+    }
+    let e = Env::with(|o| {
+        *o = w.e.options.clone();
+        o.data_dir = copy.path().into();
+    });
+    w.e.run(Command::CancelWish { wish: id });
+    w.e.sys().wait_idle();
+    let k = World { s: w.s, e };
+
+    let x = k.get(id);
+    assert_eq!((x.status, x.messages.len()), (WishStatus::Failed, 1));
+    assert!(x.error.unwrap().contains("中途退出"));
+    assert!(x.kept.unwrap().contains("2 个例子"));
+    // 没有改就检查：旧的草稿不会因为存过就当作通过了
+    k.says(&[check()]);
+    k.says(&[edit("main.ts", "错的", "该喝水了"), check()]);
+    k.reply(id);
+    let done = k.get(id);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    let failed = |c: &&crate::wish::WishCall| !c.problems.is_empty();
+    assert_eq!(done.calls.iter().filter(failed).count(), 1);
+    assert_eq!(k.drafts(), 0);
+}
+
+/// 取消以后接着改；中间应用换了版本的不接，也不盖上去。
+#[test]
+fn a_cancelled_change_goes_on_unless_the_app_moved() {
+    let w = world(|_| {});
+    w.enabled();
+    let stop = || {
+        w.says_then_holds(&[edit("main.ts", "该喝水了", "写到一半")]);
+        let n = w.s.asked().len();
+        let id = w.start(Some("drink-water"));
+        w.until_asked(n + 2);
+        w.e.run(Command::CancelWish { wish: id });
+        w.e.sys().wait_idle();
+        let x = w.get(id);
+        assert_eq!(x.status, WishStatus::Cancelled);
+        assert!(x.kept.unwrap().contains("接着改"));
+        id
+    };
+    let (id, old) = (stop(), stop());
+    w.says(&[edit("main.ts", "写到一半", "该喝水了"), check()]);
+    w.reply(id);
+    let sent = w.sent(w.s.asked().len() - 1)[1]["content"].to_string();
+    assert!(sent.contains("写到一半"), "{sent}");
+    let done = w.get(id);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+
+    // 另一次的草稿是照原来的版本改的
+    let x = w.get(old);
+    assert!(x.stuck.unwrap().contains("换了版本"));
+    assert!(x.kept.unwrap().contains("不会盖到现在的版本上"));
+    let n = w.s.asked().len();
+    w.e.fail(Command::ReplyWish {
+        wish: old,
+        text: String::new(),
+    });
+    assert_eq!(w.s.asked().len(), n);
+}
+
+/// 花到上限就停；只有点了才再给一份，点几次都只加一份。
+#[test]
+fn more_money_only_when_tapped_and_once() {
+    let mut w = world(|o| o.limits.wish_cost_usd = 0.015);
+    let look = || w.says(&[write("main.ts", "a")]);
+    (0..9).for_each(|_| look());
+    let id = w.wish(None).id;
+    let asked = |w: &World| w.s.asked().len();
+    let x = w.get(id);
+    let over = x.over.unwrap();
+    assert_eq!((asked(&w), over.times, over.add), (2, 0, 0.015));
+    assert!((over.spent - 0.02).abs() < 1e-9 && x.kept.is_some());
+
+    // 不点：再说、重开都不会再花
+    let e = w.e.fail(Command::ReplyWish {
+        wish: id,
+        text: "接着做".into(),
+    });
+    assert_eq!(e.code, CommandErrorCode::NotReady);
+    w.e.restart();
+    assert_eq!(asked(&w), 2);
+
+    // 两个页面同时点：只有一个算数
+    let more = |times| Command::MoreForWish {
+        wish: id,
+        times,
+        text: String::new(),
+    };
+    let ok = std::thread::scope(|t| {
+        let all = [0, 1].map(|_| t.spawn(|| w.e.sys().execute(more(0)).is_ok()));
+        all.map(|x| x.join().unwrap())
+    });
+    assert_eq!(ok.iter().filter(|x| **x).count(), 1);
+    w.e.sys().wait_idle();
+    // 从花了的 0.02 算起再给 0.015，又两轮
+    let over = w.get(id).over.unwrap();
+    assert_eq!((asked(&w), over.times), (4, 1));
+    // 停下以后，旧页面再点一次也不加
+    assert_eq!(w.e.fail(more(0)).code, CommandErrorCode::Stale);
+    w.e.sys().wait_idle();
+    assert_eq!(asked(&w), 4);
+    let records = || {
+        let sql = "SELECT COUNT(*), SUM(json_extract(body, '$.added')) FROM records
+             WHERE type = 'wish' AND json_extract(body, '$.step') = 'more'";
+        (w.e.sys().core().store)
+            .tx(|tx| tx.query_row(sql, [], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))))
+            .unwrap()
+    };
+    assert_eq!(records(), (1, 0.015));
+    // 按新的看，再点就再加一份
+    w.e.run(more(1));
+    w.e.sys().wait_idle();
+    assert_eq!((asked(&w), records().0), (6, 2));
+
+    // 没有花到上限的不能加
+    let w = world(|o| o.limits.wish_rounds = 1);
+    w.says(&[write("main.ts", "a")]);
+    let id = w.wish(None).id;
+    let c = Command::MoreForWish {
+        wish: id,
+        times: 0,
+        text: String::new(),
+    };
+    assert_eq!(w.e.fail(c).code, CommandErrorCode::Stale);
+}
+
+/// 看得到现在做到哪一步，代码边写边看，改了一处就看得到。
+#[test]
+fn progress_follows_the_draft() {
+    let w = world(|_| {});
+    let at = |id: i64, kind: StepKind, seen: Option<CodeSeen>| {
+        for _ in 0..5000 {
+            let c = Command::WishProgress {
+                wish: id,
+                thinking: false,
+                code: seen.clone(),
+            };
+            if let Response::WishProgress(Some(p)) = w.e.run(c)
+                && p.steps.last().is_some_and(|s| s.kind == kind)
+            {
+                return *p;
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        panic!("没有到 {kind:?}")
+    };
+    let call = |i: usize, name: &str, args: &str| {
+        delta(json!({"tool_calls": [{"index": i, "id": format!("c{i}"),
+            "function": {"name": name, "arguments": args}}]}))
+    };
+    let more = |i: usize, args: &str| {
+        delta(json!({"tool_calls": [{"index": i, "function": {"arguments": args}}]}))
+    };
+    let app = water("await notify({ title: '喝水', body: '错的' });");
+    let all = whole(&app);
+    let source = app["source"].as_str().unwrap();
+    let args = |i: usize| all[i].1.to_string();
+    let main = args(1);
+    let cut = main.find("notify").unwrap();
+    let hold = || Part::Wait(700);
+    let mut parts = vec![
+        delta(json!({"reasoning_content": "想"})),
+        hold(),
+        call(0, "write", &args(0)),
+        hold(),
+        call(1, "write", &main[..cut]),
+        hold(),
+        more(1, &main[cut..]),
+        call(2, "write", &args(2)),
+        hold(),
+        call(3, "check", &check().1.to_string()),
+    ];
+    parts.extend(finish("tool_calls", 0.01));
+    w.s.streams(parts);
+    let one = edit("main.ts", "错的", "还是错");
+    let two = edit("main.ts", "还是错", "该喝水了");
+    let mut parts = vec![call(0, "edit", &one.1.to_string())];
+    parts.extend(finish("tool_calls", 0.01));
+    w.s.streams(parts);
+    let mut parts = vec![call(0, "edit", &two.1.to_string()), hold()];
+    parts.push(call(1, "check", &check().1.to_string()));
+    parts.extend(finish("tool_calls", 0.01));
+    w.s.streams(parts);
+
+    let id = w.start(None);
+    let look = Some(CodeSeen {
+        changes: true,
+        ..Default::default()
+    });
+    at(id, StepKind::Thinking, None);
+    let p = at(id, StepKind::Manifest, look.clone());
+    assert_eq!(p.code.unwrap().text, "", "还没有写到代码");
+    let c = at(id, StepKind::Code, look.clone()).code.unwrap();
+    assert!(
+        source.starts_with(&c.text) && !c.text.is_empty() && !c.whole,
+        "{c:?}"
+    );
+    // 接着看，前面的不用重来
+    let seen = Some(CodeSeen {
+        mark: c.mark.clone(),
+        from: c.next,
+        changes: true,
+    });
+    let rest = at(id, StepKind::Examples, seen).code.unwrap();
+    assert_eq!((&rest.mark, rest.from, rest.whole), (&c.mark, c.next, true));
+    assert_eq!(c.text + &rest.text, source);
+
+    // 第二遍：两轮各改一处，接着数；和上一次没通过的比
+    let p = at(id, StepKind::Edit, look);
+    assert_eq!((p.before.len(), p.before[0].problems > 0), (1, true));
+    assert_eq!(p.message, None);
+    w.e.sys().wait_idle();
+    let done = w.get(id);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
 }

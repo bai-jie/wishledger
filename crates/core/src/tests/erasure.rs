@@ -750,6 +750,7 @@ impl World {
             panic!()
         };
         e.run(Command::AcceptWishNotice { to: n.to });
+        e.sys().core().pretend_no_tools();
         f.says(&json!({"outcome": "question", "message": mark("wish-question")}).to_string());
         f.says(&json!({"outcome": "impossible", "message": mark("wish-impossible")}).to_string());
         let text = mark("wish-text") + &big("wish-text-big");
@@ -781,6 +782,12 @@ impl World {
             "INSERT INTO wish_waiting(id, talk, wish, time, text) VALUES(-1, ?1, ?1, 0, ?2)";
         store
             .tx(|tx| tx.execute(waiting, rusqlite::params![w.id, mark("wish-waiting")]))
+            .unwrap();
+        // 写到一半的草稿
+        let body = json!({"files": [mark("wish-draft"), big("wish-draft-big"), ""]});
+        let draft = "INSERT INTO wish_drafts(wish, time, body) VALUES(?1, ?2, ?3)";
+        store
+            .tx(|tx| tx.execute(draft, rusqlite::params![w.id, T0, body.to_string()]))
             .unwrap();
     }
 

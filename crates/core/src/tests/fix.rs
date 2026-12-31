@@ -1273,6 +1273,7 @@ fn many_fixes_in_a_row_are_pointed_out() {
     let c = w.check(run);
     assert!(c.reminder.unwrap().contains("5 次") && c.blocked.is_none());
     w.f.says(&fixed().to_string());
+    w.e.sys().core().pretend_no_tools();
     w.e.run(Command::Wish {
         text: "两种写法都要认".into(),
         app: Some("price".into()),
@@ -1319,6 +1320,7 @@ fn settings_that_do_not_fit_go_back_to_the_model() {
         let done = if fix {
             w.fix(run, "", &["error"])
         } else {
+            w.e.sys().core().pretend_no_tools();
             let c = Command::Wish {
                 text: "不要报错".into(),
                 app: Some("two".into()),

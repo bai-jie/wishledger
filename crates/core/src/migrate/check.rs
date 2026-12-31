@@ -195,6 +195,7 @@ impl Before {
         each::<Package>(tx, "versions", "package")?;
         each::<Plan>(tx, "plans", "body")?;
         each::<wish::Wish>(tx, "wishes", "body")?;
+        each::<wish::draft::Draft>(tx, "wish_drafts", "body")?;
         each::<Explanation>(tx, "explanations", "body")?;
         each::<looks::Saved>(tx, "looks", "body")?;
         each::<looks::AppLook>(tx, "app_looks", "body")?;

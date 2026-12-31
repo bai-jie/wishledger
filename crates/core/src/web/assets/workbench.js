@@ -15,7 +15,7 @@ import { icon, tile } from "/icons.js";
 import { codeNow, follow, wishNow } from "/progress.js";
 import { glide, pull, small } from "/touch.js";
 import { still } from "/view.js";
-import { agree } from "/wish.js";
+import { agree, giveMore, spent } from "/wish.js";
 import { permission, tag, time, total } from "/words.js";
 
 const ended = { question: ["等你回答", "warn"], impossible: ["做不到", "bad"], failed: ["没有成功", "bad"], cancelled: ["你取消了", "off"] };
@@ -169,9 +169,12 @@ export async function show(root, { id, query }) {
       said?.by === "llm" && h("div", { class: "bench-said" }, h("small", {}, "模型说"), inlineOrBlock(said.text)),
       w.error && inlineOrBlock(w.error),
       w.stuck && h("p", { class: "hint" }, u(w.stuck)),
-      w.status !== "question" && !w.stuck && !w.erased && !w.uninstalled && h("div", { class: "buttons" }, action("再试一次", async () => {
+      w.kept && h("p", { class: "hint" }, `${w.kept}。`),
+      spent(w),
+      w.status !== "question" && !w.stuck && !w.erased && !w.uninstalled && h("div", { class: "buttons" }, action(w.over ? giveMore(w.over) : "再试一次", async () => {
         if (!(await agree())) return;
-        await run("reply_wish", { wish: w.id, text: "" });
+        if (w.over) await run("more_for_wish", { wish: w.id, times: w.over.times, text: "" });
+        else await run("reply_wish", { wish: w.id, text: "" });
         await draw(true);
       })));
   }
@@ -255,9 +258,9 @@ export async function show(root, { id, query }) {
   /** 输入框。同一个节点一直用着，写到一半的不会丢。 */
   function talking() {
     const w = last();
-    const reply = ["question", "failed", "impossible", "cancelled"].includes(w.status) && !w.stuck && !w.erased;
+    const reply = ["question", "failed", "impossible", "cancelled"].includes(w.status) && !w.stuck && !w.over && !w.erased;
     if (w.uninstalled || !reply && !busy() && !talk.app) {
-      return fill(form, h("p", { class: "hint" }, w.uninstalled ? "这个应用已经卸载，接不下去了。" : "接不下去了。", h("a", { href: "#/wish" }, "重新许愿")));
+      return fill(form, h("p", { class: "hint" }, w.uninstalled ? "这个应用已经卸载，接不下去了。" : w.over ? "点上面的按钮接着做，或者" : "接不下去了。", h("a", { href: "#/wish" }, "重新许愿")));
     }
     say.placeholder = busy() ? "想到什么先说，写完接着做" : w.status === "question" ? "你的回答" : "还想改什么";
     if (form.contains(say)) return;
@@ -266,7 +269,7 @@ export async function show(root, { id, query }) {
       if (!(await agree())) return;
       // 等的时候可能变了：按现在的来
       const now = last();
-      const answer = ["question", "failed", "impossible", "cancelled"].includes(now.status) && !now.stuck && !now.erased;
+      const answer = ["question", "failed", "impossible", "cancelled"].includes(now.status) && !now.stuck && !now.over && !now.erased;
       const clear = handIn(say);
       await run(answer ? "reply_wish" : "say_next", { wish: now.id, text: say.value });
       clear();

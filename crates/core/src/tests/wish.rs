@@ -222,7 +222,10 @@ fn attempts_and_cost_are_limited() {
     assert_eq!(f.calls(), 7);
     // 花到上限之后，再说什么都不会再发出去：直接说明，不装作在做
     let e = refused(&f, w.id);
-    assert!(e.contains("0.65 美元") && e.contains("重新许愿"), "{e}");
+    assert!(
+        e.contains("再给 0.65 美元") && e.contains("重新许愿"),
+        "{e}"
+    );
     assert_eq!(f.calls(), 7);
 }
 
@@ -233,7 +236,8 @@ fn refused(f: &Fake, wish: i64) -> String {
         text: "接着做".into(),
     });
     assert_eq!(e.code, CommandErrorCode::NotReady);
-    assert_eq!(f.get(wish).stuck.as_ref(), Some(&e.message));
+    let w = f.get(wish);
+    assert!(w.stuck.is_none() && w.over.is_some(), "{w:?}");
     e.message
 }
 

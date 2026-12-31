@@ -1,28 +1,30 @@
-//! 草稿：许愿时模型正在改的清单、代码和例子，只在内存里，这次许愿结束就丢掉。
+//! 草稿：许愿时模型正在改的清单、代码和例子，每次改动后存进账本的
+//! `wish_drafts` 表，中途被停掉也还在；做好了、内容删了、应用卸载了、许愿记录没了就一起删。
 //! 只有三个固定的名字，不是真的文件。换一段时原文要恰好出现一次，系统不猜最像的地方。
 
-use serde::Deserialize;
-use serde_json::{Value, json};
+use rusqlite::{OptionalExtension, Transaction, params};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::prompt::{Outcome, Output};
 use crate::{
-    bounds::{MAX_DEPTH, check_text},
+    bounds::{MAX_DEPTH, MAX_DRAFT_FILE as MAX_FILE, MAX_DRAFTS, check_text},
     capability::to_value,
+    ledger::DbResult,
     manifest::Package,
 };
 
-pub(super) const MANIFEST: &str = "manifest.json";
-pub(super) const SOURCE: &str = "main.ts";
-pub(super) const EXAMPLES: &str = "examples.json";
+pub(crate) const MANIFEST: &str = "manifest.json";
+pub(crate) const SOURCE: &str = "main.ts";
+pub(crate) const EXAMPLES: &str = "examples.json";
 pub(super) const FILES: [&str; 3] = [MANIFEST, SOURCE, EXAMPLES];
 
-/// 草稿里的一个文件最多多少字节；应用包的检查另有更严的。
-const MAX_FILE: usize = 256 << 10;
 /// 出现了很多次时，数到这里为止。
 const MANY: usize = 100;
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(super) struct Draft {
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Draft {
     /// 和 `FILES` 一一对应
     files: [String; 3],
 }
@@ -43,6 +45,61 @@ fn pretty(v: &Value) -> String {
     serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
+/// 存下来，盖掉这次许愿上一份。许愿记录没了、内容删了、应用卸载了的不存。
+pub(super) fn save(tx: &Transaction, wish: i64, d: &Draft, steady: i64) -> DbResult<()> {
+    let body = to_value(d).to_string();
+    tx.execute(
+        "INSERT OR REPLACE INTO wish_drafts(wish, time, body) VALUES(?1, ?2, ?3)",
+        params![wish, steady, body],
+    )?;
+    forget_gone(tx)?;
+    // 很久以前停下的不留；正在写的不算旧
+    tx.execute(
+        "DELETE FROM wish_drafts WHERE wish <> ?1 AND wish NOT IN (
+           SELECT wish FROM wish_drafts ORDER BY wish = ?1 DESC, time DESC, wish DESC LIMIT ?2)
+         AND NOT EXISTS(SELECT 1 FROM wishes
+           WHERE id = wish AND json_extract(body, '$.status') = 'working')",
+        params![wish, MAX_DRAFTS as i64],
+    )?;
+    Ok(())
+}
+
+/// 存着的不可信：太大、读不出来的当作没有。里面不管写了什么，仍要从头检查。
+pub(super) fn load(tx: &Transaction, wish: i64) -> DbResult<Option<Draft>> {
+    let body: Option<String> = tx
+        .query_row(
+            "SELECT body FROM wish_drafts WHERE wish = ?1",
+            [wish],
+            |r| r.get(0),
+        )
+        .optional()?;
+    Ok(body
+        .and_then(|b| serde_json::from_str(&b).ok())
+        .filter(|d: &Draft| d.files.iter().all(|f| f.len() <= MAX_FILE)))
+}
+
+pub(super) fn remove(tx: &Transaction, wish: i64) -> DbResult<()> {
+    tx.execute("DELETE FROM wish_drafts WHERE wish = ?1", [wish])?;
+    Ok(())
+}
+
+/// 许愿记录没了、内容删了、应用卸载了的，草稿也不要。在改 `wishes` 的同一个事务里调用。
+pub(crate) fn forget_gone(tx: &Transaction) -> DbResult<()> {
+    tx.execute(
+        "DELETE FROM wish_drafts WHERE NOT EXISTS(SELECT 1 FROM wishes
+           WHERE id = wish AND NOT json_extract(wishes.body, '$.erased')
+             AND json_extract(wishes.body, '$.uninstalled') IS NULL)",
+        [],
+    )?;
+    Ok(())
+}
+
+/// 内容过了保留时间：写到一半的也是内容。
+pub(crate) fn forget_before(tx: &Transaction, steady: i64) -> DbResult<()> {
+    tx.execute("DELETE FROM wish_drafts WHERE time < ?1", [steady])?;
+    Ok(())
+}
+
 impl Draft {
     pub fn of(p: &Package) -> Self {
         let mut m = to_value(&p.manifest);
@@ -54,15 +111,6 @@ impl Draft {
                 p.sources.values().next().cloned().unwrap_or_default(),
                 pretty(&to_value(&p.examples)),
             ],
-        }
-    }
-
-    /// 整份写的一次回答，以后接着换。
-    pub fn of_output(o: &Output) -> Self {
-        let mut m = o.manifest.clone();
-        m.as_object_mut().map(|m| m.shift_remove("version"));
-        Self {
-            files: [pretty(&m), o.source.clone(), pretty(&json!(o.examples))],
         }
     }
 
@@ -111,6 +159,24 @@ impl Draft {
         }
         text.replace_range(at..at + old.len(), new);
         Ok(())
+    }
+
+    pub fn source(&self) -> &str {
+        &self.files[1]
+    }
+
+    /// 写了多少，说给用户听。
+    pub fn spoken(&self) -> String {
+        let lines = self.source().lines().count();
+        let examples = match serde_json::from_str(&self.files[2]) {
+            Ok(Value::Array(all)) if !all.is_empty() => format!("、{} 个例子", all.len()),
+            _ => String::new(),
+        };
+        let what = match (lines, examples.as_str()) {
+            (0, "") => "清单".into(),
+            _ => format!("代码 {lines} 行{examples}"),
+        };
+        format!("写到一半的还留着：{what}。没有装上，再试就从这里接着改")
     }
 
     /// 清单、例子现在读不出来的原因；能读就为空。
@@ -183,80 +249,6 @@ fn times(text: &str, what: &str) -> (Option<usize>, usize) {
         from = text[next..].find(what).map(|i| next + i);
     }
     (first, n)
-}
-
-/// 只交回要换的几段时，模型的一次回答。
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Pieces {
-    outcome: Outcome,
-    message: String,
-    #[serde(default)]
-    edits: Vec<Piece>,
-}
-
-/// 换一段（`old_string`、`new_string`），或写整个文件（`content`）。
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Piece {
-    file_path: String,
-    #[serde(default)]
-    old_string: Option<String>,
-    #[serde(default)]
-    new_string: Option<String>,
-    #[serde(default)]
-    content: Option<String>,
-}
-
-impl Pieces {
-    /// 按先后换。有一处换不成，就一处都不换。第二项是一共几处、几处没有换成。
-    pub fn apply(
-        self,
-        draft: &mut Draft,
-        base: Option<&Package>,
-    ) -> (Result<Output, Vec<String>>, (usize, usize)) {
-        let Self {
-            outcome,
-            message,
-            edits,
-        } = self;
-        let all = edits.len();
-        if outcome != Outcome::App {
-            let said = Output {
-                outcome,
-                message,
-                manifest: Value::Null,
-                source: String::new(),
-                examples: vec![],
-                removed_examples: vec![],
-                no_example_reason: None,
-                model: None,
-            };
-            return (Ok(said), (all, 0));
-        }
-        if edits.is_empty() {
-            return (Err(vec!["edits 是空的，什么也没有改".into()]), (0, 0));
-        }
-        let mut new = draft.clone();
-        let mut problems = vec![];
-        for (i, e) in edits.into_iter().enumerate() {
-            let r = match (e.old_string, e.new_string, e.content) {
-                (Some(old), Some(text), None) => new.edit(&e.file_path, &old, &text),
-                (None, None, Some(text)) => new.write(&e.file_path, text),
-                _ => Err("写 old_string 和 new_string，或只写 content".into()),
-            };
-            if let Err(why) = r {
-                problems.push(format!("edits 的第 {} 处：{why}", i + 1));
-            }
-        }
-        if !problems.is_empty() {
-            let missed = problems.len();
-            problems.push("这次的几处都没有换，草稿还是原来那样".into());
-            return (Err(problems), (all, missed));
-        }
-        *draft = new;
-        (draft.output(base, message), (all, 0))
-    }
 }
 
 #[cfg(test)]
@@ -335,32 +327,5 @@ mod tests {
         // 太深的不会先变成对象
         d.write(EXAMPLES, "[".repeat(5000)).unwrap();
         assert!(d.unreadable(EXAMPLES).unwrap().contains("嵌套"));
-    }
-
-    #[test]
-    fn pieces_are_all_or_nothing() {
-        let pieces = |edits: Value| -> Pieces {
-            serde_json::from_value(json!({"outcome": "app", "message": "改了", "edits": edits}))
-                .unwrap()
-        };
-        let mut d = draft("a b");
-        d.write(MANIFEST, "{}".into()).unwrap();
-        d.write(EXAMPLES, "[]".into()).unwrap();
-        let before = d.clone();
-        let one = json!({"file_path": SOURCE, "old_string": "a", "new_string": "c"});
-        let (r, n) = pieces(json!([one, one])).apply(&mut d, None);
-        assert!(r.unwrap_err()[0].contains("第 2 处"));
-        assert_eq!((n, &d), ((2, 1), &before));
-        // 后面的照着前面换过的
-        let two = json!({"file_path": SOURCE, "old_string": "c b", "new_string": "d"});
-        let (r, n) = pieces(json!([one, two])).apply(&mut d, None);
-        assert_eq!((r.unwrap().source.as_str(), n), ("d", (2, 0)));
-        let both =
-            json!({"file_path": SOURCE, "old_string": "d", "new_string": "e", "content": "f"});
-        assert!(pieces(json!([both])).apply(&mut d, None).0.is_err());
-        assert!(pieces(json!([])).apply(&mut d, None).0.is_err());
-        let whole = json!({"file_path": SOURCE, "content": "f"});
-        assert!(pieces(json!([whole])).apply(&mut d, None).0.is_ok());
-        assert_eq!(d.read(SOURCE).unwrap(), "f");
     }
 }

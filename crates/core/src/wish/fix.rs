@@ -895,7 +895,7 @@ impl Core {
             true => DEFAULT_TEXT,
             false => text,
         };
-        self.go_on(&mut running, w, text.into())
+        self.go_on(&mut running, w, text.into(), None)
     }
 
     /// 每次发之前从账本现取，和用户看过的比对。`chosen`：这一次就发给它。

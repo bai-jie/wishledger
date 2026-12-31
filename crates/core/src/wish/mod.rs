@@ -5,7 +5,7 @@
 //! 在后台线程里进行，状态存在 `wishes` 表，每一步记进账本（记录类型 `wish`）。
 
 mod agent;
-mod draft;
+pub(crate) mod draft;
 pub mod fix;
 mod guide;
 pub(crate) mod prompt;
@@ -46,7 +46,6 @@ use crate::{
     text::clip,
 };
 
-use draft::{Draft, Pieces};
 use fix::{FixResult, WishFix};
 use prompt::{Feedback, Outcome, Output};
 
@@ -62,36 +61,6 @@ const MAX_FEEDBACK: usize = 20_000;
 /// 交还给模型的它自己的输出最多多少字；提示词一共最多多少字节。
 const MAX_RETURNED: usize = 150_000;
 const MAX_PROMPT: usize = 600_000;
-
-/// 模型怎样写和改，见 `docs/wish-flow.md`。平常只用 `Rewrite`，另两种还在试，只有测试和
-/// 调试版的环境变量能选。修一次运行、用外部命令写的，一直是 `Rewrite`。
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Way {
-    /// 每次交回整份
-    #[default]
-    Rewrite,
-    /// 只交回要换的几段；新应用第一次还是整份
-    Pieces,
-    /// 小的循环，用几个工具改草稿。`guide`：说明书先给目录，用到再查
-    Agent { guide: bool },
-}
-
-impl Way {
-    /// 试验用的。发布的程序里没有。
-    #[cfg(any(test, debug_assertions))]
-    pub fn chosen() -> Self {
-        match std::env::var("WISHLEDGER_TEST_WISH").as_deref() {
-            Ok("pieces") => Self::Pieces,
-            Ok("agent") => Self::Agent { guide: false },
-            Ok("guide") => Self::Agent { guide: true },
-            _ => Self::Rewrite,
-        }
-    }
-    #[cfg(not(any(test, debug_assertions)))]
-    pub fn chosen() -> Self {
-        Self::Rewrite
-    }
-}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -199,6 +168,23 @@ pub struct Wish {
     /// 不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stuck: Option<String>,
+    /// 停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<String>,
+    /// 花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub over: Option<WishOver>,
+}
+
+/// 一次许愿花到了上限。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct WishOver {
+    /// 已经花了多少，美元
+    pub spent: f64,
+    /// 再给一份是多少，美元
+    pub add: f64,
+    /// 已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加
+    pub times: u32,
 }
 
 impl Wish {
@@ -391,8 +377,17 @@ impl Core {
         let mut w = self
             .find_wish(id)?
             .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))?;
-        w.stuck = self.stuck(&w);
+        self.look_again(&mut w);
         Ok(w)
+    }
+
+    /// 填上不存、每次现算的：接不接得下去、花到上限没有、草稿还在不在。
+    fn look_again(&self, w: &mut Wish) {
+        w.stuck = self.stuck(w);
+        w.kept = self.kept(w);
+        let stopped = !matches!(w.status, WishStatus::Working | WishStatus::Installed);
+        let open = stopped && !w.erased && !w.uninstalled && w.stuck.is_none();
+        w.over = open.then(|| self.over(w)).flatten();
     }
 
     /// 停下来的许愿为什么接不下去：发给模型也用不上，先说清楚，不白花钱。
@@ -401,30 +396,58 @@ impl Core {
         if done || w.erased || w.uninstalled {
             return None;
         }
-        self.used_up(w).or_else(|| self.same_base(w).err())
+        self.ended(w).or_else(|| self.same_base(w).err())
     }
 
-    /// 用户再说一句也不会再发给模型了：说得太多，或花得太多。
-    fn used_up(&self, w: &Wish) -> Option<String> {
+    /// 再给钱也不接着做了：说得太多，或为一次运行写得太多。
+    fn ended(&self, w: &Wish) -> Option<String> {
         let said = w.messages.iter().filter(|m| m.by == Speaker::User).count();
         if said >= MAX_MESSAGES {
             return Some("这次许愿说得太多了，请重新许愿".into());
         }
-        self.spent_out(w)
+        w.too_many()
     }
 
-    /// 花费到了一次许愿的上限，或为一次运行写得太多。
-    fn spent_out(&self, w: &Wish) -> Option<String> {
+    /// 用户只是再说一句，也不会再发给模型了。
+    fn used_up(&self, w: &Wish) -> Option<String> {
+        self.ended(w).or_else(|| self.spent_out(w))
+    }
+
+    /// 给过几份，和现在的上限（美元）。没有给过就是平常的上限。
+    fn budget(&self, wish: i64) -> (u32, f64) {
+        let usual = self.limits().wish_cost_usd;
+        let given = self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT times, most FROM wish_more WHERE wish = ?1",
+                [wish],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+        });
+        // 读不出来就当没有给过，不多花
+        given.ok().flatten().unwrap_or((0, usual))
+    }
+
+    fn over(&self, w: &Wish) -> Option<WishOver> {
         // 别的单位没法和美元比：靠次数，和模型服务自己的上限
         let spent = (w.costs.iter().find(|c| c.unit == USD)).map_or(0.0, |c| c.amount);
-        let most = self.limits().wish_cost_usd;
-        if spent >= most {
-            return Some(format!(
-                "这次许愿已经花了约 {spent:.2} 美元，到了一次许愿的上限（{most} 美元）。\
-                 还想要的话，请重新许愿"
-            ));
+        let add = self.limits().wish_cost_usd;
+        if spent < add {
+            return None;
         }
-        w.too_many()
+        let (times, most) = self.budget(w.id);
+        (spent >= most).then_some(WishOver { spent, add, times })
+    }
+
+    /// 花费到了这次许愿的上限，或为一次运行写得太多。
+    fn spent_out(&self, w: &Wish) -> Option<String> {
+        match self.over(w) {
+            Some(o) => Some(format!(
+                "这次许愿已经花了约 {:.2} 美元，到了上限。再给 {} 美元才能接着做，也可以重新许愿",
+                o.spent, o.add
+            )),
+            None => w.too_many(),
+        }
     }
 
     pub(crate) fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
@@ -443,7 +466,7 @@ impl Core {
                 .collect()
         })?;
         for w in &mut all {
-            w.stuck = self.stuck(w);
+            self.look_again(w);
         }
         Ok(all)
     }
@@ -463,10 +486,22 @@ impl Core {
     }
 
     fn save_wish(&self, w: &mut Wish) -> DbResult<()> {
+        self.save_wish_and(w, |_, _| Ok(()))
+    }
+
+    /// `also` 在同一个事务里做；给它的是现在的时间。
+    fn save_wish_and(
+        &self,
+        w: &mut Wish,
+        also: impl Fn(&Transaction, i64) -> DbResult<()>,
+    ) -> DbResult<()> {
         self.progress.wish(w);
         w.updated = self.now();
-        w.stuck = None;
-        self.store.tx(|tx| put(tx, w))
+        (w.stuck, w.kept, w.over) = (None, None, None);
+        self.store.tx(|tx| {
+            also(tx, w.updated)?;
+            put(tx, w)
+        })
     }
 
     fn record_wish(&self, id: i64, step: &str, body: Value) -> DbResult<()> {
@@ -487,7 +522,7 @@ impl Core {
         if text.trim().is_empty() {
             return Err(invalid("要写明想要什么"));
         }
-        self.go_on(&mut running, w, text)
+        self.go_on(&mut running, w, text, None)
     }
 
     fn new_wish(&self, id: i64, base: Option<WishBase>) -> Wish {
@@ -508,10 +543,21 @@ impl Core {
             erased: false,
             uninstalled: false,
             stuck: None,
+            kept: None,
+            over: None,
         }
     }
 
     pub fn reply_wish(&self, id: i64, text: String) -> CommandResult<Wish> {
+        self.carry_on(id, text, None)
+    }
+
+    /// 用户点了“再给 1 美元，接着做”。`times`：他看到的已经给过几份，一样才加，点几次都只加一份。
+    pub fn more_for_wish(&self, id: i64, times: u32, text: String) -> CommandResult<Wish> {
+        self.carry_on(id, text, Some(times))
+    }
+
+    fn carry_on(&self, id: i64, text: String, more: Option<u32>) -> CommandResult<Wish> {
         // 拿着锁，两个答复不会都算数
         let mut running = self.wishes.0.lock().unwrap();
         let w = self.wish(id)?;
@@ -537,15 +583,28 @@ impl Core {
         if let Some(why) = w.stuck {
             return Err(not_ready(why));
         }
-        self.go_on(&mut running, w, text)
+        match (&w.over, more) {
+            (None, None) => {}
+            (Some(o), Some(times)) if o.times == times => {}
+            (Some(_), None) => return Err(not_ready(self.spent_out(&w).unwrap_or_default())),
+            (_, Some(_)) => {
+                return Err(error(
+                    CommandErrorCode::Stale,
+                    "没有再加：别处已经加过，或还没有花到上限。请重新看一遍",
+                ));
+            }
+        }
+        let more = more.and(w.over.clone());
+        self.go_on(&mut running, w, text, more)
     }
 
-    /// 加上用户说的话，在后台开始。
+    /// 加上用户说的话，在后台开始。`more`：用户刚点了再给一份；开始不了就不加。
     fn go_on(
         &self,
         running: &mut HashMap<i64, Arc<AtomicU8>>,
         mut w: Wish,
         text: String,
+        more: Option<WishOver>,
     ) -> CommandResult<Wish> {
         if text.chars().count() > MAX_TEXT {
             return Err(invalid(format!("太长了，最多 {MAX_TEXT} 个字")));
@@ -578,7 +637,19 @@ impl Core {
         w.status = WishStatus::Working;
         w.stage = Some(WishStage::Writing);
         w.error = None;
-        self.save_wish(&mut w)?;
+        let id = w.id;
+        // 加了多少、账本里的一条、开始做，一起存：不会只加了没有开始，也不会加两次
+        self.save_wish_and(&mut w, |tx, now| {
+            let Some(o) = &more else { return Ok(()) };
+            // 从现在花了的算起，最后一轮超出的不占这一份
+            let most = o.spent + o.add;
+            tx.execute(
+                "INSERT OR REPLACE INTO wish_more(wish, times, most) VALUES(?1, ?2, ?3)",
+                params![id, o.times + 1, most],
+            )?;
+            let body = json!({"added": o.add, "spent": o.spent, "most": most});
+            append(tx, now, record(id, "more", body)).map(|_| ())
+        })?;
         let flag = Arc::new(AtomicU8::new(RUNNING));
         running.insert(w.id, flag.clone());
         let started = w.clone();
@@ -686,7 +757,7 @@ impl Core {
         for mut w in open {
             w.status = WishStatus::Failed;
             w.stage = None;
-            w.error = Some("系统中途退出，没有做完".into());
+            w.error = Some("系统中途退出，没有做完。你说的话都在，可以再试一次".into());
             self.record_wish(w.id, "end", json!({"status": w.status, "error": w.error}))?;
             self.save_wish(&mut w)?;
         }
@@ -736,6 +807,7 @@ impl Core {
             for (step, body) in [("installed", installed), ("end", end)] {
                 append(tx, done.updated, record(done.id, step, body))?;
             }
+            draft::remove(tx, done.id)?;
             put(tx, &done)
         })
         .map_err(|e| e.message)?;
@@ -768,17 +840,13 @@ impl Core {
         };
         let limits = self.limits();
         let mut feedback: Option<Feedback> = None;
-        let mut way = self.way(w).map_err(db)?;
-        if let Way::Agent { guide } = way {
-            if let Some(ended) = self.write_by_agent(w, base.as_ref(), guide, &stopped)? {
-                return Ok(ended);
-            }
-            // 它用不了工具，改为整份写；已经花的算在一起
-            way = Way::Rewrite;
+        if self.by_tools(w).map_err(db)?
+            && let Some(ended) = self.write_by_agent(w, base.as_ref(), &stopped)?
+        {
+            return Ok(ended);
         }
-        let pieces = way == Way::Pieces;
-        // 只交回几段时，那几段换在它上面
-        let mut draft = base.as_ref().filter(|_| pieces).map(Draft::of);
+        // 整份写的退路。只有三种情况：修一次运行，用外部命令写，或模型用不了工具
+        // （刚看出来的，已经花的算在一起）
         for n in 1..=limits.wish_calls {
             // 用户补充说明后接着来的，也从一开始数起
             if let Some(why) = self.spent_out(w) {
@@ -788,13 +856,7 @@ impl Core {
             self.same_base(w)?;
             w.stage = Some(WishStage::Writing);
             self.save_wish(w).map_err(db)?;
-            let r = match self.write_once(
-                w,
-                base.as_ref(),
-                feedback.as_ref(),
-                draft.as_ref(),
-                &stopped,
-            ) {
+            let r = match self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped) {
                 Ok(r) => r,
                 // 这一轮还没有写过的不算
                 Err(q) => {
@@ -816,34 +878,9 @@ impl Core {
                     problems,
                 })
             };
-            let format = |e: String| vec![format!("输出的格式不对：{e}")];
-            let next = match &mut draft {
-                Some(d) => match r.output.and_then(parse::<Pieces>) {
-                    Err(e) => bad(format(e)),
-                    Ok(p) => {
-                        let (o, (all, missed)) = p.apply(d, base.as_ref());
-                        let step = json!({"edits": all, "missed": missed});
-                        self.record_wish(w.id, "edits", step).map_err(db)?;
-                        match o {
-                            Err(problems) => bad(problems),
-                            // 换上了，下一次看到的就是换过的，不用再给它看这次的输出
-                            Ok(o) => {
-                                self.check_output(w, base.as_ref(), o, &Value::Null, &stopped)?
-                            }
-                        }
-                    }
-                },
-                None => match r.output.and_then(parse::<Output>) {
-                    Err(e) => bad(format(e)),
-                    Ok(o) => {
-                        let mut shown = &raw;
-                        if pieces && o.outcome == Outcome::App {
-                            draft = Some(Draft::of_output(&o));
-                            shown = &Value::Null;
-                        }
-                        self.check_output(w, base.as_ref(), o, shown, &stopped)?
-                    }
-                },
+            let next = match r.output.and_then(parse::<Output>) {
+                Err(e) => bad(vec![format!("输出的格式不对：{e}")]),
+                Ok(o) => self.check_output(w, base.as_ref(), o, &raw, &stopped)?,
             };
             if let Some(reason) = stopped() {
                 return Err(reason.into());
@@ -876,17 +913,38 @@ impl Core {
         )))
     }
 
-    /// 这次许愿用哪种做法。
-    fn way(&self, w: &Wish) -> DbResult<Way> {
-        let way = self.options.wish_way;
-        if way == Way::Rewrite || w.fix.is_some() {
-            return Ok(Way::Rewrite);
+    /// 是不是用工具改草稿（`agent.rs`）；不是就每次交回整份。
+    fn by_tools(&self, w: &Wish) -> DbResult<bool> {
+        if w.fix.is_some() {
+            return Ok(false);
         }
         Ok(match self.model_for_system(LlmUse::Wish)? {
-            Chosen::Command(_) => Way::Rewrite,
-            Chosen::Model(m) if way != Way::Pieces && self.lacks_tools(&m) => Way::Rewrite,
-            Chosen::Model(_) => way,
+            Chosen::Command(_) => false,
+            Chosen::Model(m) => !self.lacks_tools(&m),
         })
+    }
+
+    /// 停下的许愿留着的草稿，说给用户听；没有留着则为空。
+    fn kept(&self, w: &Wish) -> Option<String> {
+        if w.status == WishStatus::Working || w.erased || w.uninstalled {
+            return None;
+        }
+        let d = self.store.tx(|tx| draft::load(tx, w.id)).ok()??;
+        if w.stuck.is_none() {
+            return self.by_tools(w).ok()?.then(|| d.spoken());
+        }
+        let base = w.base.as_ref().filter(|_| self.same_base(w).is_err())?;
+        Some(format!(
+            "写到一半的是照版本 {} 改的，不会盖到现在的版本上，也没有装上",
+            base.version
+        ))
+    }
+
+    /// 写到一半的和别的大块内容一样，过了保留时间就清理。
+    pub(crate) fn purge_drafts(&self, days: Option<u32>) -> DbResult<()> {
+        let Some(days) = days else { return Ok(()) };
+        let before = self.steady_now()? - days as i64 * 86_400_000;
+        self.store.tx(|tx| draft::forget_before(tx, before))
     }
 
     /// 模型没有写应用，只说了话。`keep`：问不成时也留下它的话；有通过了检查的就不留，用那个。
@@ -914,13 +972,11 @@ impl Core {
     }
 
     /// 让模型写一次。命令本身失败（没登录、超时等）时直接结束，不再重试。
-    /// 有 `draft` 就只要它换几段。
     fn write_once(
         &self,
         w: &mut Wish,
         base: Option<&Package>,
         feedback: Option<&Feedback>,
-        draft: Option<&Draft>,
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
@@ -934,17 +990,16 @@ impl Core {
         let (known, unavailable) = (&self.options.contracts, &self.options.unavailable());
         let nonce = &llm::nonce()?;
         let said = &w.messages;
-        let text = match draft {
-            Some(d) => prompt::pieces(said, base, d, feedback, known, unavailable, nonce),
-            None => {
-                let failure = failure.as_deref();
-                prompt::prompt(said, base, failure, feedback, known, unavailable, nonce)
-            }
-        };
-        let schema = match draft {
-            Some(_) => prompt::pieces_schema(),
-            None => prompt::output_schema(w.fix.is_some()),
-        };
+        let text = prompt::prompt(
+            said,
+            base,
+            failure.as_deref(),
+            feedback,
+            known,
+            unavailable,
+            nonce,
+        );
+        let schema = prompt::output_schema(w.fix.is_some());
         if text.len() > MAX_PROMPT {
             return Err("应用太大，不能交给模型修改".into());
         }

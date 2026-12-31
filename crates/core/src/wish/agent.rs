@@ -1,9 +1,13 @@
-//! 许愿的另一种做法：小的循环。同一段对话里给模型几个工具，只能改内存里的草稿、运行本来就有的检查，
-//! 检查结果接着给它，直到通过。还在试，平常不用（`Way`）。
+//! 许愿平常的做法：小的循环。同一段对话里给模型几个工具，只能改内存里的草稿、运行本来就有的检查，
+//! 检查结果接着给它，直到通过。新做一个应用时说明全部给它；修改时先给目录，用到再查。
+//! 模型用不了工具、用外部命令写、修一次运行时，走 `mod.rs` 里整份写的退路。
 //!
 //! - 工具碰不到文件、网络、命令、设置的值、密钥、别的应用的数据；不认得的只回一句错误。
 //! - 工具的参数、检查结果里的字都不可信：参数只当数据，结果包起来、限长再给它。
-//! - 上限都在每一轮之前查：轮数、检查次数、花费、时间、发出和收回的总量。取消和退出马上停下。
+//! - 上限（`Limits`）都在每一轮之前查：轮数、工具次数、检查次数、花费、时间、发出和收回的总量。
+//!   取消和退出马上停下。
+//! - 草稿改过就存下来（一轮最多两次）：停下、退出、被系统停掉以后，用户都可以接着做。
+//!   存着的只当数据，接着做时照样全部重新检查。
 //! - 做好了由系统判断：最后一次改动以后检查全部通过。之后和整份写的一样，只做到待启用。
 //! - 对话（连同要原样传回的思考内容）只在内存里，结束就丢。账本记每轮说了什么、调用了什么、结果。
 
@@ -14,7 +18,9 @@ use serde_json::{Value, json};
 
 use super::{
     MAX_OUTPUT, MAX_PROMPT, Next, Quit, Ready, Wish, WishCall, WishStage, WishStatus, asked,
-    draft::Draft, guide::Guide, prompt, reply_body, wrong,
+    draft::{self, Draft, SOURCE},
+    guide::Guide,
+    prompt, reply_body, wrong,
 };
 use crate::{
     bounds::{MAX_DEPTH, check_text},
@@ -128,13 +134,17 @@ struct Loop<'a> {
     core: &'a Core,
     base: Option<&'a Package>,
     stop: Stop<'a>,
-    draft: Draft,
+    draft: &'a mut Draft,
     /// 上次检查以后改过
     changed: bool,
+    /// 上次存下以后改过
+    unsaved: bool,
     nonce: String,
     guide: Option<Guide>,
     given: BTreeSet<String>,
     checks: u32,
+    /// 用过几次工具
+    used: u32,
     /// 上次检查出的问题，和一样的问题连着出现了几次
     problems: Vec<String>,
     same: u32,
@@ -153,14 +163,46 @@ impl Core {
         all.contains(&Self::tool_key(m))
     }
 
-    /// 返回空：第一轮就看出模型用不了工具，改用整份写。
+    /// 返回空：第一轮就看出模型用不了工具，改用整份写。没有做成的，草稿留着给下次接着改。
     pub(super) fn write_by_agent(
         &self,
         w: &mut Wish,
         base: Option<&Package>,
-        guide: bool,
         stopped: Stop,
     ) -> Result<Option<Done>, Quit> {
+        let db = |e: rusqlite::Error| format!("账本出错：{e}");
+        let kept = (self.store.tx(|tx| draft::load(tx, w.id))).map_err(db)?;
+        let fresh = base.map(Draft::of).unwrap_or_default();
+        let mut draft = kept.clone().unwrap_or_else(|| fresh.clone());
+        (self.progress).wish_draft(w.id, draft.source(), kept.is_some());
+        let done = self.rounds(w, base, (&mut draft, kept.is_some()), stopped);
+        if matches!(done, Ok(None)) {
+            self.progress.wish_whole(w.id);
+        }
+        // 做好了的，装上时一起删
+        if !matches!(done, Ok(Some(Some(_)))) {
+            match draft == fresh {
+                true => self.store.tx(|tx| draft::remove(tx, w.id)),
+                false => self.save_draft(w.id, &draft),
+            }
+            .map_err(db)?;
+        }
+        done
+    }
+
+    fn save_draft(&self, wish: i64, d: &Draft) -> rusqlite::Result<()> {
+        let steady = self.steady_now()?;
+        self.store.tx(|tx| draft::save(tx, wish, d, steady))
+    }
+
+    fn rounds(
+        &self,
+        w: &mut Wish,
+        base: Option<&Package>,
+        (draft, kept): (&mut Draft, bool),
+        stopped: Stop,
+    ) -> Result<Option<Done>, Quit> {
+        let guide = base.is_some();
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let limits = self.limits();
         let until = Instant::now() + limits.wish_time;
@@ -179,18 +221,23 @@ impl Core {
             core: self,
             base,
             stop: &stop,
-            draft: base.map(Draft::of).unwrap_or_default(),
-            changed: false,
+            draft,
+            // 留着的可以直接检查
+            changed: kept,
+            unsaved: false,
             nonce: llm::nonce()?,
             guide: guide.then(|| Guide::new(&prompt::contracts(base, known))),
             given: BTreeSet::new(),
             checks: 0,
+            used: 0,
             problems: vec![],
             same: 0,
             misses: 0,
         };
         let rules = prompt::agent_rules(l.guide.as_ref(), base, known, &unavailable);
-        let needs = prompt::agent_needs(&w.messages, base, &l.draft, &l.nonce);
+        let last = (w.calls.iter().rev()).find(|c| !c.problems.is_empty());
+        let last = kept.then(|| last.map_or(&[][..], |c| &c.problems));
+        let needs = prompt::agent_needs(&w.messages, base, l.draft, last, &l.nonce);
         let mut dialog = Dialog {
             tools: prompt::agent_tools(guide),
             messages: vec![
@@ -253,6 +300,10 @@ impl Core {
             fresh = dialog.messages.len();
             let left = until.saturating_duration_since(Instant::now());
             let asked = self.ask_round(w, &model, &dialog, left.min(limits.wish_call_time), &stop);
+            // 正等着模型时到了时限，要说是到了时限，不说是模型没有答完
+            if let (Err(_), Some(q)) = (&asked, halt(&l)) {
+                return Err(q);
+            }
             let a = match asked? {
                 Ok(a) => a,
                 Err(Lacks) if n == 1 => {
@@ -286,6 +337,14 @@ impl Core {
             idle = 0;
             let mut results = vec![];
             for (i, c) in a.calls.iter().enumerate() {
+                if l.used >= limits.wish_tools {
+                    return Err(wrong(format!(
+                        "模型用了 {} 次工具还没有做好{}",
+                        l.used,
+                        l.last()
+                    )));
+                }
+                l.used += 1;
                 let used = match i < MAX_CALLS {
                     true => l.use_tool(w, c, &a.calls[i + 1..])?,
                     false => Used::Said(format!("没有做：一次最多调用 {MAX_CALLS} 个工具"), false),
@@ -311,6 +370,7 @@ impl Core {
                 (dialog.messages)
                     .push(json!({"role": "tool", "tool_call_id": c.id, "content": said}));
             }
+            l.save(w.id)?;
             self.record_wish(w.id, "tools", json!({"results": results}))
                 .map_err(db)?;
             if l.checks >= limits.wish_calls {
@@ -329,6 +389,14 @@ impl Core {
             limits.wish_rounds,
             l.last()
         )))
+    }
+
+    /// 测试用：当作现在这个模型用不了工具，走整份写的退路。
+    #[cfg(test)]
+    pub(crate) fn pretend_no_tools(&self) {
+        if let Ok(Chosen::Model(m)) = self.model_for_system(LlmUse::Wish) {
+            self.remember_no_tools(&m);
+        }
     }
 
     fn remember_no_tools(&self, m: &Model) {
@@ -424,13 +492,13 @@ impl Loop<'_> {
                 Err(e) => no(e),
             },
             "edit" => match args(c) {
-                Ok(a) => self.edit(a),
+                Ok(a) => self.edit(w.id, a),
                 Err(e) => no(e),
             },
             "write" => match args(c) {
                 Ok(Write { file_path, content }) => match self.draft.write(&file_path, content) {
                     Ok(()) => {
-                        (self.changed, self.misses) = (true, 0);
+                        self.moved(w.id, &file_path);
                         yes(self.written(&file_path, "写好了。"))
                     }
                     Err(e) => no(e),
@@ -505,10 +573,18 @@ impl Loop<'_> {
         }
     }
 
-    fn edit(&mut self, a: Edit) -> Result<Used, Quit> {
+    /// 草稿变了，看进度的人也要看到。
+    fn moved(&mut self, wish: i64, file: &str) {
+        (self.changed, self.unsaved, self.misses) = (true, true, 0);
+        if file == SOURCE {
+            (self.core.progress).wish_draft(wish, self.draft.source(), true);
+        }
+    }
+
+    fn edit(&mut self, wish: i64, a: Edit) -> Result<Used, Quit> {
         match self.draft.edit(&a.file_path, &a.old_string, &a.new_string) {
             Ok(()) => {
-                (self.changed, self.misses) = (true, 0);
+                self.moved(wish, &a.file_path);
                 yes(self.written(&a.file_path, "换好了。"))
             }
             Err(mut e) => {
@@ -519,6 +595,14 @@ impl Loop<'_> {
                 no(e)
             }
         }
+    }
+
+    /// 手机上随时会被停掉，所以不等停下：检查之前、每一轮之后存一次。
+    fn save(&mut self, wish: i64) -> Result<(), Quit> {
+        if std::mem::take(&mut self.unsaved) {
+            (self.core.save_draft(wish, self.draft)).map_err(|e| format!("账本出错：{e}"))?;
+        }
+        Ok(())
     }
 
     fn check(&mut self, w: &mut Wish, message: String, rest: &[ToolCall]) -> Result<Used, Quit> {
@@ -547,6 +631,7 @@ impl Loop<'_> {
         };
         self.checks += 1;
         self.changed = false;
+        self.save(w.id)?;
         w.stage = Some(WishStage::Checking);
         self.core.save_wish(w).map_err(db)?;
         let next = (self.core).check_output(w, self.base, output, &Value::Null, self.stop)?;

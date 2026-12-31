@@ -82,7 +82,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
         "version_changes" => "version_changes",
-        "fix" | "wish" | "reply_wish" | "cancel_wish" | "wish_status" => "wish",
+        "fix" | "wish" | "reply_wish" | "more_for_wish" | "cancel_wish" | "wish_status" => "wish",
         "wishes" => "wishes",
         "say_next" | "unsay_next" | "wish_talk" => "wish_talk",
         "look_changes" => "look_changes",
