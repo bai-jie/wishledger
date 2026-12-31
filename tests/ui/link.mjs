@@ -220,7 +220,8 @@ async function pairing({ host, page, until, step, shot }) {
   await page.evaluate((k) => { location.hash = `#/devices/${k}`; }, key);
   await click("打开它的页面");
   // 装完再走，不然 Firefox 会说有文件没取到
-  await until("打开了", async () => page.url().endsWith(`/there/${key}`) && (await page.$eval("#there", (e) => e.innerText)).includes("正在操作"));
+  await until("打开了", async () => page.url().endsWith(`/there/${key}`)
+    && !!(await page.frames().find((f) => f.url().startsWith("http://localhost:"))?.$("#nav a")));
   return { me: guest.key, far: key };
 }
 
