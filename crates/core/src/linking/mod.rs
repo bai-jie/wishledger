@@ -312,7 +312,7 @@ impl Core {
     fn settle_now(&self) {
         let _one = (self.linking.switching.lock()).unwrap_or_else(PoisonError::into_inner);
         loop {
-            let pairing = self.linking.state().pairing.is_on();
+            let pairing = self.linking.state().pairing.is_busy();
             if self.linking.helping.due(pairing) {
                 let on = self.linking.state().on.take();
                 on.iter().for_each(|on| on.network.stop());
@@ -422,7 +422,7 @@ impl Core {
             let port = s.on.as_ref().and_then(|on| on.network.port());
             let port = port.filter(|p| s.port != Some(*p));
             s.port = port.or(s.port);
-            let changed = self.linking.helping.due(s.pairing.is_on());
+            let changed = self.linking.helping.due(s.pairing.is_busy());
             (over || again || changed, port)
         };
         self.retry_helping();

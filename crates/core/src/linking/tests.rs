@@ -796,6 +796,34 @@ fn only_my_own_devices_help() {
     assert!(!one.reopens() && one.relays().is_empty());
 }
 
+/// 扫码的一台刚配好就重新打开网络，它那句“收到了”常常丢掉。显示配对码的这一台不能因此一直不打开新的网络：
+/// 不知道帮忙的那台在哪，就问不到自己的公网地址，一直只能中转。
+#[test]
+fn a_lost_last_word_does_not_hold_back_a_new_helper() {
+    let net = Net::new();
+    let one = net.one("书房");
+    let code = Code::read(&one.code()).unwrap();
+    let (mut s, _) = knock(&net, &code, 6).unwrap();
+    let helper = one.knows("机房", true, 3);
+    let core = one.core();
+    core.note_offer(&helper, Some(offer("8.8.4.4", 7443, 1)))
+        .unwrap();
+    let opened = || one.ports.lock().unwrap().len();
+    let g = one.guest();
+    one.accept(&g, "手机", DeviceRights::None);
+    pair::answer(&mut s, Instant::now() + SOON).unwrap();
+    // 它还连着，不打断
+    assert!(core.linking.state().pairing.is_busy());
+    assert_eq!(opened(), 1);
+    drop(s);
+    until("重新打开", || {
+        one.sys().tick().unwrap();
+        is(opened() == 2)
+    });
+    // 它没有听到的话，还能再来问
+    assert!(!one.is_idle());
+}
+
 /// 只放行了 TCP 时，新来的靠配对码里的口令经中转进来。
 #[test]
 fn a_code_lends_the_relay_until_pairing_is_over() {
