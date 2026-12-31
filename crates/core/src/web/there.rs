@@ -1,6 +1,7 @@
 //! 在这一台上打开别的设备的页面。做法见 docs/devices.md 的“打开另一台的页面”。
 //!
-//! [`Far`] 从那台设备取文件、转交请求，浏览器、桌面版和安卓版共用。后两样只给浏览器和桌面版：
+//! [`Far`] 从那台设备取文件、转交请求，浏览器、桌面版和安卓版共用。安卓版没有端口，由外壳另开一个窗口，
+//! 每一问都说是哪一台（[`Windows`]）。下面两样只给浏览器和桌面版：
 //! - 外层 `/there/设备公钥`（[`There::page`]）：这一台自己的页面，上面一条写着在操作哪一台，下面一个框。
 //! - 框里是那台设备自己的页面，每台另开一个只听本机的端口（[`Door`]）。
 //!
@@ -13,6 +14,7 @@
 //! - 它的脚本能问的只有它自己那一台：这扇门后面没有别的。
 
 use std::{
+    borrow::Cow,
     collections::HashMap,
     io,
     sync::{Arc, Mutex, atomic::AtomicUsize},
@@ -254,6 +256,102 @@ impl Far {
         match self.line().and_then(|l| l.ask(path, b"")) {
             Ok(a) => Reply::new(status(a.status), kind(&a.kind), a.body),
             Err(e) => Reply::new(503, TEXT, format!("取不到：{e}").into_bytes()),
+        }
+    }
+}
+
+/// 给安卓版的外壳用的：别的设备开在另一个窗口里，不经端口。
+///
+/// 是哪一台由外壳按窗口说，不信页面写的；页面能问的只有 `/api/` 下面的，和它自己的文件。
+pub struct Windows {
+    system: Arc<System>,
+    fars: Mutex<HashMap<DeviceKey, Window>>,
+}
+
+#[derive(Clone)]
+struct Window {
+    far: Arc<Far>,
+    /// 正在转交的
+    asking: Arc<AtomicUsize>,
+}
+
+/// 给那个窗口的回答。
+pub struct Given {
+    pub status: u16,
+    pub kind: &'static str,
+    pub headers: Vec<(&'static str, Cow<'static, str>)>,
+    pub body: Cow<'static, [u8]>,
+}
+
+impl Given {
+    /// 当成文字给出来；不是文字的写成 base64，第二项为真。
+    pub fn text(&self) -> (Cow<'_, str>, bool) {
+        super::as_text(&self.body)
+    }
+}
+
+impl From<Reply> for Given {
+    fn from(r: Reply) -> Self {
+        Self {
+            status: r.status,
+            kind: r.content_type,
+            headers: r.policy.headers(),
+            body: r.body,
+        }
+    }
+}
+
+/// 一台同时转交几个：它的脚本可以一直问，不能把这一台的线程占满。
+const ASKING: usize = 32;
+
+impl Windows {
+    pub fn new(system: Arc<System>) -> Self {
+        Self {
+            system,
+            fars: Mutex::default(),
+        }
+    }
+
+    /// 认不认得它由 [`Far`] 每一问现查。
+    fn window(&self, key: &DeviceKey) -> Window {
+        let new = || Window {
+            far: Far::new(self.system.clone(), *key),
+            asking: Arc::default(),
+        };
+        (lock(&self.fars).entry(*key).or_insert_with(new)).clone()
+    }
+
+    /// 页面要的一个文件。
+    pub fn file(&self, key: &DeviceKey, path: &str) -> Given {
+        let reply = self.with(key, |far| far.file(path));
+        let policy = match path == http::WORKER {
+            true => Policy::Worker,
+            false => Policy::Alone,
+        };
+        Reply { policy, ..reply }.into()
+    }
+
+    /// 页面的一个请求。
+    pub fn call(&self, key: &DeviceKey, path: &str, content: &[u8]) -> Given {
+        match content.len() > LARGEST {
+            true => Reply::text(413, "内容太大").into(),
+            false => self.with(key, |far| far.call(path, content)).into(),
+        }
+    }
+
+    fn with(&self, key: &DeviceKey, ask: impl FnOnce(&Far) -> Reply) -> Reply {
+        let w = self.window(key);
+        match Seat::take(&w.asking, ASKING) {
+            Some(_seat) => ask(&w.far),
+            None => Reply::text(429, "同时问得太多"),
+        }
+    }
+
+    /// 最上面一条要写的：`{"ok": Look}` 或 `{"error": …}`。
+    pub fn look(&self, key: &DeviceKey) -> String {
+        match self.window(key).far.look() {
+            Ok(look) => json!({"ok": look}).to_string(),
+            Err(e) => json!({"error": e}).to_string(),
         }
     }
 }

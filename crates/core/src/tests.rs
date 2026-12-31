@@ -2093,7 +2093,8 @@ fn pending(e: &Env) -> Vec<crate::asking::PendingApproval> {
 }
 
 fn wait_pending(e: &Env) -> crate::asking::PendingApproval {
-    for _ in 0..500 {
+    // 看图片的要排队，同时在跑的别的测试可能正占着
+    for _ in 0..3000 {
         if let Some(p) = pending(e).pop() {
             return p;
         }

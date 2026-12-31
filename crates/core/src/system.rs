@@ -311,6 +311,11 @@ impl System {
         self.core.links_asleep(asleep);
     }
 
+    /// 照片里的配对码。只认出来，配不配对还是用户贴上再点。照片哪里都不留。
+    pub(crate) fn read_pairing_photo(&self, photo: &str) -> CommandResult<String> {
+        self.core.read_pairing_photo(photo)
+    }
+
     /// 这台设备现在能不能做要这种权限的事。
     pub(crate) fn check_device(
         &self,

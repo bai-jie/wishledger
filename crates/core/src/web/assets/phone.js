@@ -22,6 +22,7 @@ const ask = (what) => async () => {
 
 const steps = {
   files: ["读写文件", "没有它，文件夹看起来都是空的，应用会以为没有文件，所以 wishledger 直接报错。", "去打开“所有文件访问权限”"],
+  local: ["附近的设备", "没有它，连不上同一个 Wi-Fi 下你的其他设备，也用不了家里电脑上的模型。", "允许访问附近的设备"],
   notifications: ["通知", "应用要你批准、有话说时才能告诉你。没有它，请求当时等不到答复，要等你下次打开再处理。", "允许通知"],
   exact: ["准点", "没有它，手机会把定时推迟，可能晚几分钟到一小时以上。", "去打开“闹钟和提醒”"],
   battery: ["不受电池优化限制", "没有它，手机放着不用时应用不能联网，还会推迟。", "去打开"],
@@ -203,6 +204,13 @@ const LATE = "手机为了省电会推迟提醒，可能晚几分钟到一小时
 const unheard = () => h("div", { class: "risk", role: "status" }, h("strong", {}, "通知没打开，它的提醒不会弹出。"),
   h("div", { class: "buttons" }, action("允许通知", ask("notifications"))));
 
+/** “我的设备”里：系统不许连同一个 Wi-Fi 下的机器时才有。不在手机上就没有。 */
+export const reaching = () => (onPhone() ? live((state) => !state.local && h("div", { class: "attention", role: "status" },
+  h("strong", {}, "手机还没有允许 wishledger 访问附近的设备"),
+  h("p", {}, "不允许的话，同一个 Wi-Fi 下的电脑连不上这部手机，手机也连不上它们，配对会一直等不到。别的功能不受影响。"),
+  h("p", {}, "不小心拒绝了也能再点；系统不再问时，会打开 wishledger 的设置页，在“权限 → 附近的设备”里选“允许”。"),
+  h("div", { class: "buttons" }, action(steps.local[2], ask("local"))))) : null);
+
 /** 应用自己的界面上面：它定了提醒，用户却看不到时才有。不在手机上就没有。 */
 export const hearing = () => (onPhone() ? live((state) => !state.notifications && unheard()) : null);
 
@@ -266,7 +274,8 @@ export async function show(root) {
 /** 还有几样没打开。 */
 export async function lacking() {
   const state = await shell("status");
-  return Object.keys(steps).filter((n) => !state[n]).length;
+  // 不是谁都用得到的不催：要用的那一页自己会说
+  return Object.keys(steps).filter((n) => n !== "local" && !state[n]).length;
 }
 
 /** 让用户选好存到哪里，建一个文件，之后一段段写。没有选就没有返回。 */
@@ -309,7 +318,11 @@ export async function photo(from, place) {
 export async function photoBack() {
   const { place, error, ...got } = await shell("photo-back", {}, PATIENT);
   if (place === undefined) return undefined;
-  const { app, form, field, values } = JSON.parse(place);
+  const { app, form, field, values, pairing } = JSON.parse(place);
+  if (pairing) {
+    const file = got.id === undefined ? undefined : await held(got).catch((e) => ({ problem: message(e) }));
+    return { pairing: { file: file?.problem ? undefined : file, problem: error ?? file?.problem } };
+  }
   const back = { app, form, values, files: new Map() };
   try {
     if (error !== undefined) throw new ApiError("invalid", error);

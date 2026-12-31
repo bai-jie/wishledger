@@ -5456,9 +5456,24 @@ async function someApps() {
 }
 
 /** 分成几份同时跑，各有各的数据目录，互不依赖；名字和 run.py 里的一样。一份里的按顺序做。 */
+/** “关于”：上面说的那一版和“改了什么”列的要对得上，比它新却装不了的另外说。 */
+async function newVersions() {
+  step("有新版本时说哪一版");
+  const got = await page.evaluate(async () => {
+    const { which } = await import("/about.js");
+    const say = (...packages) => {
+      const newer = packages.map((n, i) => ({ name: `v${packages.length - i}`, packages: Array(n).fill({}) }));
+      const { top, since, later } = which({ updates: { newer } });
+      return [top.name, since.map((r) => r.name).join(), later?.name ?? ""];
+    };
+    return [say(0, 1, 0, 1), say(1, 0), say(0, 0), say(0, 0, 2)];
+  });
+  assert.deepEqual(got, [["v3", "v3,v2,v1", "v4"], ["v2", "v2,v1", ""], ["v2", "v2,v1", ""], ["v1", "v1", "v3"]]);
+}
+
 const PARTS = {
   过期: [open, expiry],
-  界面: [open, appPages, () => host.wish_command(), home],
+  界面: [open, newVersions, appPages, () => host.wish_command(), home],
   许愿: [open, someApps, wishes, removing],
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, asking, quitting],

@@ -2,12 +2,13 @@
 //
 // 对方报的名字不可信，只在引号里写出来，用户自己定的名字才当名字用。能不能连由核心决定，这里只管问和显示。
 
-import { onPhone, run } from "/api.js";
+import { onPhone, openDevice, run, scan } from "/api.js";
 import { armed } from "/apps.js";
 import { action, button, confirm, copy, field, fill, h, handIn, message, refill, toast, turns, u } from "/dom.js";
 import { guest, may } from "/guest.js";
 import { helping } from "/helping.js";
 import { icon } from "/icons.js";
+import { photo, reaching } from "/phone.js";
 import { drawQr } from "/qr.js";
 import { status, time } from "/words.js";
 
@@ -87,10 +88,11 @@ function watching(root, draw) {
 }
 
 async function overview(root) {
+  const reach = await reaching();
   const page = watching(root, (d) => {
     refill(root, h("h1", {}, "我的设备"),
       h("p", { class: "lead" }, "在一台设备上看、操作另一台上的 wishledger。内容只在你的设备之间传，都加密。"),
-      identity(d.identity, page.look),
+      reach, identity(d.identity, page.look),
       d.on && d.trouble && h("div", { class: "attention", role: "status" }, h("strong", {}, "现在连不上别的设备"), h("p", {}, u(d.trouble))),
       h("section", {}, h("h2", {}, "其他设备"),
         d.devices.length > 0
@@ -188,8 +190,7 @@ async function one(root, key) {
       !guest() && h("section", {}, h("h2", {}, "操作它"),
         x.gives === "none" ? h("p", {}, "它没有让这一台操作。要在它的“我的设备”里改。")
           : [h("p", {}, "这一台在它上面：", rightNames[x.gives] ?? "还不知道能做什么，连上一次以后才知道", "。"),
-            onPhone() ? h("p", { class: "hint" }, "手机上还不能打开它的页面，先在电脑上用。")
-              : h("div", { class: "buttons" }, button("打开它的页面", () => location.assign(`/there/${key}`), { class: "primary", disabled: !d.on }))]),
+            h("div", { class: "buttons" }, button("打开它的页面", () => openDevice(key), { class: "primary", disabled: !d.on }))]),
       rights(x, page.look),
       renaming(x, page.look),
       h("section", { needs: "remove_device" }, h("h2", {}, "移除"),
@@ -228,7 +229,11 @@ function renaming(x, redraw) {
 /** 核对数字：两台上的要一样。 */
 const number = (n) => h("p", { class: "pair-number" }, h("strong", {}, u(n)));
 
-function add(root) {
+/** 开着相机时界面被收回过：拍好的那张，等“加一台”那页来认。 */
+let kept;
+export const hold = (pairing) => { kept = pairing; };
+
+async function add(root) {
   if (!may("start_pairing")) {
     fill(root, h("h1", {}, "加一台"), h("p", {}, "请到那台设备上加。"));
     return { title: "加一台" };
@@ -245,7 +250,8 @@ function add(root) {
   let live;
   const title = h("h1", {}, "加一台");
   /** 换掉标题下面的。 */
-  const put = (...content) => fill(root, title, content);
+  const reach = await reaching();
+  const put = (...content) => fill(root, title, reach, content);
   const code = h("textarea", { name: "code", rows: 3, autocomplete: "off", spellcheck: "false", autocapitalize: "off" });
   const others = h("input", { type: "checkbox", name: "others" });
 
@@ -297,14 +303,28 @@ function add(root) {
   };
   const stopping = (text) => h("div", { class: "buttons" }, action(text, halt));
 
+  /** 认出照片里的，填在框里；配不配对还是点了“配对”才开始。 */
+  const read = async (file) => {
+    if (!file) return;
+    code.value = await scan(file);
+    toast("认出来了，点“配对”");
+    pairing.focus();
+  };
+  const snap = (from) => async () => read(await photo(from, { pairing: true }));
+  const joiner = action("配对", join, { type: "submit", class: onPhone() ? "primary" : undefined });
+  const pairing = joiner.querySelector("button");
+
   /** 还没有开始：两种办法。`why`：上一次为什么没成。 */
   function choose(why) {
-    const showing = h("section", {}, h("h2", {}, "在这一台上显示配对码"), h("p", {}, "再到另一台的“我的设备 → 加一台”里粘贴。"),
+    const showing = h("section", {}, h("h2", {}, "在这一台上显示配对码"),
+      h("p", {}, onPhone() ? "另一台也是手机，或没有相机、扫不了时才用。再用另一台扫，或在那里粘贴。" : "再用手机扫，或在另一台电脑上粘贴。都在那台的“我的设备 → 加一台”里。"),
       h("div", { class: "buttons" }, action("显示配对码", start, { class: onPhone() ? undefined : "primary" })));
-    const pasting = h("section", {}, h("h2", {}, "粘贴另一台的配对码"),
-      h("form", { onsubmit: (e) => e.preventDefault() }, field("另一台上显示的那一串字", code, "没有屏幕的设备，在它的终端里运行 wishledger devices pair。"),
+    const pasting = h("section", {}, h("h2", {}, onPhone() ? "扫另一台的配对码" : "粘贴另一台的配对码"),
+      onPhone() && h("p", {}, "在电脑上打开“我的设备 → 加一台”，点“显示配对码”，再用这部手机拍下来。"),
+      onPhone() && h("div", { class: "buttons" }, action("拍配对码", snap("camera")), action("从相册选", snap("album"))),
+      h("form", { onsubmit: (e) => e.preventDefault() }, field(onPhone() ? "也可以粘贴那一串字" : "另一台上显示的那一串字", code, "没有屏幕的设备，在它的终端里运行 wishledger devices pair。"),
         h("label", { class: "check" }, others, "那是别人的设备"),
-        h("div", { class: "buttons" }, action("配对", join, { type: "submit", class: onPhone() ? "primary" : undefined }))));
+        h("div", { class: "buttons" }, joiner)));
     put(why && h("div", { class: "attention", role: "alert" }, h("strong", {}, "没有配对"), h("p", {}, u(why))),
       onPhone() ? [pasting, showing] : [showing, pasting]);
   }
@@ -336,7 +356,9 @@ function add(root) {
     const text = h("p", { class: "pair-code" }, u(p.code));
     live = (q) => { if (q.is === "showing") fill(left, `还有 ${Math.max(1, Math.ceil(q.seconds / 60))} 分钟失效，只能用一次。`); };
     live(p);
-    put(h("section", {}, h("h2", {}, "在另一台上粘贴"), drawQr(p.qr, "配对码"),
+    put(h("section", {}, h("h2", {}, "用另一台扫，或在那里粘贴"),
+      h("p", {}, onPhone() ? "电脑上也显示着配对码的话，这里点“取消”，改用手机拍电脑的。" : "用手机扫这个，两边只要一台显示。手机上也显示着的话，在手机上点“取消”，再点“拍配对码”。"),
+      drawQr(p.qr, "配对码"),
       h("div", { class: "buttons" }, button("复制配对码", () => copy(p.code, text)), action("取消", halt)), left, text,
       h("p", { class: "hint" }, "拿到它的人这几分钟里能来请求配对，要你在这里同意才成。只发给自己。")));
   }
@@ -383,6 +405,10 @@ function add(root) {
   }
 
   choose();
+  const held = kept;
+  kept = undefined;
+  if (held?.problem) choose(held.problem);
+  else if (held?.file) read(held.file).catch((e) => { if (!over && !busy) choose(message(e)); });
   return { title: "加一台", stop: () => {
     const was = busy && !over;
     over = true;

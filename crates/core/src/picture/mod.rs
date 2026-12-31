@@ -25,7 +25,7 @@ use crate::{
     types::{ErrorCode, RequestError, RequestResult},
 };
 
-pub(crate) use child::run;
+pub(crate) use child::{codes as run_codes, run};
 
 /// 能读的原文件多大。写成 base64 后要放得进发给子进程的一行。
 pub(crate) const MAX_FILE: u64 = 20 << 20;
@@ -50,6 +50,13 @@ pub(crate) struct ShrinkJob {
     longest: u32,
     /// 缩小后的文件最多多大
     most: u64,
+}
+
+/// 从这张照片里认二维码。
+#[derive(Serialize, Deserialize)]
+pub(crate) struct CodesJob {
+    /// 整个文件，base64
+    data: String,
 }
 
 /// 缩小后的图片：重新编码的 JPEG，没有拍摄位置等附带信息。
@@ -198,6 +205,26 @@ pub(crate) fn shrink(
         true => Ok(out),
         false => Err(bad()),
     }
+}
+
+/// 照片里的二维码各写着什么。写的是别人给的，不可信。
+pub(crate) fn codes(helper: Option<&Helper>, raw: &[u8], stop: Stop) -> RequestResult<Vec<String>> {
+    let no = |m: &str| RequestError::new(ErrorCode::Unsupported, m);
+    if raw.len() as u64 > MAX_FILE {
+        return Err(no("照片超过 20 MB"));
+    }
+    if !readable(raw) {
+        return Err(no("这张照片的格式读不了"));
+    }
+    let _turn = turn(stop)?;
+    let job = CodesJob { data: base64(raw) };
+    let limits = SandboxLimits {
+        memory: MEMORY,
+        message_bytes: 256 << 10,
+    };
+    let out = sandbox::read_codes(helper, job, &limits, TIME, stop)
+        .map_err(|e| RequestError::failed(format!("照片没有读成：{}", e.reason)))?;
+    serde_json::from_value(out).map_err(|_| RequestError::failed("照片没有读成：结果看不懂"))
 }
 
 /// 要发给模型的一张图片，已经核对过格式。

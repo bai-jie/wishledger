@@ -1,10 +1,12 @@
-//! 有没有新的试用版。用户点了“检查更新”，或打开了“每天自动看一次”才联网；只看，不下载、不安装。
+//! 有没有新的试用版。用户点了“检查更新”，或打开了“每天自动看一次”才联网。这里只看；用户再点了“下载”，
+//! 电脑上由系统的浏览器下载，安卓上由外壳下载、核对，再交给系统安装（`Update.kt`）。
 //!
 //! 对方的回答不可信：限大小和时间，只认固定格式的发布名和本平台的安装包名，
-//! 说明当纯文字，网址由我们自己拼（`version::release_page`）。
+//! 说明当纯文字，网址由我们自己拼（`version` 的 `release_page`、`Package::url`）。
 
 use std::{
     io::Read,
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -20,7 +22,7 @@ use crate::{
     ledger::{DbResult, FORMAT_VERSION},
     net_error,
     text::clip,
-    version::{self, is_release, release_page},
+    version::{self, Kind, Package, is_release, release_page},
 };
 
 /// 问谁。界面上写明会连到它。
@@ -46,6 +48,8 @@ pub struct Channel {
     pub repo: String,
     /// 只有测试会换成别的
     pub api: String,
+    /// 这一份是用哪种包装的（`version::Kind` 的 `id`），看不出来就没有
+    pub installed: Option<&'static str>,
 }
 
 impl Channel {
@@ -54,8 +58,31 @@ impl Channel {
             build: version::build().filter(|b| is_release(b))?.into(),
             repo: version::repo()?.into(),
             api: format!("https://{HOST}"),
+            installed: std::env::current_exe()
+                .ok()
+                .and_then(|p| installed(&p, Path::new("/"))),
         })
     }
+}
+
+/// 这一份程序是用哪种包装的。只有 Linux 上有两种要分；`root` 只有测试会换。
+fn installed(program: &Path, root: &Path) -> Option<&'static str> {
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let bin = program.parent()?;
+    if bin == root.join("usr/bin") {
+        // 用 apt、dpkg 装的，系统里有它的清单
+        let list = root.join("var/lib/dpkg/info/wishledger.list");
+        return list.is_file().then_some("deb");
+    }
+    // 压缩包解开以后是 bin、share 两个目录；Nix 的也像这样，但只读，不能往里解
+    let doc = "share/doc/wishledger/THIRD-PARTY-LICENSES.txt";
+    (bin.ends_with("bin")
+        && !bin.starts_with(root.join("nix"))
+        && !bin.starts_with(root.join("usr"))
+        && bin.parent()?.join(doc).is_file())
+    .then_some("tar")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
@@ -121,10 +148,21 @@ pub struct NewRelease {
     pub name: String,
     /// 下载页
     pub page: String,
-    /// 给这台设备的安装包，可能还没有
-    pub files: Vec<String>,
+    /// 给这台设备的安装包，可能还没有。看得出是怎么装的就只有那一种
+    pub packages: Vec<NewPackage>,
     /// 比它的上一版改了什么，是发布时写的
     pub changes: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct NewPackage {
+    /// 哪一种：`deb`、`tar`、`mac`、`apk`，或临时签名的 `apk-test`
+    pub kind: String,
+    /// 版本号，如 `0.1.0`
+    pub number: String,
+    pub file: String,
+    /// 直接下载的网址
+    pub url: String,
 }
 
 /// 记下的：上次看到了什么。换了版本后，已经不算新的在显示时去掉。
@@ -166,40 +204,37 @@ fn time_of(name: &str) -> &str {
         .unwrap_or_default()
 }
 
-/// 本平台安装包的名字：发布名前面、后面是什么。和打包的脚本一致。
-fn ours() -> &'static [(&'static str, &'static str)] {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("linux", "x86_64") => &[
-            ("wishledger_", "_amd64.deb"),
-            ("wishledger-", "-linux-amd64.tar.gz"),
-        ],
-        ("macos", "aarch64") => &[("wishledger-", "-macos-arm64.zip")],
-        ("android", "aarch64") => &[
-            ("wishledger-", "-android-arm64.apk"),
-            ("wishledger-", "-android-arm64-test-signed.apk"),
-        ],
-        ("android", "x86_64") => &[
-            ("wishledger-", "-android-x86_64.apk"),
-            ("wishledger-", "-android-x86_64-test-signed.apk"),
-        ],
-        _ => &[],
-    }
+/// 是这一版的、这几种里的哪个安装包。名字要和我们自己拼的一字不差。
+fn package(file: &str, release: &str, kinds: &[&'static Kind]) -> Option<(&'static Kind, Package)> {
+    kinds.iter().find_map(|k| {
+        let number = (file.strip_prefix(k.before))
+            .and_then(|f| f.strip_suffix(k.after))
+            .and_then(|f| f.strip_suffix(release))
+            .and_then(|f| f.strip_suffix('-'))?;
+        let p = Package::new(release, number, k)?;
+        (p.file() == file).then_some((*k, p))
+    })
 }
 
-fn is_for(file: &str, release: &str, kinds: &[(&str, &str)]) -> bool {
-    let is_number = |n: &str| {
-        let parts: Vec<&str> = n.split('.').collect();
-        parts.len() == 3
-            && (parts.iter())
-                .all(|p| (1..=5).contains(&p.len()) && p.bytes().all(|c| c.is_ascii_digit()))
-    };
-    kinds.iter().any(|(before, after)| {
-        (file.strip_prefix(before))
-            .and_then(|f| f.strip_suffix(after))
-            .and_then(|f| f.strip_suffix(release))
-            .and_then(|f| f.strip_suffix('-'))
-            .is_some_and(is_number)
-    })
+fn ours() -> Vec<&'static Kind> {
+    version::our_kinds().collect()
+}
+
+/// 记下的几个文件名换成给界面的，先核对一遍。
+fn packages(files: &[String], release: &str, c: &Channel) -> Vec<NewPackage> {
+    (files.iter())
+        .filter_map(|f| {
+            let (kind, p) = package(f, release, &ours())?;
+            let number = f.strip_prefix(kind.before)?.split('-').next()?;
+            Some(NewPackage {
+                kind: kind.id.into(),
+                number: number.into(),
+                file: p.file(),
+                url: p.url(&c.repo)?,
+            })
+        })
+        .filter(|p| c.installed.is_none_or(|i| i == p.kind))
+        .collect()
 }
 
 fn changes(body: &str) -> Vec<String> {
@@ -217,7 +252,7 @@ fn changes(body: &str) -> Vec<String> {
 }
 
 /// 从回答里挑出比 `current` 新的，最新的在前。
-fn read(body: &[u8], current: &str, kinds: &[(&str, &str)]) -> Result<Vec<Found>, String> {
+fn read(body: &[u8], current: &str, kinds: &[&'static Kind]) -> Result<Vec<Found>, String> {
     let all: Vec<Release> =
         serde_json::from_slice(body).map_err(|_| "看不懂对方的回答".to_string())?;
     let mut out: Vec<Found> = (all.into_iter())
@@ -226,7 +261,7 @@ fn read(body: &[u8], current: &str, kinds: &[(&str, &str)]) -> Result<Vec<Found>
             files: (r.assets.into_iter())
                 .filter(|a| a.state.as_deref().is_none_or(|s| s == "uploaded"))
                 .map(|a| a.name)
-                .filter(|f| is_for(f, &r.tag_name, kinds))
+                .filter(|f| package(f, &r.tag_name, kinds).is_some())
                 .take(kinds.len())
                 .collect(),
             changes: changes(r.body.as_deref().unwrap_or_default()),
@@ -317,8 +352,8 @@ impl Core {
                         .filter_map(|r| {
                             Some(NewRelease {
                                 page: release_page(&c.repo, &r.name)?,
+                                packages: packages(&r.files, &r.name, c),
                                 name: r.name,
-                                files: r.files,
                                 changes: r.changes,
                             })
                         })
@@ -354,7 +389,7 @@ impl Core {
     /// 现在去看一次。没有看成也记下，原因在返回的 `failed` 里；以前看到的还留着。
     pub fn check_updates(&self) -> CommandResult<About> {
         let c = self.channel()?;
-        let got = fetch(c).and_then(|b| read(&b, &c.build, ours()));
+        let got = fetch(c).and_then(|b| read(&b, &c.build, &ours()));
         let now = self.now();
         let mut seen: Seen = self.config(SEEN)?.unwrap_or_default();
         seen.tried = now;
@@ -397,10 +432,7 @@ impl Core {
 mod tests {
     use super::*;
 
-    const LINUX: &[(&str, &str)] = &[
-        ("wishledger_", "_amd64.deb"),
-        ("wishledger-", "-linux-amd64.tar.gz"),
-    ];
+    const LINUX: &[&Kind] = &[&version::KINDS[0], &version::KINDS[1]];
     const NOW: &str = "dev-2026-12-29-071205-60f1008";
     const NEW: &str = "dev-2026-12-30-010000-aaaaaaa";
 
@@ -442,6 +474,36 @@ mod tests {
             {"name": format!("wishledger_{NEW}_amd64.deb")},
         ]}]));
         assert_eq!(r[0].files, [deb, tar]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn knows_how_it_was_installed() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path();
+        let put = |f: &str| {
+            let f = root.join(f);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, "").unwrap();
+        };
+        let how = |p: &str| installed(&root.join(p), root);
+        for at in ["usr", "usr/local", "nix/store/x", "home/a/.local"] {
+            put(&format!(
+                "{at}/share/doc/wishledger/THIRD-PARTY-LICENSES.txt"
+            ));
+        }
+        assert_eq!(how("home/a/.local/bin/wishledger"), Some("tar"));
+        // 别的发行版也可能放在 /usr/bin
+        assert_eq!(how("usr/bin/wishledger"), None);
+        put("var/lib/dpkg/info/wishledger.list");
+        assert_eq!(how("usr/bin/wishledger"), Some("deb"));
+        for other in [
+            "nix/store/x/bin/wishledger",
+            "home/a/bin/wishledger",
+            "home/a/project/target/debug/wishledger",
+        ] {
+            assert_eq!(how(other), None, "{other}");
+        }
     }
 
     #[test]
