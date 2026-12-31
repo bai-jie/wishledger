@@ -1765,6 +1765,19 @@ pub fn response(r: &Response) -> String {
             }
         )),
         Response::Wish(w) => wish(w),
+        // 三样都只给界面用，命令行还没有
+        Response::WishTalk(t) => format!(
+            "一串 {} 次许愿，排着 {} 句",
+            t.wishes.len(),
+            t.waiting.len()
+        ),
+        Response::LookChanges(c) => format!(
+            "版本 {} 和 {} 比，界面上 {} 处不同",
+            c.from,
+            c.to,
+            c.places.len() + c.more
+        ),
+        Response::RollbackCheck(c) => c.why.clone().unwrap_or("换回后马上就用".into()),
         // 只给界面用，命令行在等许愿时自己显示
         Response::WishProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
             WishSteps::default().lines(p).join("\n")

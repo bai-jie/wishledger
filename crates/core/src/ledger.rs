@@ -221,6 +221,12 @@ CREATE TABLE IF NOT EXISTS plans(
   id INTEGER PRIMARY KEY AUTOINCREMENT, app TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS rules(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS wishes(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+-- 接着说的一串，见 wish/talk.rs：`talk` 是第一次的编号，自成一串的没有。排着的话开始做以后就删掉，
+-- `id` 是说它的那条命令，`wish` 是对着哪次说的
+CREATE TABLE IF NOT EXISTS wish_talks(wish INTEGER PRIMARY KEY, talk INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS wish_talk ON wish_talks(talk);
+CREATE TABLE IF NOT EXISTS wish_waiting(
+  id INTEGER PRIMARY KEY, talk INTEGER NOT NULL, wish INTEGER NOT NULL, time INTEGER NOT NULL, text TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS explanations(
   id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS looks(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
@@ -1073,6 +1079,7 @@ impl Store {
                    AND json_extract(body, '$.status') <> 'working'",
                 [before],
             )?;
+            crate::wish::talk::forget_before(tx, before)?;
             tx.execute(
                 // 账本里还留着它的回答时也留着，否则界面上看不到、也删不到
                 "DELETE FROM explanations WHERE json_extract(body, '$.ended') < ?1

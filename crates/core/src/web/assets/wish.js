@@ -152,6 +152,7 @@ async function one(root, { id }) {
   let unfollow;
   let seen;
   let stopped = false;
+  let watched = false;
   const begin = turns();
 
   /** 正在做的时候跟着进度；做完了就重画。 */
@@ -171,6 +172,7 @@ async function one(root, { id }) {
     if (stopped || turn.late()) return;
     if (w.status === "working") {
       watch();
+      watched = true;
     } else {
       unfollow?.();
       unfollow = undefined;
@@ -180,6 +182,8 @@ async function one(root, { id }) {
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = here && (await run("apps")).find((a) => a.app === w.result.app);
+    // 正看着时做好了、有界面可看的，换到旁边接着改的那一页；以后再来看这一页的留在这里
+    if (watched && w.status === "installed" && made?.ui) return replace(`#/bench/${wish}`);
     // 做好以后启用、停用、换了版本，这一页也跟着变
     const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, review,
       made && [made.name, made.status, made.active?.version, made.pending?.version]]);
@@ -267,7 +271,7 @@ function result(w, review, made) {
       current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
       current && review.needs?.filter((n) => n.makers?.length > 0).map((n) => h("p", {}, "“", u(n.title), "”要由别的应用来做，还没有装。wishledger 附带的", quoted(n.makers), n.makers.length > 1 && "都", "能做，下一步带你去装。")),
       !w.uninstalled && h("div", { class: "buttons wide" }, next,
-      h("a", { class: "button", href: `#/wish?app=${encodeURIComponent(r.app)}` }, "让模型接着改")))),
+      h("a", { class: "button", href: `#/bench/${w.id}` }, "在旁边接着改")))),
   !w.erased && r.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"),
     h("ul", { class: "rows tried" }, r.examples.map((e) => h("li", { class: "row" },
       h("span", { class: e.problems.length ? "no" : "yes", "aria-hidden": "true" }, e.problems.length ? "×" : "✓"),

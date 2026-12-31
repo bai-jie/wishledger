@@ -197,6 +197,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
         "/looks.css" => css(file!("looks.css")),
+        "/bench.css" => css(file!("bench.css")),
+        "/workbench.js" => js(file!("workbench.js")),
         "/looks.js" => js(file!("looks.js")),
         "/nav.js" => js(file!("nav.js")),
         "/samples.js" => js(file!("samples.js")),
@@ -377,6 +379,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Wish { .. }
         | ReplyWish { .. }
         | CancelWish { .. }
+        | SayNext { .. }
+        | UnsayNext { .. }
+        | WishTalk { .. }
+        | LookChanges { .. }
         | CheckFix { .. }
         | Fix { .. }
         | VersionChanges { .. }
@@ -396,6 +402,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Apps {}
         | Versions { .. }
         | Rollback { .. }
+        | CheckRollback { .. }
         | Problems {}
         | Records { .. }
         | Home {}

@@ -469,7 +469,7 @@ const monday = (d) => later(d, -((d.getDay() + 6) % 7));
  * `look(字, 不等)` 在写了 search_all 的地方搜的字变了，没有就不能搜；这一份 `info` 是搜什么画的在 `info.search`；
  * `still` 只是小样，不会动；`photo(from, place)` 在手机上拍一张、从相册选一张，见 phone.js；`chat` 问和停止正在写的回答，见 chat.js；`onsheet(放结果的地方)`：面板弹出了，关上时是 null；`picture` 向核心取一张图，`stale` 图已经换了一批，见 pictures.js；`busy` 正在做的，键是部件的名字。`info` 是命令 `app_view` 的结果。
  */
-export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, photo, chat, still, onsheet = () => {} }) {
+export function board({ act, enabled = () => !!act, busy = new Map(), picture, stale, code, look, photo, chat, still, marked, onsheet = () => {} }) {
   const pics = pictures(picture, stale);
   const drawn = canvases({ code, act, enabled, busy, calm, pictures: pics });
   const drafts = new Map();
@@ -585,6 +585,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
 
   function one(v, at) {
     const e = widget(v, at);
+    if (marked?.(v)) e.classList.add("fresh-part");
     const { key } = noteOf(e);
     return note(e, { key: key ?? v.type });
   }

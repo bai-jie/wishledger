@@ -35,6 +35,7 @@ import * as share from "/share.js";
 import * as timeline from "/timeline.js";
 import * as view from "/view.js";
 import * as wish from "/wish.js";
+import * as workbench from "/workbench.js";
 
 /** 名字、标题（页面自己还可以换）、画它的函数。 */
 const pages = [
@@ -47,6 +48,7 @@ const pages = [
   ["give", "交给哪个应用", give.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
+  ["bench", "接着改", workbench.show],
   ["sample", "现成的应用", samples.one],
   ["fix", null, fix.one],
   ["timeline", "动态", timeline.show],

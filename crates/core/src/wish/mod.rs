@@ -7,6 +7,7 @@
 pub mod fix;
 pub(crate) mod prompt;
 mod repair;
+pub mod talk;
 
 use std::{
     collections::HashMap,
@@ -590,6 +591,9 @@ impl Core {
                 }
             }
             running.remove(&w.id);
+            if w.status == WishStatus::Installed {
+                c.go_on_waiting(&mut running, &w);
+            }
             drop(running);
             drop(done);
             let title = match w.status {

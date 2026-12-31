@@ -214,6 +214,10 @@ pub fn need(c: &Command) -> Need {
         | Wish { .. }
         | ReplyWish { .. }
         | CancelWish { .. }
+        | SayNext { .. }
+        | UnsayNext { .. }
+        | WishTalk { .. }
+        | LookChanges { .. }
         | CheckFix { .. }
         | Fix { .. }
         | WishStatus { .. }
@@ -270,6 +274,7 @@ pub fn need(c: &Command) -> Need {
         | Enable { .. }
         | Disable { .. }
         | Rollback { .. }
+        | CheckRollback { .. }
         | CheckUninstall { .. }
         | Uninstall { .. }
         // 权限、规则、由谁来做、应用的设置；选文件夹时看得到这台电脑里的文件夹

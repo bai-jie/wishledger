@@ -224,6 +224,89 @@ async function lateAnswers() {
   await unseen("做了什么");
 }
 
+async function beside() {
+  step("接着改：做好了换到旁边，第一次照旧看权限");
+  const bench = async (t) => {
+    await type("textarea[name=say]", t);
+    await page.click(".bench-say button[type=submit]");
+  };
+  // 上一个对话框还在退下去时点不到，再试
+  const back = (n) => until(`换回版本 ${n}`, () => page.click(`dialog[open]:not([inert]) button[aria-label="换回版本 ${n}"]`).then(() => true, () => false));
+  const told = (t) => until(`对话框里“${t}”`, () => page.$eval("dialog[open]:not([inert])", (e, t) => e.innerText.includes(t), t));
+  const using = async () => JSON.parse(await cli("--json", "apps")).data.find((a) => a.app === "tally");
+  await go("#/wish");
+  await type("textarea[name=wish]", "帮我数数");
+  await click("许愿", "form");
+  await until("换到了旁边", () => page.evaluate(() => location.hash.startsWith("#/bench/")), 40000);
+  const here = await page.evaluate(() => location.hash);
+  await see("没列出来的一律不行");
+  assert.equal((await using()).active, null);
+  await click("同意并启用");
+  await until("打开了", () => page.evaluate(() => location.hash === "#/open/tally"));
+  await click("加一", ".app-ui");
+  await see("数到 1");
+
+  step("接着改：权限没变，在旁边看过就能启用");
+  await go(here);
+  await bench("能清零");
+  await see("版本 2 改好了", 40000);
+  await see("多了按钮“清零”");
+  await until("圈出来了", () => page.$(".bench-stage .fresh-part"));
+  await see("数到 1");
+  assert.equal((await using()).active.version, 1);
+  // 只能看，点不了
+  assert.ok(await page.$$eval(".bench-stage .app-ui-body button", (all) => all.length > 0 && all.every((b) => b.disabled || b.getAttribute("aria-disabled") === "true" || b.closest("[inert]"))));
+  await shot("接着改", { only: ["", "-深色", "-手机"] });
+  await click("看改了哪几行");
+  await see("清零");
+  await shot("接着改-代码", { only: ["", "-手机"] });
+  await page.click("input[name=bench-look][value=new]");
+  await click("启用版本 2");
+  await see("正在用版本 2");
+  assert.equal((await using()).active.version, 2);
+
+  step("接着改：写的时候说的排着，能撤回");
+  await bench("慢一点改");
+  await see("模型正在写");
+  await bench("不要这句");
+  await see("写完接着做");
+  await bench("再加归零");
+  await see("2 句");
+  await shot("接着改-排着", { only: ["", "-手机"] });
+  await page.click('button[aria-label="撤回：不要这句"]');
+  await see("1 句");
+  await see("版本 4 改好了", 60000);
+  await unseen("写完接着做");
+  const four = await using();
+  assert.deepEqual([four.active.version, four.pending.version], [2, 4]);
+
+  step("接着改：权限变多，旁边没有启用");
+  await bench("过百告诉我");
+  await see("版本 5 改好了", 40000);
+  await see("要你确认");
+  await see("同意并启用");
+  assert.equal(await page.$$eval("button", (all) => all.filter((b) => b.textContent.includes("启用版本")).length), 0);
+  await shot("接着改-要确认", { only: ["", "-手机"] });
+
+  step("接着改：换回，数据不变");
+  await click("换回以前的…");
+  await shot("接着改-换回", { only: ["", "-手机"] });
+  await back(4);
+  await told("没有启用过");
+  await click("换回版本 4", "dialog");
+  await until("只是待启用", async () => { const a = await using(); return a.active.version === 2 && a.pending?.version === 4; });
+  assert.equal(await page.$$eval("button", (all) => all.filter((b) => b.textContent.includes("启用版本")).length), 0);
+  await click("换回以前的…");
+  await back(1);
+  await told("换了马上就用");
+  await told("你存的 1 条数据都留着");
+  await click("换回版本 1", "dialog");
+  await see("正在用版本 1");
+  await see("数到 1");
+  const now = await using();
+  assert.deepEqual([now.active.version, now.pending], [1, null]);
+}
+
 async function fixing() {
   step("让模型修：看原因、选材料、看改了哪里、启用");
   // 画不出来的界面没有运行，错误带到许愿里
@@ -937,6 +1020,7 @@ async function wishes() {
   await see("内容已由你删除");
   await shot("许愿列表", { only: ["", "-手机"] });
 
+  await beside();
   await fixing();
 
   step("换外观：预览、试用、保留、换回去、恢复默认");

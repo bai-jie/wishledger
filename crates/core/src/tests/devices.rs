@@ -52,13 +52,14 @@ const OPERATE: &str = "
     permissions contract providers settings versions version_changes package bundled_app app_data app_data_list app_data_value
     timeline run undo_run undo_request uninstalled_apps approvals unanswered
     wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
+    say_next unsay_next wish_talk look_changes
     explanations explain explain_progress explanation_call
     look preview_look wish_look cancel_look_wish use_look keep_look back_look reset_look pin_apps set_app_look
     rules auto_allowed secrets mail_accounts secret_store models model_usage model_calls storage data_place about licenses";
 const APPROVE: &str = "
     answer fill_optional rerun dismiss accept_wish_notice
     update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable
-    enable_together discard_pending enable disable rollback check_uninstall uninstall
+    enable_together discard_pending enable disable rollback check_rollback check_uninstall uninstall
     set_permission set_through set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
     set_settings folders
     set_secret remove_secret set_model_service remove_model_service set_model_price set_model_config
@@ -434,6 +435,11 @@ const COVERED: &[(&str, &str, &str)] = &[
         "展开以后的，入口看 trial_info",
     ),
     ("uninstall.js", "check_uninstall", "点了卸载以后"),
+    (
+        "workbench.js",
+        "discard_pending check_rollback",
+        "点了换回以后，那里看 rollback",
+    ),
 ];
 
 /// 从别的设备打开时不能做的，页面要先说，不能点了才知道：每个文件里用到的这种命令，
