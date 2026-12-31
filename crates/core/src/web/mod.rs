@@ -75,6 +75,8 @@ const LICENSES: &str = "/licenses.txt";
 const ACT: &str = "/api/act";
 /// 在这一台上打开别的设备。只给自己的页面，别的设备不能经这一台再去别处
 const THERE: &str = "/api/there";
+/// 从拍的照片里认配对码。只给自己的页面
+const SCAN: &str = "/api/scan";
 /// 命令多久没做完就先回答“还在做”，由页面再来问。
 const WAIT: Duration = Duration::from_millis(1500);
 const MAX_JOBS: usize = 32;
@@ -438,7 +440,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
 fn most(path: &str) -> usize {
     match path {
         IMPORT | INSPECT => app_file::MAX_FILE,
-        ACT => picking::MAX_BODY,
+        ACT | SCAN => picking::MAX_BODY,
         _ => http::MAX_BODY,
     }
 }
@@ -493,6 +495,12 @@ fn error(e: CommandError) -> Reply {
 #[serde(deny_unknown_fields)]
 struct Sample {
     sample: String,
+}
+/// 一张照片，整个文件，base64。
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Photo {
+    data: String,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -686,6 +694,12 @@ impl Web {
                 Some(t) => t.answer(content),
                 None => error(invalid("这一台没有连着别的设备")),
             },
+            SCAN if from.is_none() => {
+                match body::<Photo>(content).and_then(|p| self.system.read_pairing_photo(&p.data)) {
+                    Ok(code) => reply(json!({"ok": {"code": code}}).to_string().into_bytes()),
+                    Err(e) => error(e),
+                }
+            }
             _ => Reply::text(404, "没有这个接口"),
         }
     }

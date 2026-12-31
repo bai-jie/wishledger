@@ -210,6 +210,13 @@ export async function there(what, device) {
   return answer.ok;
 }
 
+/** 认出照片里的配对码。只认出来，不配对。 */
+export async function scan(photo) {
+  const answer = await post("/api/scan", { data: await base64(photo) }, 120_000);
+  if (answer.error) throw new ApiError(answer.error.code, answer.error.message);
+  return answer.ok.code;
+}
+
 /** 安装包里的第三方许可证清单，几百 KB 的文字；自己编译的没有。不经过命令：安卓上由外壳直接给。 */
 export async function thirdParty() {
   let r;

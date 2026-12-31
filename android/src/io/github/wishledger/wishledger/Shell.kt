@@ -136,6 +136,7 @@ class Shell(private val at: MainActivity) {
     private fun status() = JSONObject()
         .put("files", Environment.isExternalStorageManager())
         .put("notifications", Notes.allowed(at))
+        .put("local", local())
         .put("exact", Alarms.exact(at))
         .put("battery", at.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(at.packageName))
         .put("keep", Choices.keep(at))
@@ -143,6 +144,10 @@ class Shell(private val at: MainActivity) {
         .put("stopped", Choices.stopped(at))
         .put("maker", Build.MANUFACTURER)
         .put("failure", Core.failure ?: JSONObject.NULL)
+
+    /** 能不能连同一个 Wi-Fi 下的别的机器。Android 17 起才要用户另外许可。 */
+    private fun local() = Build.VERSION.SDK_INT < Build.VERSION_CODES.CINNAMON_BUN ||
+        at.checkSelfPermission(LOCAL) == PackageManager.PERMISSION_GRANTED
 
     private fun ask(what: String) {
         val us = Uri.fromParts("package", at.packageName, null)
@@ -158,16 +163,24 @@ class Shell(private val at: MainActivity) {
             )
             "notifications" ->
                 if (at.checkSelfPermission(NOTIFY) == PackageManager.PERMISSION_GRANTED) notificationSettings()
-                else {
-                    askedAt = SystemClock.elapsedRealtime()
-                    at.requestPermissions(arrayOf(NOTIFY), ASK_NOTIFY)
-                }
+                else request(NOTIFY, ASK_NOTIFY)
+            // 给过了又来打开的，是想收回；拒绝过两次的见 `answered`
+            "local" -> if (local()) open() else request(LOCAL, ASK_LOCAL)
         }
+    }
+
+    private fun request(permission: String, code: Int) {
+        askedAt = SystemClock.elapsedRealtime()
+        at.requestPermissions(arrayOf(permission), code)
     }
 
     /** 拒绝过两次系统就不再问，马上回答“不许”，只能到设置里打开。 */
     fun answered(code: Int, yes: Boolean) {
-        if (code == ASK_NOTIFY && !yes && SystemClock.elapsedRealtime() - askedAt < 700) notificationSettings()
+        if (yes || SystemClock.elapsedRealtime() - askedAt >= 700) return
+        when (code) {
+            ASK_NOTIFY -> notificationSettings()
+            ASK_LOCAL -> open()
+        }
     }
 
     private fun notificationSettings() =
@@ -312,9 +325,11 @@ class Shell(private val at: MainActivity) {
         const val ASK_NOTIFY = 2
         const val OPEN = 3
         const val PHOTO = 4
+        const val ASK_LOCAL = 5
         private const val SNAP = "snap"
         /** 和核心的 `version::release_page` 拼出来的一样。 */
         private val RELEASE = Regex("https://github\\.com/[\\w-][\\w.-]*/[\\w-][\\w.-]*/releases/tag/dev-[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{6}-[0-9a-f]{7}")
+        private const val LOCAL = Manifest.permission.ACCESS_LOCAL_NETWORK
         private const val NOTIFY = Manifest.permission.POST_NOTIFICATIONS
     }
 }
