@@ -64,6 +64,8 @@ mod home;
 mod looks;
 /// 旧格式的数据升上来。
 pub(crate) mod migrate;
+/// 使用记录：按谁用的合计、每一次。
+mod model_usage;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 #[cfg(target_os = "linux")]

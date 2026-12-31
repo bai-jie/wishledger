@@ -818,6 +818,10 @@ fn a_hostile_window_on_the_phone_is_held_back() {
     }
     drop(held);
     let said: Vec<_> = all.into_iter().map(|a| a.join().unwrap()).collect();
-    assert_eq!(said.iter().filter(|s| **s == 429).count(), ASKING);
+    assert_eq!(
+        said.iter().filter(|s| **s == 429).count(),
+        ASKING,
+        "{said:?}"
+    );
     assert_eq!(window.asking.load(Ordering::SeqCst), 0);
 }

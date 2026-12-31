@@ -147,6 +147,7 @@ struct Net {
     endpoint: Endpoint,
     core: Arc<ToCore>,
     relays: Vec<Helping>,
+    names: relay::Names,
     /// 这台自己帮别的设备连接，要在公网上听陌生人说话
     helps: bool,
     known: Mutex<(HashSet<NetworkKey>, bool)>,
@@ -163,7 +164,8 @@ struct Net {
 
 /// 一直跑到核心不说话了为止；返回启动不了的原因。
 pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -> String {
-    let endpoint = match bind(&start).await {
+    let names = relay::Names::new(&start.relays);
+    let endpoint = match bind(&start, &names).await {
         Ok(e) => e,
         Err(why) => return why,
     };
@@ -171,6 +173,7 @@ pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -
         endpoint,
         core,
         relays: start.relays,
+        names,
         helps: !start.outside.is_empty(),
         known: Mutex::default(),
         gate: Gate::new(),
@@ -207,6 +210,7 @@ pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -
                 net.look(Duration::ZERO);
             }
             (ToNetwork::Known(known), _) => net.know(known),
+            (ToNetwork::Near { certificate, ips }, _) => net.names.moved(certificate, &ips),
             (ToNetwork::Route { id, key }, _) => {
                 let route = net.route(key);
                 net.core.say(&FromNetwork::Route { id, route });
@@ -219,7 +223,7 @@ pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -
     "核心退出了".into()
 }
 
-async fn bind(start: &Start) -> Result<Endpoint, String> {
+async fn bind(start: &Start, names: &relay::Names) -> Result<Endpoint, String> {
     let free = || {
         let s = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
         s.local_addr().ok().map(|a| a.port())
@@ -243,7 +247,7 @@ async fn bind(start: &Start) -> Result<Endpoint, String> {
             .alpns(alpns)
             .relay_mode(relay::mode(&start.relays))
             .ca_tls_config(relay::certificates(&start.relays))
-            .dns_resolver(relay::names(&start.relays))
+            .dns_resolver(names.resolver())
             .transport_config(transport.clone())
             .clear_ip_transports()
             .bind_addr((Ipv4Addr::UNSPECIFIED, port))

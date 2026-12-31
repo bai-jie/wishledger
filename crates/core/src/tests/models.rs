@@ -1168,10 +1168,10 @@ fn finish_calls(e: &Env) {
 }
 
 /// 问一次模型；返回出错的原因，没出错为空。
-type Asker = fn(&Fake, &Env) -> Option<String>;
+pub(super) type Asker = fn(&Fake, &Env) -> Option<String>;
 
 /// 应用、许愿、审批、解释应用。
-const ASKERS: [(&str, Asker); 4] = [
+pub(super) const ASKERS: [(&str, Asker); 4] = [
     ("app:notes/sort", |f, e| {
         f.says("好");
         e.trigger("notes").entry.error
@@ -1202,7 +1202,7 @@ const ASKERS: [(&str, Asker); 4] = [
     }),
 ];
 
-fn with_askers(set: impl FnOnce(&mut SystemOptions)) -> (Fake, Env) {
+pub(super) fn with_askers(set: impl FnOnce(&mut SystemOptions)) -> (Fake, Env) {
     let (f, e) = (Fake::new(), Env::with(set));
     f.add(&e);
     e.enable(app("notes", ASK));
@@ -1382,6 +1382,7 @@ fn a_question_goes_to_the_service_that_was_checked() {
     save_service(&e, Some(&service), other.service(), Some(KEY));
     let q = crate::model_call::Question {
         what: "try",
+        source: None,
         instructions: "问",
         content: None,
         images: &[],

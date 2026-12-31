@@ -192,6 +192,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/home.js" => js(file!("home.js")),
         "/about.js" => js(file!("about.js")),
         "/download.js" => js(file!("download.js")),
+        "/phone-update.js" => js(file!("phone-update.js")),
         "/me.js" => js(file!("me.js")),
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
@@ -235,6 +236,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
+        "/costs.js" => js(file!("costs.js")),
         "/return.js" => js(file!("return.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
@@ -340,6 +342,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UnlockSecrets {}
         | MoveSecrets { .. }
         | Models {}
+        | ModelUsage { .. }
+        | ModelCalls { .. }
         | SetModelService { .. }
         | RemoveModelService { .. }
         | SetModelPrice { .. }

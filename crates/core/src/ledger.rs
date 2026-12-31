@@ -236,6 +236,10 @@ CREATE TABLE IF NOT EXISTS model_calls(
   -- 正在问，和估算它要花多少
   running INTEGER NOT NULL DEFAULT 0, expected REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS model_calls_time ON model_calls(time);
+-- 每次提问是为了哪条记录，见 model_usage.rs。`call` 是 model_calls 的 rowid，`time` 也要一样才算；`at` 是系统时间
+CREATE TABLE IF NOT EXISTS model_call_links(
+  call INTEGER PRIMARY KEY, time INTEGER NOT NULL, at INTEGER NOT NULL,
+  kind TEXT NOT NULL, record INTEGER NOT NULL, stopped INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS agent_workdirs(path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS timers(

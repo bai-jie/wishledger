@@ -79,6 +79,25 @@ export async function devices({ host, context, page, until, sleep, step, shot })
   assert.equal((await host.far_cli("approve", String(p.id), p.digest)).code, 0);
   await until("在那台上批准了就发", async () => (await sent()).slice(before.length).join() === "发第一条,发第二条");
 
+  step("另一台的“花费”：只能操作也看得到，点一次到它自己那一页");
+  assert.equal((await host.far_cli("models", "add-service", await host.chat_service(), "--title", "陪聊", "--no-key")).code, 0);
+  const [service] = (await farData("models")).services;
+  assert.equal((await host.far_cli("models", "add", service.id, "fake/quick", "--title", "快的")).code, 0);
+  const notice = (await host.far_ask({ command: "wish_notice" })).data;
+  await host.far_ask({ command: "accept_wish_notice", to: notice.to });
+  await host.far_ask({ command: "wish", text: "每天提醒我浇花" });
+  await go("#/resources/costs");
+  await says("24 小时内一共问了");
+  await until("那次许愿", async () => {
+    const a = await inside().$("#main a.row[href^='#/wish/']");
+    await a?.click();
+    return !!a;
+  });
+  await says("每天提醒我浇花");
+  await click("花费", "#main");
+  await says("24 小时内一共问了");
+  await shot("另一台设备-花费", { only: ["", "-手机"] });
+
   step("和另一台断开：不说做了，连上接着用；移除以后马上进不去");
   await go("#/open/todo");
   await inside().waitForSelector(".app-ui input[name=field-title]");

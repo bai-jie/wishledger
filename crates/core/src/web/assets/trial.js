@@ -3,6 +3,7 @@
 import { ApiError, run } from "/api.js";
 import { action, block, button, field, fill, h, inlineOrBlock, message, toast, u } from "/dom.js";
 import { may } from "/guest.js";
+import { turnOn } from "/contents.js";
 import { doing, follow, set } from "/progress.js";
 import { askCloud, effort, place } from "/resources.js";
 import { exactMoney, tag, time } from "/words.js";
@@ -22,7 +23,7 @@ export function trying(o) {
       body.hidden = true;
       return;
     }
-    fill(body, await panel(o.request_id));
+    fill(body, await panel(o.request_id, o.records_input === false));
     body.hidden = false;
   }, {}, "正在读取…");
   return h("div", { class: "trial-open" }, open, body);
@@ -34,7 +35,8 @@ async function load(request) {
   return { info, data: await run("models") };
 }
 
-async function panel(request) {
+/** `above`：上面已经有打开记录的开关。 */
+async function panel(request, above) {
   const { info, data } = await load(request);
   const answers = h("div", { class: "trial-answers" });
   const cards = new Map();
@@ -54,8 +56,8 @@ async function panel(request) {
   };
   fill(answers, show({ ...info.original, original: true }), info.trials.map(show));
   if (info.problem) {
-    return [h("p", {}, info.problem, "。",
-      info.turn_on && h("a", { href: `#/app/${encodeURIComponent(info.app)}` }, "去应用页")),
+    return [h("p", {}, info.problem, "。"),
+      info.turn_on && !above && turnOn(info.app, "这个应用"),
     info.trials.length > 0 && answers];
   }
   if (data.configs.length === 0) {

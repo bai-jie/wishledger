@@ -3,7 +3,8 @@
 import { ApiError, run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, opening, source } from "/apps.js";
-import { deleteContents, ERASED, recordInput, size } from "/contents.js";
+import { deleteContents, ERASED, recordInput, size, unrecorded } from "/contents.js";
+import { fromCosts } from "/costs.js";
 import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
@@ -145,6 +146,7 @@ async function start(root, { query, shared }) {
 
 async function one(root, { id }) {
   const wish = Number(id);
+  const costs = fromCosts();
   const reply = h("textarea", { rows: "3", maxlength: "10000", name: "reply" });
   let now;
   let unfollow;
@@ -186,7 +188,7 @@ async function one(root, { id }) {
     // 出错的原因里说过为什么接不下去，就不再说一遍
     const told = w.stuck && w.error?.includes(w.stuck);
     const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
-    refill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
+    refill(root, costs ?? h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",
@@ -297,9 +299,10 @@ export function sent(title, read) {
   const text = (name, value) => value && h("details", {}, h("summary", {}, name), block(value, { max: 40 }));
   const load = async () => {
     const all = await read();
+    const on = all.some((c) => !c.input_recorded && !c.missing) && (await run("wish_notice")).records_input;
     fill(box, h("ol", { class: "plain calls" }, all.map((c) => h("li", {}, time(c.time), " 发给 ", u(c.to), `，${size(c.bytes)}`,
       c.missing ? h("p", { class: "hint" }, "看不到内容：", u(c.missing))
-        : !c.input_recorded && h("p", { class: "hint" }, "没有记录发出去的内容。要看的话，在“许愿”页的“更多”里打开“记录发给模型的完整内容”，之后的就会记。"),
+        : !c.input_recorded && unrecorded(null, "许愿和解释应用", on),
       text("固定的说明", c.instructions), text("发出去的内容", c.content), text("模型写的", c.output),
       c.error && h("p", { class: "error-text" }, u(c.error))))));
   };

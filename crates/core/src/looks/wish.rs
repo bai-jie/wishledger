@@ -7,7 +7,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use schemars::JsonSchema;
@@ -22,6 +22,7 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     model_call::Question,
+    model_usage::{ByCommand, Source},
     models::{Chosen, Cost, WISH},
     text::clip,
     wish,
@@ -242,6 +243,7 @@ impl Core {
             Chosen::Model(m) => {
                 let q = Question {
                     what: WISH,
+                    source: Some(Source::Look(id)),
                     instructions: prompt::SYSTEM,
                     content: Some(&content),
                     images: &[],
@@ -266,7 +268,7 @@ impl Core {
                     },
                 }
             }
-            Chosen::Command(c) => self.look_from_command(c.clone(), content, &stopped),
+            Chosen::Command(c) => self.look_from_command(id, c.clone(), content, &stopped)?,
         };
         let mut reply = json!({"model": a.model, "cost": a.cost});
         match &a.error {
@@ -330,10 +332,11 @@ impl Core {
     /// 用外部命令问。默认的命令把要求和格式写在参数里，换成这里的；用户自己的命令，要求写在前面。
     fn look_from_command(
         &self,
+        id: i64,
         mut c: LlmConfig,
         content: String,
         stopped: &dyn Fn() -> Option<String>,
-    ) -> Answer {
+    ) -> DbResult<Answer> {
         let schema = prompt::output_schema().to_string();
         let mut swap = |from: &str, to: &str| {
             let all = c.command.iter_mut().filter(|a| *a == from);
@@ -349,18 +352,30 @@ impl Core {
             ),
         };
         let max = c.max_usd().filter(|m| *m > 0.0).map(Cost::usd);
+        let mut used = ByCommand {
+            model: None,
+            cost_usd: None,
+            max_usd: c.max_usd(),
+            failed: true,
+            stopped: false,
+            began: Instant::now(),
+        };
         let done = self
             .with_llm_place(|p| llm::call(&c, p, TIME, text, MAX_OUTPUT, stopped))
             .unwrap_or_else(|e| Err(e.into()));
         let (code, out, err) = match done {
             Ok(r) => r,
             Err(e) => {
-                return Answer {
+                if e.started {
+                    used.stopped = stopped().is_some();
+                    self.note_command(WISH, Source::Look(id), used)?;
+                }
+                return Ok(Answer {
                     // 可能已经花了钱
                     cost: max.filter(|_| e.started),
                     error: Some(format!("外部命令：{}", e.reason)),
                     ..Answer::default()
-                };
+                });
             }
         };
         let r = llm::unwrap(&out);
@@ -370,7 +385,11 @@ impl Core {
             _ if code != Some(0) => Some(clip(err.lines().next().unwrap_or("没有说明原因"), 300)),
             _ => None,
         };
-        Answer {
+        used.model = r.model.clone();
+        used.cost_usd = r.cost_usd;
+        used.failed = failed.is_some();
+        self.note_command(WISH, Source::Look(id), used)?;
+        Ok(Answer {
             raw: match &r.output {
                 Ok(v) if check_value(v).is_ok() => v.clone(),
                 _ => json!(clip(&out, 100_000)),
@@ -379,7 +398,7 @@ impl Core {
             model: r.model,
             cost,
             error: failed.map(|e| format!("外部命令失败：{e}")),
-        }
+        })
     }
 }
 

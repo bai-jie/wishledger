@@ -9,7 +9,7 @@
 
 use std::{
     collections::BTreeSet,
-    net::{IpAddr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
+    net::{IpAddr, Ipv6Addr, SocketAddr, TcpStream, ToSocketAddrs, UdpSocket},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -32,6 +32,7 @@ use crate::{
         certificate::CertificateSeed,
         code::Code,
         control::{Known, NetworkSeed},
+        links::Line,
         network::{CertificateSum, NetworkKey, Relay},
         process::Setup,
         relay::{self, Pass, RelayProcess},
@@ -55,6 +56,8 @@ const DAYS: i64 = 30;
 const DAY: i64 = 86_400_000;
 /// 配对好了以后，等那台说它帮忙连接，最多等多久。
 const TOLD: Duration = Duration::from_secs(60);
+/// 一台帮忙连接的，最多记几个局域网地址。
+const NEAR: usize = 4;
 /// 域名最长多少（RFC 1035）。
 const NAME: usize = 253;
 
@@ -73,6 +76,9 @@ pub(crate) struct Offer {
     pub address: String,
     pub port: u16,
     pub certificate: CertificateSum,
+    /// 在它的局域网里是哪几个地址，端口一样。只跟“我的设备”说；旧版没有
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub near: Vec<IpAddr>,
 }
 
 /// 帮忙连接现在怎样。
@@ -182,6 +188,37 @@ fn resolve(address: &str, port: u16) -> Vec<SocketAddr> {
     all
 }
 
+/// 其中局域网里的，最多 [`NEAR`] 个，顺序总是一样。`172.` 的多半是虚拟的网卡，放在后面。
+fn near(ips: impl IntoIterator<Item = IpAddr>) -> Vec<IpAddr> {
+    let private = |ip: IpAddr| match ip {
+        IpAddr::V4(ip) if ip.is_private() => Some(ip),
+        _ => None,
+    };
+    let all: BTreeSet<_> = (ips.into_iter().filter_map(private))
+        .map(|ip| (ip.octets()[0] == 172, ip))
+        .collect();
+    all.into_iter()
+        .take(NEAR)
+        .map(|(_, ip)| ip.into())
+        .collect()
+}
+
+/// 直连着的那台是不是和这一台在同一个局域网里：这样的话，它连不连得到都说明不了外面的能不能。
+/// `own`：这一台的地址；`outside`：从外面看这一台在哪里。
+fn beside(there: IpAddr, own: &[SocketAddr], outside: IpAddr) -> bool {
+    // 在外面看也是同一个地址的，是路由器把它转了回来
+    if !is_public(there) || there == outside {
+        return true;
+    }
+    // 同一个局域网里的 IPv6 地址也是公网的，前一半一样
+    let IpAddr::V6(there) = there else {
+        return false;
+    };
+    let half = |ip: Ipv6Addr| ip.to_bits() >> 64;
+    own.iter()
+        .any(|a| matches!(a.ip(), IpAddr::V6(ip) if half(ip) == half(there)))
+}
+
 /// 写得对不对：不解析，只看是不是 IP 或域名。
 fn check_address(text: &str) -> CommandResult<String> {
     let bad = |m: &str| Err(error(CommandErrorCode::Invalid, m));
@@ -270,6 +307,7 @@ impl Core {
                     host: Some(key),
                     pass: pass.map(|(_, word)| word),
                     relay,
+                    near: offer.near,
                 });
             } else {
                 missing.push((offer.address, offer.port));
@@ -506,8 +544,8 @@ impl Core {
         Ok(())
     }
 
-    /// 问候时告诉对方的；没有打开就没有。
-    pub(super) fn own_offer(&self) -> DbResult<Option<Offer>> {
+    /// 问候时告诉对方的；没有打开就没有。`ips`：这一台的地址，只有对“我的设备”才给。
+    pub(super) fn own_offer(&self, ips: &[SocketAddr]) -> DbResult<Option<Offer>> {
         let Some(at) = self.config::<HelpingAt>(HELPING)? else {
             return Ok(None);
         };
@@ -517,6 +555,7 @@ impl Core {
             certificate: r.at([127, 0, 0, 1].into()).certificate,
             address: at.address,
             port: at.port,
+            near: near(ips.iter().map(SocketAddr::ip)),
         }))
     }
 
@@ -540,27 +579,38 @@ impl Core {
         // 别人的设备不用：它会看到这一台和谁连、什么时候
         let mine = self.device(who)?.is_some_and(|d| d.mine);
         let ok = |o: &Offer| check_address(&o.address).is_ok_and(|a| a == o.address) && o.port > 0;
-        let new = said.filter(|o| mine && ok(o));
+        let mut new = said.filter(|o| mine && ok(o));
+        if let Some(o) = &mut new {
+            // 不能让这一台去连局域网里随便哪个端口：中转的都在 1024 以上
+            let ips = std::mem::take(&mut o.near);
+            o.near = near(ips.into_iter().filter(|_| o.port >= 1024));
+        }
         let sum = new.as_ref().map(|o| o.certificate);
+        let mut only_near = None;
         let changed = self.store.tx(|tx| {
             let key = who.to_string();
             let old: Option<String> = tx
                 .prepare_cached("SELECT offer FROM device_helps WHERE device = ?1")?
                 .query_row([&key], |r| r.get(0))
                 .optional()?;
-            let new = new.map(|o| to_value(&o).to_string());
+            let old = old.map(|o| json_column::<Offer>(&o)).transpose()?;
             if old == new {
                 return Ok(false);
             }
-            match &new {
+            if let (Some(old), Some(new)) = (old, &new) {
+                let near = new.near.clone();
+                let same = Offer { near, ..old } == *new;
+                only_near = same.then(|| (new.certificate, new.near.clone()));
+            }
+            match new.map(|o| to_value(&o).to_string()) {
                 Some(o) => tx.execute(
                     "INSERT OR REPLACE INTO device_helps(device, offer) VALUES(?1, ?2)",
-                    [&key, o],
+                    [&key, &o],
                 )?,
                 None => tx.execute("DELETE FROM device_helps WHERE device = ?1", [&key])?,
             };
             // 它不再帮忙的，下次打开网络时才不用：现在重开会断开已经直连的
-            Ok(new.is_some())
+            Ok(sum.is_some() && only_near.is_none())
         })?;
         // 它亲口说过了，不用再照配对码里的
         self.linking
@@ -570,6 +620,11 @@ impl Core {
             .take_if(|b| Some(b.relay.certificate) == sum);
         if changed {
             self.linking.helping.reopen(false);
+        }
+        // 只换了局域网地址，不用为它断开
+        let on = self.linking.state().on.clone();
+        if let (Some((certificate, ips)), Some(on)) = (only_near, on) {
+            on.network.near(certificate, ips);
         }
         Ok(())
     }
@@ -684,24 +739,39 @@ impl Core {
         })
     }
 
-    /// 请认得的设备从外面连一次。
+    /// 请认得的设备从外面连一次。和这一台在同一个局域网里的不算，换别的。
     fn try_from_outside(&self, on: &On, at: &HelpingAt, first: SocketAddr) -> Vec<String> {
         let Ok(all) = self.devices() else {
             return vec![];
         };
         let ask = to_value(&first).to_string();
-        let mut asked = None;
+        let own = on.network.address().map(|a| a.ips).unwrap_or_default();
+        let near = |line: &Line| {
+            let direct = line.route().and_then(|r| r.direct);
+            direct.is_some_and(|a| beside(a.ip(), &own, first.ip()))
+        };
+        let (mut asked, mut inside) = (None, None);
         for d in all.iter().filter(|d| d.mine) {
             let Some(line) = on.links.to(&d.key) else {
                 continue;
             };
-            let said = match line.now().up {
+            let up = line.now().up;
+            if up && near(&line) {
+                inside = Some(d.name.clone());
+                continue;
+            }
+            let said = match up {
                 true => Some(line.ask(TRY, ask.as_bytes())),
                 false => line.reach(TRY, ask.as_bytes()),
             };
             if let Some(Ok(a)) = said
                 && a.status == 200
             {
+                // 刚连上的，现在才知道是怎么连着的
+                if near(&line) {
+                    inside = Some(d.name.clone());
+                    continue;
+                }
                 let udp = line.route().and_then(|r| r.direct);
                 let udp = udp.is_some_and(|a| is_public(a.ip()));
                 asked = Some((d.name.clone(), a.body == b"yes", udp));
@@ -709,16 +779,20 @@ impl Core {
             }
         }
         let port = at.port;
-        match asked {
-            None => vec![format!(
+        match (asked, inside) {
+            (None, Some(name)) => vec![format!(
+                "“{name}”和这一台在同一个局域网里，这次不算：让它换到别的网络（如手机热点）再试。{}",
+                firewall(port)
+            )],
+            (None, None) => vec![format!(
                 "还没有从外面试过：没有在线的“我的设备”。{}",
                 firewall(port)
             )],
-            Some((name, tcp, udp)) => {
+            (Some((name, tcp, udp)), _) => {
                 let mut out = vec![match tcp {
                     true => format!("“{name}”从外面连得到 TCP {port}"),
                     false => format!(
-                        "“{name}”连不到 TCP {port}。它和这一台在同一个局域网里的话，这次不算：有的路由器不让里面的设备连自己的公网地址，让它换到别的网络（如手机热点）再试。不在一起的话，多半是没有放行。{}",
+                        "“{name}”从外面连不到 TCP {port}，多半是没有放行。{}",
                         firewall(port)
                     ),
                 }];
@@ -838,6 +912,35 @@ mod tests {
             "例子.com",
         ] {
             assert!(check_address(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn only_a_few_private_addresses_are_told() {
+        let all = "172.17.0.1 8.8.4.4 192.168.1.5 127.0.0.1 169.254.1.1 100.64.0.1 10.0.0.9 fd00::1 192.168.1.5";
+        let ips = |s: &str| -> Vec<IpAddr> { s.split(' ').map(|a| a.parse().unwrap()).collect() };
+        assert_eq!(near(ips(all)), ips("10.0.0.9 192.168.1.5 172.17.0.1"));
+        let many = (1..=9).map(|n| IpAddr::from([10, 0, 0, n]));
+        assert_eq!(near(many).len(), NEAR);
+    }
+
+    #[test]
+    fn a_device_beside_this_one_is_not_outside() {
+        let own = ["192.168.1.5:7443", "[2606:4700:1:2::5]:7443"].map(|a| a.parse().unwrap());
+        for (there, want) in [
+            ("192.168.1.9", true),
+            ("2606:4700:1:2::9", true),
+            // 路由器转回来的
+            ("8.8.4.4", true),
+            ("8.8.8.8", false),
+            ("2606:4700:1:3::9", false),
+        ] {
+            let outside = "8.8.4.4".parse().unwrap();
+            assert_eq!(
+                beside(there.parse().unwrap(), &own, outside),
+                want,
+                "{there}"
+            );
         }
     }
 

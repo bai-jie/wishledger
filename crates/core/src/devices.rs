@@ -239,6 +239,8 @@ pub fn need(c: &Command) -> Need {
         | Secrets {}
         | SecretStore {}
         | Models {}
+        | ModelUsage { .. }
+        | ModelCalls { .. }
         | Storage {}
         | DataPlace {}
         | About {}

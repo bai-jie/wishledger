@@ -15,7 +15,9 @@ class App : Application() {
         // 上次被系统结束时留下的，那些请求已经作废
         Notes.closeWaiting(this)
         noticeStopped()
+        val started = System.currentTimeMillis()
         Thread {
+            Update.clean(this, started)
             SharedFiles.clean(this)
             Photos.clean(this, all = false)
         }.start()

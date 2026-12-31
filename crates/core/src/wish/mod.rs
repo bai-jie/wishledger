@@ -14,6 +14,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicU8, Ordering},
     },
+    time::Instant,
 };
 
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -33,6 +34,7 @@ use crate::{
     llm::{self, LlmUse},
     manifest::{Example, Manifest, Package, PermissionSpec, ScopeItem},
     model_call::Question,
+    model_usage::{ByCommand, Source},
     models::{Chosen, Cost, Model, USD, WISH, add_cost},
     news::SYSTEM,
     sandbox::Stop,
@@ -390,7 +392,7 @@ impl Core {
         w.too_many()
     }
 
-    fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
+    pub(crate) fn find_wish(&self, id: i64) -> DbResult<Option<Wish>> {
         self.store.tx(|tx| {
             tx.query_row("SELECT body FROM wishes WHERE id = ?1", [id], |r| {
                 json_column(&r.get::<_, String>(0)?)
@@ -875,6 +877,7 @@ impl Core {
             }
         };
         self.progress.wish_external(w.id);
+        let began = Instant::now();
         let done = self
             .with_llm_place(|p| llm::call(&config, p, time, text, MAX_OUTPUT, stopped))
             .unwrap_or_else(|e| Err(e.into()));
@@ -884,6 +887,18 @@ impl Core {
             Err(e) => {
                 // 可能已经花了钱
                 let cost = (e.started && max_usd > 0.0).then(|| Cost::usd(max_usd));
+                if e.started {
+                    let used = ByCommand {
+                        model: None,
+                        cost_usd: None,
+                        max_usd: config.max_usd(),
+                        failed: true,
+                        stopped: stopped().is_some(),
+                        began,
+                    };
+                    self.note_command(WISH, Source::Wish(w.id), used)
+                        .map_err(db)?;
+                }
                 let e = e.reason;
                 self.record_wish(w.id, "reply", json!({"error": e, "counted": cost}))
                     .map_err(db)?;
@@ -909,8 +924,18 @@ impl Core {
             _ => body["output"] = json!(clip(&out, 100_000)),
         }
         self.record_wish(w.id, "reply", body).map_err(db)?;
-        w.calls.push(call);
         let reported = r.output.as_ref().is_err_and(|e| e.starts_with("出错"));
+        let used = ByCommand {
+            model: call.model.clone(),
+            cost_usd: r.cost_usd,
+            max_usd: config.max_usd(),
+            failed: reported || code != Some(0),
+            stopped: false,
+            began,
+        };
+        self.note_command(WISH, Source::Wish(w.id), used)
+            .map_err(db)?;
+        w.calls.push(call);
         if reported || code != Some(0) {
             let why = match &r.output {
                 Err(e) if reported => e.clone(),
@@ -932,6 +957,7 @@ impl Core {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let q = Question {
             what: WISH,
+            source: Some(Source::Wish(w.id)),
             instructions: prompt::SYSTEM,
             content: Some(text),
             images: &[],
