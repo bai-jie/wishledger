@@ -9,6 +9,7 @@ mod data;
 mod desktop;
 mod explain;
 mod fix;
+mod link_try;
 mod looks;
 mod models;
 // 弹哪些通知，和桌面版同一份
@@ -44,7 +45,7 @@ use wishledger_core::{
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
-    keyring,
+    keyring, link,
     llm::{Place, find_program},
     manifest::Package,
     os_sandbox,
@@ -311,6 +312,12 @@ enum Sub {
     /// 安卓版运行它，不是给人用的
     #[command(name = "__android", hide = true)]
     Android,
+    /// 试设备互联的网络，两台机器上各跑一头；不碰数据目录
+    #[command(name = "__try-link", hide = true)]
+    TryLink {
+        #[command(subcommand)]
+        end: link_try::End,
+    },
 }
 
 #[derive(Subcommand)]
@@ -755,6 +762,9 @@ impl Drop for Finish<'_> {
 }
 
 fn run(args: Args) -> Result<(), String> {
+    if let Sub::TryLink { end } = args.command {
+        return link_try::run(end);
+    }
     let o = options(&args)?;
     let args = match args.command {
         Sub::Serve { no_notifications } => {
@@ -794,7 +804,8 @@ fn run(args: Args) -> Result<(), String> {
         | Sub::Autostart { .. }
         | Sub::Agent(_)
         | Sub::Mcp(_)
-        | Sub::Licenses => unreachable!(),
+        | Sub::Licenses
+        | Sub::TryLink { .. } => unreachable!(),
         Sub::Wish(a) => return wish::run(&c, a, args.json),
         Sub::Fix(a) => return fix::run(&c, a, args.json),
         Sub::Changes { app, from, to } => Command::VersionChanges { app, from, to },
@@ -1227,6 +1238,7 @@ fn main() -> ExitCode {
     match raw.next().as_deref() {
         Some(sandbox::HELPER) => sandbox::helper_main(),
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
+        Some(link::process::HELPER) => wishledger_link::main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }

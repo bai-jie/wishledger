@@ -934,7 +934,7 @@ claude（操作系统级沙箱；内置工具全关）
 
 ## 10. 暂不做
 
-Android（试验结果见 [android.md](android.md)）、分享和市场、应用执行 shell 命令（agent 可以，见第 9 节里程碑 5）、应用删除文件、多设备同步。
+Android（试验结果见 [android.md](android.md)）、分享和市场、应用执行 shell 命令（agent 可以，见第 9 节里程碑 5）、应用删除文件、设备互联（方案见 [devices.md](devices.md)，不做同步）。
 
 ## 11. 待决定
 

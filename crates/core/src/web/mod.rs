@@ -15,7 +15,7 @@
 //! 别的设备打开的也是这个界面，请求从 `Web::call_from` 进来：路径要什么权限在 `path_needs`，
 //! 每个用户命令的在 `devices.rs` 的 `need`；结果只给发起的那一台。
 
-mod http;
+pub(crate) mod http;
 #[cfg(test)]
 mod showcase;
 
