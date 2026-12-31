@@ -684,6 +684,11 @@ fn a_refused_login_is_not_tried_over_and_over() {
         tried += logins(&mail);
     }
     assert!((1..=3).contains(&tried), "一天里试了 {tried} 次");
+    assert_eq!(
+        e.note_titles(),
+        [format!("收不了 {USER} 的邮件")],
+        "只通知一次"
+    );
     // 开着的页面靠它知道要重画
     assert_ne!(e.sys().watch_state(), fine);
     let p = problem(&e, "w").unwrap();

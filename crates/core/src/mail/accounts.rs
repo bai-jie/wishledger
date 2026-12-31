@@ -21,6 +21,7 @@ use crate::{
     core::{Core, json_column},
     ledger::DbResult,
     manifest::{Config, Manifest, SettingKind},
+    news::SYSTEM,
     secrets::{SecretValue, site},
     types::ErrorCode,
 };
@@ -404,6 +405,21 @@ impl Core {
         match &a.refused {
             Some(r) if !r.may_try(now) => Err(MailError::Login(r.why.clone())),
             _ => Ok(a),
+        }
+    }
+
+    /// 应用要看信时，隔了一小时还不让登录：通知用户一次，不打开界面的人不会知道它停了。
+    /// 第一次不说：有的邮箱忙的时候也说密码不对。`before` 是登录以前的。
+    pub(super) fn tell_refused(&self, address: &str, before: &MailAccount) {
+        let times = |a: &MailAccount| a.refused.as_ref().map_or(0, |r| r.times);
+        let now = self.mail_account(address).ok().flatten();
+        if times(before) == 1 && now.is_some_and(|a| times(&a) == 2) {
+            self.notify(
+                SYSTEM,
+                &format!("收不了 {address} 的邮件"),
+                "邮箱不让登录，多半是授权码作废了。要重新填，应用才能接着收信。",
+                &format!("mail/{address}"),
+            );
         }
     }
 

@@ -382,7 +382,9 @@ impl Core {
         let (mut imap, opened) = match kept {
             Some(r) => r?,
             None => {
-                let mut imap = self.log_in(&place.address, &account, wait)?;
+                let mut imap = self
+                    .log_in(&place.address, &account, wait)
+                    .inspect_err(|_| self.tell_refused(&place.address, &account))?;
                 let opened = imap.open(&place.folder, wait)?;
                 (imap, opened)
             }
