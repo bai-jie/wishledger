@@ -14,6 +14,7 @@ use super::{
     network::Network,
     purpose::{Opening, Purpose, Refusal, Reply, read_head, write_head},
     secure::{self, Identity, Secure},
+    streams::{Streams, Way},
 };
 
 /// 同时在核对的。
@@ -39,17 +40,24 @@ impl Drop for Seat {
     }
 }
 
-/// 一直接，直到网络停了。
-pub fn listen(network: &dyn Network, me: &Arc<Identity>, answers: &Arc<dyn Answers>) {
+/// 一直接，直到网络停了。`streams`：移除一台时用它断开。
+pub fn listen(
+    network: &dyn Network,
+    me: &Arc<Identity>,
+    answers: &Arc<dyn Answers>,
+    streams: &Arc<Streams>,
+) {
     let (unproven, proven) = <(Arc<AtomicUsize>, Arc<AtomicUsize>)>::default();
     while let Ok(incoming) = network.accept() {
         // 满了就断开，对方看到的是没有连上
         let Some(seat) = Seat::take(&unproven, UNPROVEN) else {
             continue;
         };
-        let (me, answers, proven) = (me.clone(), answers.clone(), proven.clone());
+        let (me, answers) = (me.clone(), answers.clone());
+        let (streams, proven) = (streams.clone(), proven.clone());
         std::thread::spawn(move || {
-            let Some((s, purpose, _seat)) = meet(incoming.stream, &me, &*answers, &proven) else {
+            let met = meet(incoming.stream, &me, &*answers, &streams, &proven);
+            let Some((s, purpose, _seat)) = met else {
                 return;
             };
             drop(seat);
@@ -66,6 +74,7 @@ fn meet(
     stream: UnixStream,
     me: &Identity,
     answers: &dyn Answers,
+    streams: &Arc<Streams>,
     proven: &Arc<AtomicUsize>,
 ) -> Option<(Secure, Purpose, Seat)> {
     let mut s = secure::accept(stream, me, HANDSHAKE).ok()?;
@@ -76,6 +85,8 @@ fn meet(
         Err(e) if e.kind() == std::io::ErrorKind::InvalidData => None,
         Err(_) => return None,
     };
+    // 先登记再查，见 streams.rs
+    streams.add(&s, Way::In);
     let go = match purpose {
         // 认不出的用途也只说不认得：陌生人不用知道我们会什么
         _ if !answers.knows(&s.peer) => Err(Refusal::Stranger),

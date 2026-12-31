@@ -269,6 +269,11 @@ impl System {
         self.core.knows_device(device)
     }
 
+    /// 和别的设备之间开着的流都登记在这里，移除一台时才断得开。
+    pub fn streams(&self) -> &Arc<crate::link::streams::Streams> {
+        &self.core.streams
+    }
+
     /// 这台设备现在能不能做要这种权限的事。
     pub(crate) fn check_device(
         &self,

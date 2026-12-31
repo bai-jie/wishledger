@@ -443,6 +443,8 @@ pub struct Core {
     pub(crate) leaving: Mutex<BTreeSet<String>>,
     /// 安装和卸载一次一个
     pub(crate) installing: Mutex<()>,
+    /// 和别的设备之间开着的流
+    pub(crate) streams: Arc<crate::link::streams::Streams>,
     /// 在 `Arc` 之外拿到自己，用来开后台线程
     pub(crate) me: std::sync::Weak<Core>,
     #[cfg(test)]
@@ -582,6 +584,7 @@ impl Core {
             stops: Mutex::default(),
             leaving: Mutex::default(),
             installing: Mutex::default(),
+            streams: Default::default(),
             me: me.clone(),
             #[cfg(test)]
             fault: Mutex::new(None),

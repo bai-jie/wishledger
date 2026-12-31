@@ -97,7 +97,9 @@ impl DeviceKind {
 }
 
 /// 在这一台上给了一台设备什么；后一种包括前一种。它给不给我们，是它那边的事。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum DeviceRights {
     /// 只知道有这台设备、在不在线
@@ -612,23 +614,32 @@ impl Core {
         device: &DeviceKey,
         rights: DeviceRights,
     ) -> CommandResult<Vec<Device>> {
-        self.change_device(device, |tx, key, _| {
+        let mut less = false;
+        let left = self.change_device(device, |tx, key, all| {
+            less = all.iter().any(|d| d.key == *device && d.rights > rights);
             let sql = "UPDATE devices SET rights = ?2 WHERE key = ?1";
             tx.execute(sql, [key, &code(rights)])?;
             Ok(Ok(()))
-        })
+        })?;
+        // 收回了的，写进账本以后才断：它马上重新连来，查到的已经是新的
+        if less {
+            self.streams.cut_from(device);
+        }
+        Ok(left)
     }
 
-    /// 马上不再认得。有记录提到它的，留下名字给那些记录用。
+    /// 马上不再认得，和它之间的流也断开。有记录提到它的，留下名字给那些记录用。
     pub(crate) fn remove_device(&self, device: &DeviceKey) -> CommandResult<Vec<Device>> {
-        self.change_device(device, |tx, key, _| {
+        let left = self.change_device(device, |tx, key, _| {
             tx.execute(
                 "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
                 params![key, self.now(), code(DeviceRights::None)],
             )?;
             forget_removed(tx)?;
             Ok(Ok(()))
-        })
+        })?;
+        self.streams.cut(device);
+        Ok(left)
     }
 
     /// 引起一次运行的用户命令是在哪台别的设备上做的。`parent`：那条命令，或它发出的事件。
