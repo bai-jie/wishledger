@@ -4619,11 +4619,21 @@ async function modelInput() {
   await unfold();
   await see("没有记录发给模型的内容");
   await see("我是 fake/quick，强度 low");
+  // 开关就在提示旁边；打开以后还停在这里，没有收起来
+  await see("留 30 天");
+  const [at, high] = await page.evaluate(() => [location.hash, scrollY]);
+  await page.evaluate(() => [...document.querySelectorAll("input[name=record-input]")].find((e) => e.checkVisibility()).click());
+  await noticed("打开了，从下一次开始记");
+  await new Promise((go) => setTimeout(go, 2500));
+  assert.deepEqual(await page.evaluate(() => [location.hash, scrollY]), [at, high]);
+  await see("我是 fake/quick，强度 low");
+  await unseen("有新的记录");
+  assert.ok(await page.$$eval("input[name=record-input]", (all) => all.length > 0 && all.every((e) => e.checked)), "几处的开关一起变");
+  await shot("时间线-打开记录", { only: ["", "-手机"] });
   await go("#/app/asker");
   await click("用的模型", undefined, false);
   await see("平时只记大小，不记内容");
-  await page.click("input[name=record-input]");
-  await noticed("打开了，从下一次开始记");
+  assert.ok(await page.$eval("input[name=record-input]", (e) => e.checked));
   await shot("应用-记录输入", { only: ["", "-手机"] });
   await click("运行一次");
   await unfold();

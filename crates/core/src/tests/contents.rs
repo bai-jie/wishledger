@@ -114,7 +114,7 @@ fn input_is_recorded_only_when_the_user_turns_it_on() {
         o.unwrap().clone()
     };
     let o = op(&d);
-    assert_eq!(o.input_recorded, Some(false));
+    assert_eq!((o.input_recorded, o.records_input), (Some(false), Some(false)));
     assert!(o.args["content"].as_str().unwrap().contains("没有记入账本"));
     assert_eq!(o.reply.unwrap()["text"], "家务");
     // 源码里有这几个字，所以只看账本
@@ -138,10 +138,13 @@ fn input_is_recorded_only_when_the_user_turns_it_on() {
     assert_eq!(e.fail(on("nobody", true)).code, CommandErrorCode::NotFound);
     e.run(on("notes", true));
     assert!(e.app("notes").records_input);
+    // 打开以前的那一次，看得出现在已经打开
+    let before = d.entry.run_id.unwrap();
+    assert_eq!(op(&e.detail(before)).records_input, Some(true));
     f.says(&format!("工作 {KEY}"));
     let d = e.trigger("notes");
     let o = op(&d);
-    assert_eq!(o.input_recorded, Some(true));
+    assert_eq!((o.input_recorded, o.records_input), (Some(true), None));
     assert_eq!(
         (o.args["instructions"].as_str(), o.args["content"].as_str()),
         (Some("分类说明"), Some("秘密笔记"))

@@ -74,6 +74,9 @@ pub struct Operation {
     /// 问模型时，有没有记录发给它的完整内容；没有记录时 `args` 里只有大小和校验和
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_recorded: Option<bool>,
+    /// 现在开着记录它的应用发给模型的内容没有；只在看一次运行、那次没有记录时有，应用已卸载的没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records_input: Option<bool>,
     /// 参数、回复等内容已由用户删除
     #[serde(default)]
     pub erased: bool,
@@ -579,7 +582,12 @@ impl Core {
         else {
             return Ok(None);
         };
-        let (entry, operations) = self.entry(&start, DETAIL_BYTES)?;
+        let (entry, mut operations) = self.entry(&start, DETAIL_BYTES)?;
+        for o in &mut operations {
+            if o.input_recorded == Some(false) && !o.erased && !o.uninstalled {
+                o.records_input = Some(self.records_input(Some(&o.app_id))?);
+            }
+        }
         let cause = match start
             .parent_id
             .map(|p| self.store.record(p))
@@ -883,6 +891,7 @@ impl Core {
                     purged,
                     input_recorded: (b["capability"] == "llm.ask")
                         .then(|| b["input_recorded"] == true),
+                    records_input: None,
                     erased,
                     trials: 0,
                     undoable: false,

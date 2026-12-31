@@ -5,7 +5,7 @@ import {
   action, block, button, confirm, empty, exact, failure, fill, h, inlineOrBlock, list as ul, message, named, toast, turns, u,
 } from "/dom.js";
 import { skipped, takenBack } from "/apps.js";
-import { deleteContents, ERASED } from "/contents.js";
+import { deleteContents, ERASED, unrecorded } from "/contents.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
 import { before } from "/moves.js";
@@ -122,8 +122,8 @@ export async function show(root, { query }) {
   fill(root, h("h1", {}, "动态"), h("div", { class: "filters" }, filter, order), news, rows);
   return {
     title: "动态",
-    // 正在看明细时不挪动页面，只提示有新的
-    changed: () => (reading() ? hint() : refresh(true)),
+    // 正在看明细时不挪动页面，只提示有新的；没有新的（如只改了设置）什么也不说
+    changed: () => refresh(true),
     stop: () => { sizes.disconnect(); watch?.disconnect(); },
   };
 }
@@ -426,8 +426,8 @@ function question(o) {
       ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content),
         Array.isArray(o.args?.messages) && part(`发给模型的对话：${o.args.messages.length} 条，全部由应用给出`,
           o.args.messages.map((m) => [h("p", { class: "hint" }, m.role === "user" ? "用户说" : "模型说"), block(String(m.text), { max: 20 })]))]
-      : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
-        h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
+      : o.input_recorded === false && (o.records_input === undefined ? h("p", { class: "hint" }, "没有记录发给模型的内容。")
+        : unrecorded(o.app_id, ["“", u(looks.get(o.app_id)?.name ?? o.app_id, "name"), "”"], o.records_input)),
     images.length > 0 && part(`发给模型的图片：${images.length} 张`,
       h("p", { class: "hint" }, "历史里不存图片，只记大小和校验和，看得出是不是同一张。"), ul(images.map((x) => u(String(x))), "plain")),
     h("dl", { class: "facts" }, used(o))];

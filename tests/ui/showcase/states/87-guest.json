@@ -28,6 +28,7 @@
     {"id": "guest-wish", "title": "只能操作：许愿，还没同意过", "page": "#/wish", "like": "wish-start", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-sample", "title": "只能操作：看一个现成的", "page": "#/sample/todo", "like": "sample", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-timeline", "title": "只能操作：动态里一次运行", "page": "#/timeline?run=101", "like": "timeline-undo", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
+    {"id": "guest-timeline-model", "title": "只能操作：动态里问模型，没有记录内容", "page": "#/timeline?run=103", "like": "timeline-model-hidden", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-rules", "title": "只能操作：规则", "page": "#/rules", "like": "rules", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-auto", "title": "只能操作：自动同意", "page": "#/auto", "like": "auto", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-resources", "title": "只能操作：模型", "page": "#/resources", "like": "resources", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
