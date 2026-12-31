@@ -30,7 +30,7 @@ use crate::{
     failure::Failure,
     home::Home,
     ledger::Record,
-    linking::{DevicesInfo, HelpingNow, PairingNow},
+    linking::{DevicesInfo, GivingInfo, HelpingNow, PairingNow, TakeSecret, TakeService},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     mail::accounts::{MailAccounts, MailInfo, MailSettings},
@@ -913,6 +913,53 @@ pub enum Command {
     DeclineIntroduced {
         device: DeviceKey,
     },
+    /// 把密钥给自己的另一台：能给什么、给谁，别的设备要给什么，给过哪些，见 linking/giving.rs
+    Giving {},
+    /// 用户在这一台上选好、确认了，要把这些给一台自己的设备。都是编号；那台上同意以后值才离开这一台
+    GiveSecrets {
+        device: DeviceKey,
+        #[serde(default)]
+        secrets: Vec<String>,
+        /// 模型服务，要连它的密钥一起给
+        #[serde(default)]
+        services: Vec<String>,
+        /// 模型配置，要连它的模型服务一起给
+        #[serde(default)]
+        configs: Vec<String>,
+        /// 它帮忙连接、从外面连得到，用户另外勾了也给
+        #[serde(default)]
+        exposed: bool,
+    },
+    /// 那台还没有同意，不给了
+    StopGiving {
+        device: DeviceKey,
+    },
+    /// 同意收下一台给的。没写的就是不收。存好了才返回，可能要一分钟
+    TakeSecrets {
+        device: DeviceKey,
+        /// 看的是哪一份，见 `Offered::checksum`
+        checksum: String,
+        #[serde(default)]
+        secrets: Vec<TakeSecret>,
+        #[serde(default)]
+        services: Vec<TakeService>,
+        /// 单子里的第几套模型配置，从 0 起
+        #[serde(default)]
+        configs: Vec<usize>,
+        /// 这一套设成默认的；这一台一套都没有时才行
+        #[serde(default)]
+        default: Option<usize>,
+    },
+    /// 不收一台给的
+    DeclineSecrets {
+        device: DeviceKey,
+        checksum: String,
+    },
+    /// 移除了的一台手里的这条，用户已经去网站上换过了，不用再提醒
+    ForgetGiven {
+        device: DeviceKey,
+        secret: String,
+    },
     /// 停下配对，也就是不同意
     StopPairing {},
     /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
@@ -1069,6 +1116,11 @@ impl Command {
                 | AcceptPairing { .. }
                 | AcceptIntroduced { .. }
                 | DeclineIntroduced { .. }
+                | GiveSecrets { .. }
+                | StopGiving { .. }
+                | TakeSecrets { .. }
+                | DeclineSecrets { .. }
+                | ForgetGiven { .. }
                 | AddPort { .. }
                 | ChangePort { .. }
                 | RemovePort { .. }
@@ -1486,6 +1538,11 @@ pub enum Response {
     LookWish(Box<LookWish>),
     LookNow(Box<LookNow>),
     Devices(Box<DevicesInfo>),
+    Giving(Box<GivingInfo>),
+    /// 收下了；`notice`：要告诉用户的，如存成了明文
+    Taken {
+        notice: Option<String>,
+    },
     Pairing(Box<PairingNow>),
     Ports(Box<PortsInfo>),
     Helping(Box<HelpingNow>),

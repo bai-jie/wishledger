@@ -100,6 +100,7 @@ mod tests {
             max_output: Some(max_output),
             images: None,
             hints: vec![],
+            cached: None,
         }
     }
 

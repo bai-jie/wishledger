@@ -6,7 +6,9 @@ use clap::{Subcommand, ValueEnum};
 use wishledger_core::{
     Command, Response,
     devices::{DeviceKey, DeviceRights},
-    linking::{DeviceNow, DevicesInfo, Guest, Introduced, PairingNow},
+    linking::{
+        DeviceNow, DevicesInfo, GivingInfo, Guest, Introduced, PairingNow, TakeSecret, TakeService,
+    },
     qr::Qr,
     secrets::SecretValue,
     server,
@@ -42,6 +44,34 @@ pub enum DevicesAction {
     Rename { device: String, name: String },
     /// 移除一台设备，马上断开，也告诉你的其他设备。再要用得重新配对
     Remove { device: String },
+    /// 把密钥、模型服务给自己的另一台一份；要在终端里确认，那台上也要同意
+    Give {
+        /// 名字，或设备公钥的开头几个字
+        device: String,
+        /// 密钥的名字，见 wishledger secrets
+        #[arg(long = "secret")]
+        secrets: Vec<String>,
+        /// 模型服务的编号，连它的密钥一起给
+        #[arg(long = "service")]
+        services: Vec<String>,
+        /// 模型配置的编号，连它的模型服务和密钥一起给
+        #[arg(long = "model")]
+        models: Vec<String>,
+    },
+    /// 看另一台要给这一台什么，一样样定收不收；要在终端里
+    Take {
+        /// 名字，或设备公钥的开头几个字；只有一台要给时可以不写
+        device: Option<String>,
+    },
+    /// 给过别的设备哪些密钥，移除了的设备手里还有哪些要换
+    Given,
+    /// 移除了的那台手里的一条，已经去网站上换过了，不再提醒
+    Changed {
+        /// 设备公钥的开头几个字，见 wishledger devices given
+        device: String,
+        /// 密钥的名字
+        secret: String,
+    },
     /// 给这一台起个名字，别的设备配对时看到它
     Name { name: String },
     /// 和我的其他设备连接
@@ -139,6 +169,239 @@ fn meet(c: &Client, what: Option<&str>) -> Result<Command, String> {
     })
 }
 
+fn giving(c: &Client) -> Result<GivingInfo, String> {
+    match c.run(Command::Giving {})? {
+        Response::Giving(g) => Ok(*g),
+        _ => Err(UNEXPECTED.into()),
+    }
+}
+
+/// 给密钥、收密钥都只在终端里问，没有跳过的办法。
+fn in_terminal(what: &str) -> Result<(), String> {
+    match std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
+        true => Ok(()),
+        false => Err(format!(
+            "要在终端里确认：请直接在终端里运行 wishledger devices {what}"
+        )),
+    }
+}
+
+/// 选的连同它们要用的，写清楚，问过才给。
+fn give(
+    c: &Client,
+    device: DeviceKey,
+    mut secrets: Vec<String>,
+    mut services: Vec<String>,
+    configs: Vec<String>,
+) -> Result<Command, String> {
+    in_terminal("give")?;
+    let g = giving(c)?;
+    let to = (g.to.iter().find(|t| t.device == device)).ok_or("只能给自己的设备")?;
+    if let Some(why) = &to.why_not {
+        return Err(why.clone());
+    }
+    let add = |all: &mut Vec<String>, id: &String| {
+        if !all.contains(id) {
+            all.push(id.clone());
+        }
+    };
+    let mut lines = vec![];
+    for id in &configs {
+        let x = g.configs.iter().find(|x| x.id == *id);
+        let x = x.ok_or_else(|| format!("没有这套模型配置：{id}"))?;
+        add(&mut services, &x.service);
+        lines.push(format!(
+            "模型配置“{}”：{}",
+            show::esc(&x.title),
+            show::esc(&x.model)
+        ));
+    }
+    for id in &services {
+        let x = g.services.iter().find(|x| x.id == *id);
+        let x = x.ok_or_else(|| format!("没有这个模型服务：{id}"))?;
+        if let Some(s) = &x.secret {
+            add(&mut secrets, s);
+        }
+        let local = if x.local {
+            "（在本机或本地网络里，那台多半用不了）"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "模型服务“{}”：{}{local}",
+            show::esc(&x.title),
+            show::esc(&x.base_url)
+        ));
+    }
+    for id in &secrets {
+        let x = g.secrets.iter().find(|x| x.id == *id);
+        let x = x.ok_or_else(|| {
+            format!("没有这条密钥，或还不能给：{id}。整个网址都是密钥的、邮箱的授权码都不能给")
+        })?;
+        lines.push(format!(
+            "密钥“{}”：用在 {}",
+            show::esc(&x.title),
+            show::esc(&x.site)
+        ));
+    }
+    if lines.is_empty() {
+        return Err("要给什么：用 --secret、--service、--model 写上".into());
+    }
+    let name = show::esc(&to.name);
+    let text = format!(
+        "要给“{name}”一份：\n  {}\n给出去就收不回来：以后移除那台，也要到网站上把密钥换掉。到那台上同意以后才给",
+        lines.join("\n  ")
+    );
+    if !terminal::ask_yes(&text, "给它吗？") {
+        return Err("没有给".into());
+    }
+    if to.exposed {
+        let text = "它帮忙连接，从外面连得到，被攻破的话密钥会一起丢";
+        if !terminal::ask_yes(text, "知道了，还是给它吗？") {
+            return Err("没有给".into());
+        }
+    }
+    Ok(Command::GiveSecrets {
+        device,
+        secrets,
+        services,
+        configs,
+        exposed: to.exposed,
+    })
+}
+
+/// 一样样问收不收，最后再问一次。
+fn take(c: &Client, device: Option<&str>) -> Result<Command, String> {
+    in_terminal("take")?;
+    let g = giving(c)?;
+    let key = device.map(|d| key_of(c, d)).transpose()?;
+    let mut all = (g.offered.iter()).filter(|x| key.is_none_or(|k| x.device == k));
+    let Some(x) = all.next() else {
+        return Err("没有设备要给这一台密钥，或过了十分钟。要的话，在那台上重新给一次".into());
+    };
+    if key.is_none() && all.next().is_some() {
+        return Err("不止一台要给：写上是哪一台，如 wishledger devices take 书房".into());
+    }
+    let no = || "没有收".to_string();
+    let gone = || !giving(c).is_ok_and(|g| g.offered.iter().any(|o| o.checksum == x.checksum));
+    let ask = |text: &str, question: &str| terminal::ask(text, question, &gone).ok_or_else(no);
+    println!("{}", show::offered(x, &g.store));
+    let (mut secrets, mut services, mut configs) = (vec![], vec![], vec![]);
+    for (item, s) in x.secrets.iter().enumerate() {
+        let title = show::esc(&s.title);
+        let new = |title: String| TakeSecret {
+            item,
+            replace: None,
+            title,
+        };
+        let head = format!("密钥“{title}”，只会发给 {}", show::esc(&s.site));
+        if s.same.is_empty() {
+            if yes(&ask(&head, "收下吗？[y/n] ")?) {
+                secrets.push(new(s.title.clone()));
+            }
+            continue;
+        }
+        let mut text = format!("{head}\n这一台已经有同一个网站的：\n  0  不收");
+        for (i, o) in s.same.iter().enumerate() {
+            let used: Vec<_> = o
+                .apps
+                .iter()
+                .chain(&o.services)
+                .map(|u| show::esc(u))
+                .collect();
+            let used = match used.is_empty() {
+                true => String::new(),
+                false => format!("；现在在用它的也会改用新的：{}", used.join("、")),
+            };
+            text += &format!("\n  {}  换掉“{}”{used}", i + 1, show::esc(&o.title));
+        }
+        text += "\n  n  另起名，都留着";
+        match &*ask(&text, "怎么办？")? {
+            "n" => secrets.push(new(ask("", "叫什么？")?)),
+            n => {
+                let n: usize = n.parse().map_err(|_| no())?;
+                if let Some(o) = n.checked_sub(1).and_then(|i| s.same.get(i)) {
+                    secrets.push(TakeSecret {
+                        item,
+                        replace: Some(o.id.clone()),
+                        title: String::new(),
+                    });
+                }
+            }
+        }
+    }
+    for (item, s) in x.services.iter().enumerate() {
+        let mut t = TakeService {
+            item,
+            existing: None,
+            title: s.title.clone(),
+            daily_cost: s.daily_cost,
+            daily_calls: s.daily_calls,
+        };
+        let head = format!(
+            "模型服务“{}”，内容会发到 {}",
+            show::esc(&s.title),
+            show::esc(&s.base_url)
+        );
+        let limits = format!(
+            "新的每天最多花 {} {}、请求 {} 次，以后可以改",
+            s.daily_cost,
+            show::esc(&s.unit),
+            s.daily_calls
+        );
+        let Some(o) = &s.same else {
+            if yes(&ask(&format!("{head}\n{limits}"), "收下吗？[y/n] ")?) {
+                services.push(t);
+            }
+            continue;
+        };
+        let text = format!(
+            "{head}\n  0  不收\n  1  用这一台已经有的“{}”，它的上限不变\n  n  另起名，都留着。{limits}",
+            show::esc(&o.title)
+        );
+        match &*ask(&text, "怎么办？")? {
+            "1" => t.existing = Some(o.id.clone()),
+            "n" => t.title = ask("", "叫什么？")?,
+            _ => continue,
+        }
+        services.push(t);
+    }
+    for (i, m) in x.configs.iter().enumerate() {
+        if services.iter().any(|t| t.item == m.service) {
+            let text = format!("模型配置“{}”：{}", show::esc(&m.title), show::esc(&m.model));
+            if yes(&ask(&text, "收下吗？[y/n] ")?) {
+                configs.push(i);
+            }
+        }
+    }
+    if secrets.is_empty() && services.is_empty() {
+        return Err("一样都没有选，没有收。不要的话不用管它，十分钟后作废".into());
+    }
+    let default = match configs.first() {
+        Some(i) if x.can_be_default => {
+            let text = "这一台还没有别的模型。设成默认的话，许愿、解释和应用都会用它";
+            yes(&ask(text, "设成默认模型吗？[y/n] ")?).then_some(*i)
+        }
+        _ => None,
+    };
+    if !terminal::ask_yes("", "都定好了，收下吗？") {
+        return Err(no());
+    }
+    eprintln!("正在等那台给过来…");
+    Ok(Command::TakeSecrets {
+        device: x.device,
+        checksum: x.checksum.clone(),
+        secrets,
+        services,
+        configs,
+        default,
+    })
+}
+
+fn yes(answer: &str) -> bool {
+    matches!(answer, "y" | "Y" | "yes" | "是")
+}
+
 /// 照名字，或设备公钥的开头找，返回公钥。
 pub fn key_of(c: &Client, what: &str) -> Result<DeviceKey, String> {
     find(c, what).map(|d| d.device.key)
@@ -185,6 +448,33 @@ pub fn command(c: &Client, a: DevicesAction) -> Result<Option<Command>, String> 
         DevicesAction::Remove { device } => Command::RemoveDevice {
             device: key(&device)?,
         },
+        DevicesAction::Give {
+            device,
+            secrets,
+            services,
+            models,
+        } => give(c, key(&device)?, secrets, services, models)?,
+        DevicesAction::Take { device } => take(c, device.as_deref())?,
+        DevicesAction::Given => Command::Giving {},
+        DevicesAction::Changed { device, secret } => {
+            let all = giving(c)?
+                .given
+                .into_iter()
+                .filter(|g| g.lost && g.secret == secret);
+            let mut all = all.filter(|g| {
+                device.len() >= 6 && g.device.to_string().starts_with(&device) || g.name == device
+            });
+            let found = all
+                .next()
+                .ok_or("没有这样一条。运行 wishledger devices given 看有哪些")?;
+            if all.any(|g| g.device != found.device) {
+                return Err("不止一台叫这个名字，改写设备公钥的开头几个字".into());
+            }
+            Command::ForgetGiven {
+                device: found.device,
+                secret,
+            }
+        }
         DevicesAction::Name { name } => Command::NameThisDevice { name },
         DevicesAction::On => Command::SetLinking { on: true },
         DevicesAction::Off => Command::SetLinking { on: false },

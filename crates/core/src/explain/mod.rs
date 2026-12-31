@@ -538,6 +538,7 @@ impl Core {
         }
         self.record_explanation(&x, "send", send)?;
         let q = Question {
+            dialog: None,
             what: EXPLAIN,
             source: Some(Source::Explanation(id)),
             instructions: prompt::SYSTEM,

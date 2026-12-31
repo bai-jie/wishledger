@@ -20,7 +20,8 @@ use crate::{
     core::{Core, ModelList},
     model_hints,
     model_stream::{
-        Count, Line, Live, Overdue, Patience, Problem, Reply, SoFar, Streamed, read, text_of,
+        Count, Line, Live, MAX_CALLS, Overdue, Patience, Problem, Reply, SoFar, Streamed, read,
+        text_of,
     },
     model_usage::{self, Source},
     models::{
@@ -56,6 +57,26 @@ pub struct Question<'a> {
     /// 有的服务强制格式反而会输出乱码（2026-12 用 DeepSeek V4.1 Flash 实测）
     pub fix: bool,
     pub timeout: Duration,
+    /// 给了工具的对话，只有许愿用。有它时，发出去的消息就是它里面的，
+    /// 上面的 `instructions`、`content` 等都不用
+    pub dialog: Option<Arc<Dialog>>,
+}
+
+/// 带着工具的一段对话：整段由我们存着，每次全部重发。
+#[derive(Debug, Clone)]
+pub struct Dialog {
+    /// 照接口的格式，第一条是要求
+    pub messages: Vec<Value>,
+    pub tools: Value,
+}
+
+/// 模型要调用的一个工具。名字和参数都不可信。
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    /// 应该是一个 JSON 对象，还没有看过
+    pub arguments: String,
 }
 
 /// 没有答成，和可能已经花掉的钱。
@@ -100,10 +121,19 @@ pub struct Answered {
     pub conversation: Option<String>,
     /// 从开始问到答完多少毫秒，不含排队等花费上限的时间
     pub ms: u64,
+    /// 输入里有多少是对方缓存着的；没有说则为 0
+    pub cached_tokens: u64,
+    /// 要调用的工具，按先后
+    pub calls: Vec<ToolCall>,
+    /// 给了工具才有：这次的回答，下一轮要原样放回对话里。
+    /// 可能含思考的内容，只能留在内存里，不能进账本、出错信息
+    pub message: Option<Value>,
 }
 
 /// 按格式回答不了时，出错信息的开头。
 pub const BAD_FORMAT: &str = "模型没有按要求的格式回答";
+/// 模型用不了工具时，出错信息的开头。
+pub const NO_TOOLS: &str = "这个模型或模型服务用不了工具";
 
 const MAX_LISTED: usize = 3000;
 /// 到了总时限，收的一方自己会停，可能刚好答完；再过这么久还没停就不等它了
@@ -130,21 +160,32 @@ struct Endpoint {
 struct Pricing {
     unit: String,
     price: Option<Price>,
+    /// 缓存着的输入按单价的几成算，从模型列表里知道；不知道就按全价，只会估高
+    cached: Option<f64>,
 }
 
 impl Pricing {
-    fn new(s: &ModelService, model: &str) -> Self {
+    fn new(s: &ModelService, model: &str, cached: Option<f64>) -> Self {
         Self {
+            cached,
             unit: s.unit.clone(),
             price: s.prices.get(model).copied(),
         }
     }
 
-    fn cost(&self, reported: Option<f64>, input: u64, output: u64) -> Option<Cost> {
+    /// `input` 里有 `cached` 个是缓存着的。
+    fn cost(
+        &self,
+        reported: Option<f64>,
+        (input, cached): (u64, u64),
+        output: u64,
+    ) -> Option<Cost> {
         // 词元数也没有报告时没法估算
         let estimate = || {
             let p = self.price.filter(|_| input > 0 || output > 0)?;
-            sane_cost(p.of(input, output))
+            let off = 1.0 - self.cached.unwrap_or(1.0);
+            let saved = p.of(cached.min(input), 0) * off;
+            sane_cost(p.of(input, output) - saved)
         };
         Some(Cost {
             amount: reported.or_else(estimate)?,
@@ -161,6 +202,7 @@ impl Pricing {
         let whole = whole || got.settled;
         let tokens = |k: &str| usage.and_then(|u| u[k].as_u64()).unwrap_or(0);
         let (mut input, mut output) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+        let cached = usage.map_or(0, cached_of);
         // 收到了字却说一个词元也没有写：是还没开始写时报告的，后来的没有算
         let early = output == 0 && got.words.chars > 0;
         // 写到一半时报告的 0，多半是还没有算
@@ -176,9 +218,9 @@ impl Pricing {
             }
             output = output.max(got.words.tokens());
         }
-        let c = self.cost(reported, input, output);
+        let c = self.cost(reported, (input, cached), output);
         // 没有单价可以核对，只好信对方说的
-        let c = c.or_else(|| self.cost(told.filter(|_| whole), 0, 0))?;
+        let c = c.or_else(|| self.cost(told.filter(|_| whole), (0, 0), 0))?;
         // 单价是 0 的，写多少都不要钱
         let free = c.estimated && c.amount == 0.0;
         Some(Cost {
@@ -186,6 +228,14 @@ impl Pricing {
             ..c
         })
     }
+}
+
+/// 输入里有多少是缓存着的；各家写的地方不同。
+fn cached_of(usage: &Value) -> u64 {
+    (usage["prompt_tokens_details"]["cached_tokens"].as_u64())
+        .or(usage["prompt_cache_hit_tokens"].as_u64())
+        .unwrap_or(0)
+        .min(usage["prompt_tokens"].as_u64().unwrap_or(0))
 }
 
 /// 一次提问到现在花了多少；格式不对时会问两遍。
@@ -415,6 +465,7 @@ fn read_answer(v: &Value, pricing: &Pricing) -> RequestResult<Answered> {
     let usage = &v["usage"];
     let tokens = |k: &str| usage[k].as_u64().unwrap_or(0);
     let (input_tokens, output_tokens) = (tokens("prompt_tokens"), tokens("completion_tokens"));
+    let cached_tokens = cached_of(usage);
     let reported = usage["cost"].as_f64().and_then(sane_cost);
     let a = Answered {
         text: text_of(&c["message"]["content"]).unwrap_or_default(),
@@ -422,22 +473,74 @@ fn read_answer(v: &Value, pricing: &Pricing) -> RequestResult<Answered> {
         model: clip(v["model"].as_str().unwrap_or_default(), 200),
         input_tokens,
         output_tokens,
-        cost: pricing.cost(reported, input_tokens, output_tokens),
+        cost: pricing.cost(reported, (input_tokens, cached_tokens), output_tokens),
         conversation: v["id"].as_str().map(|s| clip(s, 200)),
         ms: 0,
+        cached_tokens,
+        calls: vec![],
+        message: None,
     };
     Ok(a)
+}
+
+/// 给了工具时，读出调用了什么，和下一轮要放回对话里的这一条。只留认得的几项。
+fn read_calls(v: &Value, a: &mut Answered) -> RequestResult<()> {
+    let m = &v["choices"][0]["message"];
+    let mut back = json!({"role": "assistant", "content": a.text});
+    for k in ["reasoning_content", "reasoning_details", "reasoning"] {
+        // 同一段思考有的服务写两遍，`reasoning` 是另两种的简写，有它们就不用
+        let twice = k == "reasoning" && back.as_object().is_some_and(|b| b.len() > 2);
+        if !m[k].is_null() && !twice {
+            back[k] = m[k].clone();
+        }
+    }
+    let all = m["tool_calls"].as_array().map_or(&[][..], Vec::as_slice);
+    if all.len() > MAX_CALLS {
+        return Err(fail(ErrorCode::LimitExceeded, "模型一次调用的工具太多"));
+    }
+    let mut calls = vec![];
+    for (i, c) in all.iter().enumerate() {
+        let f = &c["function"];
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let id = Some(text(&c["id"])).filter(|s| !s.is_empty());
+        calls.push(ToolCall {
+            id: id.unwrap_or_else(|| format!("call_{i}")),
+            name: text(&f["name"]),
+            arguments: match &f["arguments"] {
+                v if v.is_object() => v.to_string(),
+                v => text(v),
+            },
+        });
+    }
+    if !calls.is_empty() {
+        let one = |c: &ToolCall| {
+            // 有的服务会去读以前的参数，不是 JSON 对象就整个拒绝
+            let good = json_of(&c.arguments).is_some_and(|v| v.is_object());
+            let arguments = if good { &c.arguments } else { "{}" };
+            json!({"id": c.id, "type": "function",
+                "function": {"name": c.name, "arguments": arguments}})
+        };
+        back["tool_calls"] = calls.iter().map(one).collect();
+    }
+    a.calls = calls;
+    a.message = Some(back);
+    Ok(())
 }
 
 /// 没有可用内容的原因。只有认得的正常原因才算答完了：停在半路的回答看起来常常像是完整的。
 /// 多数服务照 OpenAI 的写法，也有的把各家模型自己的原因原样转过来。
 fn unusable(v: &Value, a: &Answered) -> Option<String> {
     let why = v["choices"][0]["finish_reason"].as_str().unwrap_or("");
+    let calling = ["tool_calls", "tool_use", "function_call"].contains(&why);
+    if calling && !a.calls.is_empty() {
+        return None;
+    }
     let m = match why.to_ascii_lowercase().as_str() {
         // 一次给全的收到了整个 JSON，没有写原因也算；边出边发的在 `read` 里已经算断开
         "" | "stop" | "end_turn" | "stop_sequence" | "eos" | "eos_token" | "complete"
         | "completed" => {
-            return (a.text.trim().is_empty()).then(|| "模型没有给出回答".into());
+            return (a.text.trim().is_empty() && a.calls.is_empty())
+                .then(|| "模型没有给出回答".into());
         }
         "length" | "max_tokens" | "model_length" | "model_context_window_exceeded" => {
             "模型的回答超过了长度上限，没有写完；思考太久也会这样，可以把思考强度调低"
@@ -491,7 +594,20 @@ fn chat_body(q: &Question) -> Value {
         .collect()
 }
 
+/// 带着工具的对话：原样发出去。前面的部分每次一字不差，对方才可能按缓存算。
+fn dialog_body(c: &ModelConfig, d: &Dialog) -> Value {
+    let mut body = json!({
+        "model": c.model, "messages": d.messages, "tools": d.tools,
+        "stream": true, "stream_options": {"include_usage": true}
+    });
+    c.params.write(&mut body);
+    body
+}
+
 fn first_body(c: &ModelConfig, q: &Question) -> Value {
+    if let Some(d) = &q.dialog {
+        return dialog_body(c, d);
+    }
     let mut system = q.instructions.to_string();
     if q.content.is_some() && q.untrusted {
         system += &format!("\n\n{DATA}");
@@ -557,8 +673,22 @@ fn input_of(body: &Value, images: &[Picture]) -> u64 {
         c => Vec::from_iter(c.as_str()).concat(),
     };
     let text: u64 = messages
-        .map(|m| Count::of(&parts(&m["content"])).tokens())
+        .map(|m| {
+            let mut n = Count::of(&parts(&m["content"]));
+            for k in ["reasoning_content", "reasoning"] {
+                n.add(m[k].as_str().unwrap_or_default());
+            }
+            for k in ["reasoning_details", "tool_calls"] {
+                if !m[k].is_null() {
+                    n.add(&m[k].to_string());
+                }
+            }
+            n.tokens()
+        })
         .sum();
+    let tools = &body["tools"];
+    let tools = (!tools.is_null()).then(|| Count::of(&tools.to_string()).tokens());
+    let text = text + tools.unwrap_or(0);
     text + images.iter().map(Picture::tokens).sum::<u64>()
 }
 
@@ -590,6 +720,15 @@ fn about_pictures(said: &str) -> bool {
     ["image", "vision", "multimodal", "modalit", "图片", "图像"]
         .iter()
         .any(|w| said.contains(w))
+}
+
+/// 因为给了工具才被拒绝。
+fn about_tools(status: u16, said: &str) -> bool {
+    let said = said.to_lowercase();
+    matches!(status, 400 | 404 | 422 | 501)
+        && ["tool", "function call", "function_call"]
+            .iter()
+            .any(|w| said.contains(w))
 }
 
 /// 问一遍大约发出去多少词元；格式不对时再问的不算。
@@ -643,7 +782,7 @@ fn expected_cost(
     // 没有报告词元数的记的是 0
     let output = median(outputs.into_iter().filter(|n| *n > 0).collect());
     let output = output.map_or(EXPECTED_OUTPUT, |n| n as u64);
-    let cost = pricing.cost(None, expected_input(c, q), output);
+    let cost = pricing.cost(None, (expected_input(c, q), 0), output);
     Ok(cost.map(|c| c.amount))
 }
 
@@ -702,6 +841,10 @@ fn converse(
             if pictures && about_pictures(&text) {
                 return Err(refused_pictures(status, &text, q.images.len()));
             }
+            if q.dialog.is_some() && about_tools(status, &text) {
+                let m = format!("{NO_TOOLS}：{}", refused(status, &text).message);
+                return Err(fail(ErrorCode::Unsupported, m));
+            }
             let object = body.as_object_mut().expect("刚建的对象");
             if matches!(status, 400 | 404 | 422) && object.shift_remove("response_format").is_some()
             {
@@ -727,6 +870,9 @@ fn converse(
             }) => (value, Some((problem, torn))),
         };
         let mut a = read_answer(&value, pricing).inspect_err(|_| add(None))?;
+        if q.dialog.is_some() {
+            read_calls(&value, &mut a).inspect_err(|_| add(a.cost.clone()))?;
+        }
         match streamed {
             None => {
                 if let Some(l) = &line.live {
@@ -909,7 +1055,7 @@ impl Core {
         let service = (m.service.as_ref())
             .ok_or(fail(ErrorCode::Unavailable, "模型配置里的模型服务不在了"))?;
         let mut endpoint = self.endpoint(service)?;
-        let pricing = Pricing::new(service, &c.model);
+        let pricing = Pricing::new(service, &c.model, self.cached_price(c));
         let began = Instant::now();
         let queue = self.limits().model_queue_time.min(q.timeout / 2);
         let mut waited = Duration::ZERO;
@@ -944,14 +1090,19 @@ impl Core {
             first: self.limits().model_first_time,
             quiet: self.limits().model_quiet_time,
         };
-        let line = Arc::new(Line::new(patience, live));
+        let mut line = Line::new(patience, live);
+        line.tools = q.dialog.is_some();
+        let line = Arc::new(line);
         let their_line = line.clone();
         let (sender, steps) = mpsc::channel();
         let (allow, allowed) = mpsc::channel();
         let config = c.clone();
         let spent = Arc::new(Mutex::new(Spent::default()));
         // 对方明说拒绝的不花钱
-        spent.lock().unwrap().add(pricing.cost(Some(0.0), 0, 0));
+        spent
+            .lock()
+            .unwrap()
+            .add(pricing.cost(Some(0.0), (0, 0), 0));
         let theirs = spent.clone();
         let timeout = q.timeout.saturating_sub(waited);
         let their_pricing = pricing.clone();
@@ -962,12 +1113,13 @@ impl Core {
             q.schema.cloned(),
             q.images.to_vec(),
             q.messages.to_vec(),
-            (q.untrusted, q.fix, timeout),
+            (q.untrusted, q.fix, timeout, q.dialog.clone()),
         );
         std::thread::spawn(move || {
-            let (what, instructions, content, schema, images, messages, (untrusted, fix, timeout)) =
-                own;
+            let (what, instructions, content, schema, images, messages, rest) = own;
+            let (untrusted, fix, timeout, dialog) = rest;
             let q = Question {
+                dialog,
                 what: &what,
                 source: None,
                 instructions: &instructions,
@@ -1113,6 +1265,13 @@ impl Core {
         self.models_of(id, s, true, cancelled)
     }
 
+    /// 缓存着的输入按单价的几成算：看已经取来的模型列表，不为它去取。
+    fn cached_price(&self, c: &ModelConfig) -> Option<f64> {
+        let all = self.model_lists.lock().unwrap();
+        let list = all.get(&c.service)?.1.as_ref().ok()?;
+        list.iter().find(|x| x.id == c.model)?.cached
+    }
+
     /// 模型列表里说它能不能看图片；列表里没说、取不到时为空。
     pub(crate) fn sees_pictures(
         &self,
@@ -1208,6 +1367,10 @@ fn listed(v: &Value) -> Option<ListedModel> {
         images: strings(&v["architecture"]["input_modalities"])
             .map(|all: Vec<String>| all.iter().any(|x| x == "image")),
         hints: vec![],
+        // 用户填的单价可能是别的单位，所以只记是几成
+        cached: (price("prompt").zip(price("input_cache_read")))
+            .filter(|(whole, _)| *whole > 0.0)
+            .map(|(whole, cached)| (cached / whole).min(1.0)),
     };
     m.hints = model_hints::of(&m);
     Some(m)

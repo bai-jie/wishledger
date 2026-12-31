@@ -26,6 +26,7 @@ use wishledger_core::{
     OpenError, System, SystemOptions,
     builtin::trash,
     devices::DeviceKey,
+    migrate::told::Upgrading,
     news::News,
     server::{answer_devices, start_watching, tell_news},
     web::{
@@ -76,8 +77,8 @@ struct Now {
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Say<'a> {
-    /// 数据是旧格式的，正在升级，好了才会说 `ready`
-    Upgrading {},
+    /// 数据是旧格式的，正在升级，每到一步说一次；好了才会说 `ready`
+    Upgrading(&'a Upgrading),
     /// 可以用了
     Ready {},
     Reply {
@@ -177,8 +178,8 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     drop(lines);
     o.can_answer = true;
     o.notifier = Arc::new(|_| false);
-    o.upgrading = Arc::new(|| {
-        let _ = say(&Say::Upgrading {});
+    o.upgrading = Arc::new(|u| {
+        let _ = say(&Say::Upgrading(u));
     });
     o.device_name = std::env::var("WISHLEDGER_DEVICE_NAME").ok();
     o.file_access = Arc::new(file_access);

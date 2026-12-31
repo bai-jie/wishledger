@@ -11,6 +11,7 @@
     ]
   },
   "states": [
+    { "id": "home-giving", "title": "要给这一台密钥，也有要换掉的", "page": "#/apps", "answers": { "apps": [{ "$like": "app.expense" }], "giving_count": { "waiting": 1, "lost": 2 } } },
     { "id": "home-introduced", "title": "别的设备介绍来一台", "page": "#/apps", "answers": { "apps": [{ "$like": "app.expense" }, { "$like": "app.tidy" }], "introduced": 1 } },
     { "id": "home-elsewhere", "title": "别的设备上等着批准", "page": "#/apps", "answers": { "apps": [{ "$like": "app.expense" }, { "$like": "app.tidy" }], "approvals": [{ "$like": "approval.move" }], "elsewhere": [
       {"key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "kind": "computer", "waiting": [{"id": 12, "from": "应用“整理下载文件夹”（tidy-downloads）", "does": "移动文件", "yours": false}, {"id": 15, "from": "agent 会话", "does": "运行命令", "yours": false}]},

@@ -296,6 +296,21 @@ async function pairing({ host, page, until, step, shot }) {
   assert.match(await text(), /“平板”\s*“书房电脑”说的/);
   await shot("介绍-别的设备上移除的", { only: ["", "-手机"] });
   await host.pad_leaves();
+
+  step("书房电脑给这一台一条密钥：看过、同意才有，值不出现在页面上");
+  const value = "sk-FAKE-ui-0123456789";
+  const { id: secret } = (await host.far_ask({ command: "set_secret", title: "试验", send_to: "api.example.com", value })).data;
+  await host.far_ask({ command: "give_secrets", device: guest.key, secrets: [secret] });
+  await says("要给这一台密钥的");
+  await page.click(`#main a.row[href="#/devices/gift-${key}"]`);
+  await says("只会发给 api.example.com");
+  await shot("给密钥-要不要收", { only: ["", "-深色", "-手机"] });
+  assert.ok(!(await host.ask({ command: "secrets" })).data.some((x) => x.title === "试验"), "没有同意就没有");
+  await click("同意收下");
+  await until("收下了", async () => (await host.ask({ command: "secrets" })).data.some((x) => x.title === "试验"));
+  await until("到了密钥那一页", () => page.evaluate(() => location.hash === "#/resources"));
+  assert.ok(!(await page.content()).includes(value));
+  assert.equal((await host.far_ask({ command: "giving" })).data.given[0].stored, true);
   await page.evaluate((k) => { location.hash = `#/devices/${k}`; }, key);
   await click("打开它的页面");
   // 装完再走，不然 Firefox 会说有文件没取到

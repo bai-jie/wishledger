@@ -114,6 +114,7 @@ impl BuiltinActor for LlmActor {
         }
         let what = format!("app:{}/{}", cx.app_id, a.r#use);
         let q = Question {
+            dialog: None,
             what: &what,
             source: Some(Source::Request(cx.request_id)),
             instructions: &a.instructions,

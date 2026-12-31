@@ -39,6 +39,22 @@ class CoreState(val busy: Boolean, val next: Long?) {
     fun done(): Boolean = !busy && (next == null || next > System.currentTimeMillis())
 }
 
+/** 正在升级数据，见 `crates/core/src/migrate/told.rs`。 */
+class Upgrade(val stage: String, val again: Boolean, val since: Long)
+
+/** 用户选的外观里，网页还用不了时用得上的。`dark`：用户定了深色或浅色。 */
+class Look(val dark: Boolean?, val plain: Boolean)
+
+/** 为什么不在运行。 */
+enum class Trouble {
+    /** 启动不了，或老是自己停 */
+    STOPPED,
+    /** 升级没有成功，数据没有动 */
+    REFUSED,
+    /** 升级时中途停了 */
+    CUT,
+}
+
 /**
  * 核心进程：`libwishledger.so __android`，经标准输入输出说话，格式见 `crates/cli/src/android.rs`。
  *
@@ -78,12 +94,22 @@ object Core {
     /** 启动不了，或老是自己停：原因。 */
     @Volatile var failure: String? = null
         private set
+    var trouble = Trouble.STOPPED
+        private set
+    /** 说过可以用了，也还没有停。 */
+    var up = false
+        private set
+    /** 核心说的，还没有说过就是默认的。 */
+    var look = Look(null, false)
+        private set
+    /** 升级没有成功的原因，核心接着就退出。 */
+    private var refused: String? = null
 
     /**
      * 刚更新过，正在把数据换成新的格式：可能要一会儿，这时什么都不回答。
      * 只在主线程上改，照核心说的先后：在读的线程上先改了，排着队的旧话会又盖回来。
      */
-    @Volatile var upgrading = false
+    @Volatile var upgrade: Upgrade? = null
         private set
 
     fun setUp(c: Context) {
@@ -171,8 +197,12 @@ object Core {
         if (running !== r) return
         running = null
         state = null
-        val unfinished = upgrading
-        upgrading = false
+        up = false
+        // 升好了才停的，和升级没有关系
+        val unfinished = upgrade != null && upgrade?.stage != "open"
+        val told = refused
+        upgrade = null
+        refused = null
         Notes.closeWaiting(context)
         // 让它退出的时候又有人来了
         if (r.told) {
@@ -184,12 +214,14 @@ object Core {
         while (stops.isNotEmpty() && now - stops.first() > WINDOW) stops.removeFirst()
         when {
             // 升级没有成功的，马上再来多半一样，每次还要重新备份；用户再打开时会再试
-            unfinished || stops.size > RETRIES -> fail(why.ifEmpty { "核心自己停了，没有说原因" })
+            unfinished -> fail(told ?: why, if (told != null) Trouble.REFUSED else Trouble.CUT)
+            stops.size > RETRIES -> fail(why.ifEmpty { "核心自己停了，没有说原因" })
             needed.isNotEmpty() -> main.postDelayed({ if (running == null && needed.isNotEmpty()) start() }, 500)
         }
     }
 
-    private fun fail(why: String) {
+    private fun fail(why: String, what: Trouble = Trouble.STOPPED) {
+        trouble = what
         failure = why
         Alarms.later(context)
         Notes.own(context, "failed", "wishledger 停了", STOPPED, "apps")
@@ -206,14 +238,20 @@ object Core {
         when (what) {
             "upgrading" -> main.post {
                 if (running !== r) return@post
-                upgrading = true
+                val before = upgrade
+                val l = v.getJSONObject("look")
+                look = Look(if (l.isNull("dark")) null else l.getBoolean("dark"), l.getBoolean("plain"))
+                val stage = v.getString("stage")
+                if (stage == "failed") refused = v.getString("why")
+                else upgrade = Upgrade(stage, v.getBoolean("again"), before?.since ?: SystemClock.uptimeMillis())
                 // 用户这时离开的话，系统可能停掉我们：趁还许，开着服务做完
-                KeepService.start(context)
+                if (before == null) KeepService.start(context)
                 changed()
             }
             "ready" -> main.post {
-                if (running !== r || !upgrading) return@post
-                upgrading = false
+                if (running !== r) return@post
+                up = true
+                upgrade = null
                 changed()
             }
             "reply" -> r.asked.remove(v.getLong("id"))?.invoke(reply(v))

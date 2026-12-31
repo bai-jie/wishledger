@@ -4,7 +4,10 @@
 //! 模型的输出完全不可信：只当数据解析，和手写的应用走同样的检查，另加几条更严的（`review_output`）。
 //! 在后台线程里进行，状态存在 `wishes` 表，每一步记进账本（记录类型 `wish`）。
 
+mod agent;
+mod draft;
 pub mod fix;
+mod guide;
 pub(crate) mod prompt;
 mod repair;
 pub mod talk;
@@ -20,7 +23,7 @@ use std::{
 
 use rusqlite::{OptionalExtension, Transaction, params};
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use crate::{
@@ -43,6 +46,7 @@ use crate::{
     text::clip,
 };
 
+use draft::{Draft, Pieces};
 use fix::{FixResult, WishFix};
 use prompt::{Feedback, Outcome, Output};
 
@@ -58,6 +62,36 @@ const MAX_FEEDBACK: usize = 20_000;
 /// 交还给模型的它自己的输出最多多少字；提示词一共最多多少字节。
 const MAX_RETURNED: usize = 150_000;
 const MAX_PROMPT: usize = 600_000;
+
+/// 模型怎样写和改，见 `docs/wish-flow.md`。平常只用 `Rewrite`，另两种还在试，只有测试和
+/// 调试版的环境变量能选。修一次运行、用外部命令写的，一直是 `Rewrite`。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Way {
+    /// 每次交回整份
+    #[default]
+    Rewrite,
+    /// 只交回要换的几段；新应用第一次还是整份
+    Pieces,
+    /// 小的循环，用几个工具改草稿。`guide`：说明书先给目录，用到再查
+    Agent { guide: bool },
+}
+
+impl Way {
+    /// 试验用的。发布的程序里没有。
+    #[cfg(any(test, debug_assertions))]
+    pub fn chosen() -> Self {
+        match std::env::var("WISHLEDGER_TEST_WISH").as_deref() {
+            Ok("pieces") => Self::Pieces,
+            Ok("agent") => Self::Agent { guide: false },
+            Ok("guide") => Self::Agent { guide: true },
+            _ => Self::Rewrite,
+        }
+    }
+    #[cfg(not(any(test, debug_assertions)))]
+    pub fn chosen() -> Self {
+        Self::Rewrite
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -734,10 +768,17 @@ impl Core {
         };
         let limits = self.limits();
         let mut feedback: Option<Feedback> = None;
-        let wrong = |reason: String| Quit {
-            reason,
-            tried: true,
-        };
+        let mut way = self.way(w).map_err(db)?;
+        if let Way::Agent { guide } = way {
+            if let Some(ended) = self.write_by_agent(w, base.as_ref(), guide, &stopped)? {
+                return Ok(ended);
+            }
+            // 它用不了工具，改为整份写；已经花的算在一起
+            way = Way::Rewrite;
+        }
+        let pieces = way == Way::Pieces;
+        // 只交回几段时，那几段换在它上面
+        let mut draft = base.as_ref().filter(|_| pieces).map(Draft::of);
         for n in 1..=limits.wish_calls {
             // 用户补充说明后接着来的，也从一开始数起
             if let Some(why) = self.spent_out(w) {
@@ -747,7 +788,13 @@ impl Core {
             self.same_base(w)?;
             w.stage = Some(WishStage::Writing);
             self.save_wish(w).map_err(db)?;
-            let r = match self.write_once(w, base.as_ref(), feedback.as_ref(), &stopped) {
+            let r = match self.write_once(
+                w,
+                base.as_ref(),
+                feedback.as_ref(),
+                draft.as_ref(),
+                &stopped,
+            ) {
                 Ok(r) => r,
                 // 这一轮还没有写过的不算
                 Err(q) => {
@@ -763,30 +810,47 @@ impl Core {
             };
             w.stage = Some(WishStage::Checking);
             self.save_wish(w).map_err(db)?;
-            let next = match r.output.and_then(|v| parse(v).map_err(|e| e.to_string())) {
-                Ok(o) => self.check_output(w, base.as_ref(), o, &raw, &stopped)?,
-                Err(e) => Next::Fix(Feedback {
+            let bad = |problems| {
+                Next::Fix(Feedback {
                     output: clip(&raw.to_string(), MAX_RETURNED),
-                    problems: vec![format!("输出的格式不对：{e}")],
-                }),
+                    problems,
+                })
+            };
+            let format = |e: String| vec![format!("输出的格式不对：{e}")];
+            let next = match &mut draft {
+                Some(d) => match r.output.and_then(parse::<Pieces>) {
+                    Err(e) => bad(format(e)),
+                    Ok(p) => {
+                        let (o, (all, missed)) = p.apply(d, base.as_ref());
+                        let step = json!({"edits": all, "missed": missed});
+                        self.record_wish(w.id, "edits", step).map_err(db)?;
+                        match o {
+                            Err(problems) => bad(problems),
+                            // 换上了，下一次看到的就是换过的，不用再给它看这次的输出
+                            Ok(o) => {
+                                self.check_output(w, base.as_ref(), o, &Value::Null, &stopped)?
+                            }
+                        }
+                    }
+                },
+                None => match r.output.and_then(parse::<Output>) {
+                    Err(e) => bad(format(e)),
+                    Ok(o) => {
+                        let mut shown = &raw;
+                        if pieces && o.outcome == Outcome::App {
+                            draft = Some(Draft::of_output(&o));
+                            shown = &Value::Null;
+                        }
+                        self.check_output(w, base.as_ref(), o, shown, &stopped)?
+                    }
+                },
             };
             if let Some(reason) = stopped() {
                 return Err(reason.into());
             }
             let f = match next {
                 Next::Say(status, text) => {
-                    // 回答了也不能再发给模型，就不让用户白答
-                    if status == WishStatus::Question
-                        && let Some(why) = self.used_up(w)
-                    {
-                        // 有通过了检查的，就用那个
-                        if unproven.is_none() {
-                            w.messages.push(self.llm_says(text));
-                        }
-                        return Err(wrong(format!("模型还有问题要问，但{why}")));
-                    }
-                    w.messages.push(self.llm_says(text));
-                    w.status = status;
+                    self.say(w, status, text, unproven.is_none())?;
                     return Ok(None);
                 }
                 Next::Ready(ready) => return Ok(Some(ready)),
@@ -812,6 +876,35 @@ impl Core {
         )))
     }
 
+    /// 这次许愿用哪种做法。
+    fn way(&self, w: &Wish) -> DbResult<Way> {
+        let way = self.options.wish_way;
+        if way == Way::Rewrite || w.fix.is_some() {
+            return Ok(Way::Rewrite);
+        }
+        Ok(match self.model_for_system(LlmUse::Wish)? {
+            Chosen::Command(_) => Way::Rewrite,
+            Chosen::Model(m) if way != Way::Pieces && self.lacks_tools(&m) => Way::Rewrite,
+            Chosen::Model(_) => way,
+        })
+    }
+
+    /// 模型没有写应用，只说了话。`keep`：问不成时也留下它的话；有通过了检查的就不留，用那个。
+    fn say(&self, w: &mut Wish, status: WishStatus, text: String, keep: bool) -> Result<(), Quit> {
+        // 回答了也不能再发给模型，就不让用户白答
+        if status == WishStatus::Question
+            && let Some(why) = self.used_up(w)
+        {
+            if keep {
+                w.messages.push(self.llm_says(text));
+            }
+            return Err(wrong(format!("模型还有问题要问，但{why}")));
+        }
+        w.messages.push(self.llm_says(text));
+        w.status = status;
+        Ok(())
+    }
+
     fn llm_says(&self, text: String) -> Message {
         Message {
             by: Speaker::Llm,
@@ -821,11 +914,13 @@ impl Core {
     }
 
     /// 让模型写一次。命令本身失败（没登录、超时等）时直接结束，不再重试。
+    /// 有 `draft` 就只要它换几段。
     fn write_once(
         &self,
         w: &mut Wish,
         base: Option<&Package>,
         feedback: Option<&Feedback>,
+        draft: Option<&Draft>,
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
@@ -836,15 +931,20 @@ impl Core {
             return Err("许愿用的模型变了，要重新看说明并同意".into());
         }
         let failure = self.fix_material(w, &chosen)?;
-        let text = prompt::prompt(
-            &w.messages,
-            base,
-            failure.as_deref(),
-            feedback,
-            &self.options.contracts,
-            &self.options.unavailable(),
-            &llm::nonce()?,
-        );
+        let (known, unavailable) = (&self.options.contracts, &self.options.unavailable());
+        let nonce = &llm::nonce()?;
+        let said = &w.messages;
+        let text = match draft {
+            Some(d) => prompt::pieces(said, base, d, feedback, known, unavailable, nonce),
+            None => {
+                let failure = failure.as_deref();
+                prompt::prompt(said, base, failure, feedback, known, unavailable, nonce)
+            }
+        };
+        let schema = match draft {
+            Some(_) => prompt::pieces_schema(),
+            None => prompt::output_schema(w.fix.is_some()),
+        };
         if text.len() > MAX_PROMPT {
             return Err("应用太大，不能交给模型修改".into());
         }
@@ -868,7 +968,7 @@ impl Core {
         self.record_wish(w.id, "send", send).map_err(db)?;
         let time = self.limits().wish_call_time;
         let config = match chosen {
-            Chosen::Model(m) => return self.write_with_model(w, &m, &text, stopped),
+            Chosen::Model(m) => return self.write_with_model(w, &m, &text, &schema, stopped),
             Chosen::Command(mut c) => {
                 // 默认命令把格式写在参数里
                 if w.fix.is_some() {
@@ -956,10 +1056,12 @@ impl Core {
         w: &mut Wish,
         model: &Model,
         text: &str,
+        schema: &Value,
         stopped: &dyn Fn() -> Option<String>,
     ) -> Result<llm::Reply, Quit> {
         let db = |e: rusqlite::Error| format!("账本出错：{e}");
         let q = Question {
+            dialog: None,
             what: WISH,
             source: Some(Source::Wish(w.id)),
             instructions: prompt::SYSTEM,
@@ -967,7 +1069,7 @@ impl Core {
             images: &[],
             messages: &[],
             untrusted: false,
-            schema: Some(&prompt::output_schema(w.fix.is_some())),
+            schema: Some(schema),
             // 格式不对也当成没有通过检查，连同其他问题一起交还
             fix: false,
             timeout: self.limits().wish_call_time,
@@ -1024,6 +1126,7 @@ impl Core {
         Ok(())
     }
 
+    /// `raw`：模型的输出，没通过时交还给它；空的表示它看得到草稿，不用给。
     fn check_output(
         &self,
         w: &Wish,
@@ -1033,6 +1136,10 @@ impl Core {
         stop: Stop,
     ) -> Result<Next, String> {
         let feedback = |problems: Vec<String>| {
+            let output = match raw {
+                Value::Null => String::new(),
+                raw => clip(&raw.to_string(), MAX_RETURNED),
+            };
             let mut left = MAX_FEEDBACK;
             let problems = problems
                 .iter()
@@ -1043,10 +1150,7 @@ impl Core {
                     fits
                 })
                 .collect();
-            Feedback {
-                output: clip(&raw.to_string(), MAX_RETURNED),
-                problems,
-            }
+            Feedback { output, problems }
         };
         let fix = |problems| Next::Fix(feedback(problems));
         let message = clip(o.message.trim(), 4000);
@@ -1215,6 +1319,14 @@ impl Core {
     }
 }
 
+/// 模型写过，但没有写对。
+fn wrong(reason: String) -> Quit {
+    Quit {
+        reason,
+        tried: true,
+    }
+}
+
 /// 模型或外部命令没有正常回答。
 fn asked(reason: String) -> Quit {
     Quit {
@@ -1255,7 +1367,7 @@ fn last_problems(f: &Option<Feedback>) -> String {
     })
 }
 
-fn parse(v: Value) -> Result<Output, String> {
+fn parse<T: DeserializeOwned>(v: Value) -> Result<T, String> {
     check_value(&v)?;
     serde_json::from_value(v).map_err(|e| e.to_string())
 }

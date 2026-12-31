@@ -383,6 +383,7 @@ pub fn ask_model(
     asked((|| {
         let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给模型")?;
         let question = Question {
+            dialog: None,
             what: APPROVAL,
             source: Some(Source::Approval(q.request_id)),
             instructions: SYSTEM,
