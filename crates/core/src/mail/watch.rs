@@ -5,7 +5,7 @@
 //! 同一个邮箱的几个应用一起看，只登录一次。看不成就隔得越来越久；不让登录的见 accounts.rs。
 
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     sync::Arc,
 };
 
@@ -120,6 +120,16 @@ impl Mailboxes {
                 .and_then(|t| t.problem.as_ref());
             own.as_ref().or(shared).cloned()
         })
+    }
+
+    /// 现在有哪些问题：在哪里、为什么。
+    pub(crate) fn problems(&self) -> BTreeSet<(String, String)> {
+        let w = self.watching.lock().unwrap();
+        let shared = w.accounts.iter().map(|(a, t)| (a.clone(), &t.problem));
+        let own = w.places.iter().map(|((a, m), p)| (format!("{a} {m}"), p));
+        (shared.chain(own))
+            .filter_map(|(at, p)| Some((at, p.clone()?)))
+            .collect()
     }
 
     /// 改了授权码、刚开始看：不等到下一次。

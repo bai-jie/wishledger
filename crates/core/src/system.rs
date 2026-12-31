@@ -204,6 +204,11 @@ impl System {
         self.core.mailboxes.turns(self.core.now())
     }
 
+    /// 看着的文件夹、邮箱有没有新的问题：变了就是有。这些不记账，界面用它决定要不要刷新。
+    pub fn watch_state(&self) -> String {
+        self.core.watch_state()
+    }
+
     /// 最后一条记录的编号；变了说明有新的历史，界面用它决定要不要刷新。
     pub fn last_record(&self) -> CommandResult<i64> {
         Ok(self

@@ -783,7 +783,7 @@ impl Web {
         }
     }
 
-    /// 页面每两秒来问一次：待批准的，和账本有没有新记录。
+    /// 页面每两秒来问一次：待批准的，账本有没有新记录，看着的文件夹、邮箱有没有新的问题。
     fn status(&self) -> CommandResult<Value> {
         let approvals = self.system.execute(Command::Approvals {})?;
         let Response::Approvals(approvals) = approvals else {
@@ -802,6 +802,7 @@ impl Web {
         Ok(json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
+            "watching": self.system.watch_state(),
             "samples": samples,
             "look": self.system.look_now()?,
             "home": home,

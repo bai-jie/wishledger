@@ -123,8 +123,8 @@ function changing(a, redraw) {
   const user = input("user", { value: a.user === a.address ? "" : a.user, placeholder: a.address });
   const all = form(
     field("授权码（不是登录密码）", code, [KEPT, " ", to, "。"]),
-    h("details", {}, h("summary", {}, "服务器和登录名"),
-      field("IMAP 服务器", host, "换了服务器或端口，要连授权码一起重新填。"), field("端口", port), field("登录名", user, "和邮箱地址不一样时才填。")),
+    h("details", {}, h("summary", {}, "服务器和登录名"), h("div", { class: "more" },
+      field("IMAP 服务器", host, "换了服务器或端口，要连授权码一起重新填。"), field("端口", port), field("登录名", user, "和邮箱地址不一样时才填。"))),
     h("div", { class: "buttons" }, action("登录并保存", async () => {
       const clear = handIn(code);
       await save({ address: a.address, host: host.value.trim(), port: port.value, user: user.value.trim() }, code, "登录成功，存好了");
@@ -147,7 +147,8 @@ function newForm(servers, done, also) {
   const [about, to] = [h("p", { class: "hint", role: "status" }), h("span", {})];
   const asking = field("是哪一家的邮箱", which);
   const own = h("div", { class: "more" }, field("IMAP 服务器", host),
-    h("details", {}, h("summary", {}, "端口和登录名"), field("端口", port), field("登录名", user, "和邮箱地址不一样时才填。")));
+    h("details", {}, h("summary", {}, "端口和登录名"),
+      h("div", { class: "more" }, field("端口", port), field("登录名", user, "和邮箱地址不一样时才填。"))));
   /** 问过是哪一家了：接着改地址时不藏起来，免得一闪一闪。 */
   let asked = false;
   const server = () => at(servers, address.value) ?? (which.value === "own" ? { host: host.value.trim() } : companies[which.value]);

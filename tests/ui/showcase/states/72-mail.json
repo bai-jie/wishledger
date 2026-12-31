@@ -57,7 +57,7 @@
     { "id": "mail-setting-lost", "title": "应用的设置：选过的邮箱删了", "page": "#/app/mail-digest", "answers": { "mail_accounts": { "$like": "mails", "accounts": [{ "$like": "mail.work" }] }, "apps": [{ "$like": "app.mails", "watch_problem": "不会因新邮件运行：没有加过 xiaoming@qq.com 这个邮箱，或已经删了" }] } },
     { "id": "mail-folders", "title": "应用的设置：换文件夹（对话框）", "page": "#/app/mail-digest", "steps": [{ "click": "换文件夹…" }] },
     { "id": "mail-app", "title": "读邮件的应用：权限", "page": "#/app/mail-digest" },
-    { "id": "mail-codes", "title": "也给它看验证码（对话框）", "page": "#/app/mail-digest", "steps": [{ "click": "像验证码、重置密码、登录提醒的邮件，也给它看" }] },
+    { "id": "mail-codes", "title": "也给它看验证码（对话框）", "page": "#/app/mail-digest", "steps": [{ "click": "验证码、重置密码、登录提醒也给它看" }] },
     { "id": "mail-codes-on", "title": "给它看验证码了", "page": "#/app/mail-digest", "answers": { "permissions mail-digest": { "$like": "review.mails", "sensitive_mail": true, "risks": ["读到的邮件会发给你选的模型服务；选本机的模型才不离开这台设备", "你让它也看像验证码、重置密码的邮件：拿到它们，就可能登录你别的账号，或改掉密码"] } } },
     { "id": "mail-approval", "title": "读邮件每次问我", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval.move", "id": 720, "app": "mail-digest", "capability": "mail.list", "args": { "mailbox": "xiaoming@qq.com/INBOX", "from": "example.com", "unread": true, "since_ms": "@-14h" }, "summary": "看 xiaoming@qq.com 的收件箱里有哪些邮件", "resources": [{ "kind": "mailbox", "value": "xiaoming@qq.com/INBOX" }], "asked": [], "digest": "m1" }] } },
     { "id": "mail-run", "title": "展开：列出、读邮件，取附件", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.mails" }], "run 101": { "$like": "run", "cause": "来了 2 封新邮件", "entry": { "$like": "entry.mails" }, "operations": [

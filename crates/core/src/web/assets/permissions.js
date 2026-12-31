@@ -212,7 +212,7 @@ function codes(r, changed) {
       box.disabled = false;
     }
   } });
-  return h("div", { class: "mail-codes" }, h("label", { class: "check" }, box, "像验证码、重置密码、登录提醒的邮件，也给它看"),
+  return h("div", { class: "mail-codes" }, h("label", { class: "check" }, box, "验证码、重置密码、登录提醒也给它看"),
     h("p", { class: "hint" }, "默认不给，只告诉它有几封。是按字眼认的，认不全。"), problem);
 }
 

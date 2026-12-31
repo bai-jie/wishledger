@@ -218,7 +218,7 @@ async function poll() {
   try {
     const before = ask();
     const s = await status();
-    const news = s.last_record !== shared.last_record || !shared.online;
+    const news = s.last_record !== shared.last_record || s.watching !== shared.watching || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);

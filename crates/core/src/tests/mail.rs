@@ -665,6 +665,7 @@ fn a_refused_login_is_not_tried_over_and_over() {
     add(&e);
     enable(&e, watcher("w", SUBJECTS));
     pass(&e, 0);
+    let fine = e.sys().watch_state();
     // 用完的连接留一分钟，等它断开
     mail.change(|s| {
         s.code = "changed-code".into();
@@ -683,6 +684,8 @@ fn a_refused_login_is_not_tried_over_and_over() {
         tried += logins(&mail);
     }
     assert!((1..=3).contains(&tried), "一天里试了 {tried} 次");
+    // 开着的页面靠它知道要重画
+    assert_ne!(e.sys().watch_state(), fine);
     let p = problem(&e, "w").unwrap();
     assert!(p.contains("授权码"), "{p}");
     assert!(accounts(&e).accounts[0].problem.is_some());
@@ -698,6 +701,7 @@ fn a_refused_login_is_not_tried_over_and_over() {
     pass(&e, 0);
     assert_eq!(told(&e, "w"), ["一+0-0"]);
     assert_eq!(problem(&e, "w"), None);
+    assert_eq!(e.sys().watch_state(), fine);
 }
 
 #[test]

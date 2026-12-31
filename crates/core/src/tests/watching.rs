@@ -208,9 +208,12 @@ fn a_missing_folder_is_not_an_empty_one() {
     e.file("a.txt", "x");
     e.enable(watcher("w", "~/Downloads", NOTHING));
     let (here, away) = (e.dl(""), e.root.path().join("home/别处"));
+    let (state, records) = (e.sys().watch_state(), e.sys().last_record().unwrap());
     fs::rename(&here, &away).unwrap();
     settle(&e);
     assert!(e.app("w").watch_problem.is_some());
+    assert_eq!(e.sys().last_record().unwrap(), records);
+    assert_ne!(e.sys().watch_state(), state, "没有记账，开着的页面也要知道");
     let Response::Problems(p) = e.run(Command::Problems {}) else {
         panic!()
     };
@@ -220,6 +223,7 @@ fn a_missing_folder_is_not_an_empty_one() {
     fs::create_dir(&here).unwrap();
     settle(&e);
     assert_eq!(e.app("w").watch_problem, None);
+    assert_eq!(e.sys().watch_state(), state);
     fs::remove_dir(&here).unwrap();
     fs::rename(&away, &here).unwrap();
     e.file("b.txt", "x");

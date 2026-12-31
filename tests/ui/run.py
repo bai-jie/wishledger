@@ -127,7 +127,7 @@ MAILS = {
     const { text } = await mail.read({ mailbox: context.settings.inbox, id: m.id }, { reason: "看看说了什么" });
     await notify({ title: m.subject, body: `${m.from.name}（${m.from.address}）：${text.trim()}` });
   }
-  return `来了 ${mails.length} 封，没给看 ${hidden} 封`;
+  return `来了${mails.map((m) => `“${m.subject}”`).join("、")}，没给看 ${hidden} 封`;
 }
 """,
 }

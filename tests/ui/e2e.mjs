@@ -672,6 +672,7 @@ async function mails() {
   await go("#/me");
   await page.click('#main a[href="#/mail"]');
   await see("还没有加过邮箱");
+  assert.equal(await page.$eval('#nav [aria-current="page"]', (e) => e.getAttribute("href")), "#/me");
   await click("添加邮箱");
   await type("input[name=address]", "xiaoming@qq.com");
   await see("QQ 邮箱：");
@@ -708,14 +709,14 @@ async function mails() {
   // 预演用已有的几封，像验证码的不给
   await see("做了你爱吃的");
   assert.ok(!(await text()).includes("123456"));
-  await click("启用", ".plan");
+  await click("执行这 1 项并启用");
   await see("应用已启用");
   await host.mail_comes(["王老师 <wang@example.com>", "第 3 课作业", "明天交"], ["银行 <bank@example.com>", "您的验证码是 654321", "5 分钟内有效"]);
   await go("#/timeline");
-  await see("来了 1 封，没给看 1 封", 40000);
-  await click("来了 1 封，没给看 1 封", ".timeline", false);
+  await see("来了“第 3 课作业”，没给看 1 封", 40000);
+  await click("来了“第 3 课作业”，没给看 1 封", ".timeline", false);
   await unfold();
-  await see("第 3 课作业");
+  await see("通知“第 3 课作业”");
   await shot("邮箱-来了新邮件", { only: ["", "-手机"] });
   const ledger = await cli("export", "--contents");
   assert.ok(ledger.includes("第 3 课作业") && !ledger.includes("654321") && !ledger.includes(code), "验证码、授权码不进账本");
@@ -737,7 +738,7 @@ async function mails() {
   assert.ok(!(await page.content()).includes(next));
   await host.mail_comes(["妈妈 <mama@example.com>", "到家说一声", "路上慢点"]);
   await go("#/timeline");
-  await see("来了 1 封，没给看 0 封", 40000);
+  await see("来了“到家说一声”，没给看 0 封", 40000);
   await go("#/mail/xiaoming%40qq.com");
   await click("删除这个邮箱");
   await until("说谁在用", () => page.$eval("dialog[open]", (e) => e.innerText.includes("来信提醒")));

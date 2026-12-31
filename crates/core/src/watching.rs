@@ -5,7 +5,8 @@
 //! 新文件和“见过了”在同一个事务里记账，所以不会重复，崩溃了也不会漏。
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Mutex,
 };
 
@@ -75,6 +76,13 @@ impl Watching {
         (all.iter())
             .filter(|((a, _), _)| a == app)
             .find_map(|(_, l)| l.problem.clone())
+    }
+
+    fn problems(&self) -> BTreeSet<(String, String, String)> {
+        let all = self.0.lock().unwrap();
+        (all.iter())
+            .filter_map(|((a, f), l)| Some((a.clone(), f.clone(), l.problem.clone()?)))
+            .collect()
     }
 }
 
@@ -233,6 +241,13 @@ impl Core {
             .map(|(what, why)| format!("不会因新{what}运行：{why}"))
             .collect();
         (!all.is_empty()).then(|| all.join("；"))
+    }
+
+    /// 看不了的有哪些、为什么，合成一个数。它们不记账，界面靠它变没变知道要不要重画。
+    pub(crate) fn watch_state(&self) -> String {
+        let mut h = DefaultHasher::new();
+        (self.watching.problems(), self.mailboxes.problems()).hash(&mut h);
+        format!("{:x}", h.finish())
     }
 
     /// 记下应用或撤销（`app` 为空）要把一个文件放到哪里。没有应用在看文件夹时不用记。
