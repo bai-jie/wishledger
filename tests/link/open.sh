@@ -25,7 +25,7 @@ at() { local name=$1; shift; nsenter --net="/proc/${pid[$name]}/ns/net" "$@"; }
 serve() { # 名字 程序
   mkdir -p "$dir/$1/home"
   at "$1" "$2" --home "$dir/$1/home" --data-dir "$dir/$1/data" serve 2>"$dir/$1/log" &
-  for _ in $(seq 200); do "$2" --home "$dir/$1/home" --data-dir "$dir/$1/data" apps >/dev/null 2>&1 && return; sleep 0.1; done
+  for _ in $(seq 200); do [ -S "$dir/$1/data/socket" ] && return; sleep 0.1; done
   cat "$dir/$1/log"; exit 1
 }
 one=$2 other=$3 half=$(($4 / 2))
@@ -34,7 +34,7 @@ ip link set wifi up
 machine laptop 192.168.1.2
 machine desk 192.168.1.3
 read -r _ device < <("$one" __try-link pair "笔记本=$dir/laptop/data" "书房电脑=$dir/desk/data" \
-  --one-at 192.168.1.2 --other-at 192.168.1.3 | tr '\n' ' ')
+  --one-at 192.168.1.2 --other-at 192.168.1.3 | tr '\n' ' ') || true # 末尾没有换行时 read 也算失败
 serve desk "$other"
 desk() { "$other" --home "$dir/desk/home" --data-dir "$dir/desk/data" --json "$@"; }
 for app in todo expense; do
