@@ -23,7 +23,9 @@ use std::{
 
 use super::{
     Spec,
-    seccomp::{EQ, LOAD, RET, Result, SET, arg, check, errno, filter_head, install, op},
+    seccomp::{
+        EQ, LOAD, NAMESPACES, RET, Result, SET, arg, check, errno, filter_head, install, op,
+    },
 };
 
 /// 旧的根目录在搭建期间的位置。
@@ -313,7 +315,8 @@ fn enter() -> Result<()> {
     loopback_up()
 }
 
-fn drop_privileges() -> Result<()> {
+/// 放弃特权，执行别的程序也拿不回来。
+pub(crate) fn drop_privileges() -> Result<()> {
     #[repr(C)]
     struct Header {
         version: u32,
@@ -430,17 +433,10 @@ fn seccomp() -> Result<()> {
             f.push(op(RET, errno(e), 0, 0));
         }
     }
-    let namespaces = libc::CLONE_NEWUSER
-        | libc::CLONE_NEWNS
-        | libc::CLONE_NEWPID
-        | libc::CLONE_NEWNET
-        | libc::CLONE_NEWIPC
-        | libc::CLONE_NEWUTS
-        | libc::CLONE_NEWCGROUP;
     f.extend([
         op(EQ, libc::SYS_clone as u32, 0, 4),
         op(LOAD, arg(0), 0, 0),
-        op(SET, namespaces as u32, 0, 1),
+        op(SET, NAMESPACES, 0, 1),
         op(RET, errno(libc::EPERM), 0, 0),
         op(RET, libc::SECCOMP_RET_ALLOW, 0, 0),
     ]);

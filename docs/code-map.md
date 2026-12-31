@@ -61,6 +61,12 @@
 - 外观和固定的应用：`looks/`（可选项在 `mod.rs`，算颜色在 `paint.rs`，现成的在 `presets.rs`，提示词在 `looks/prompt.rs`），网页在 `look.js`，外观页在 `looks.js`；图标和颜色的名字在 `ui/look.rs`。
 - 特效：`effects.css`、`effects.js`。
 
+## 设备互联
+
+- 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
+- 网络进程：`crates/link/`（`net.rs` 收发，`relay.rs` 中转的客户端一侧）。
+- 试验命令：`crates/cli/src/link_try.rs`，模拟的几种网络在 `tests/link/`。
+
 ## 桌面版、安卓版
 
 - 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来。
