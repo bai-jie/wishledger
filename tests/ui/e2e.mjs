@@ -1142,6 +1142,7 @@ async function expiry() {
   await press("#main", "记一条");
   await p.waitForSelector(book);
   await p.type(book, "小本子");
+  await page.bringToFront(); // 在后台的那页截不了图
 
   await host.agent("true");
   const since = Date.now();
@@ -1153,6 +1154,7 @@ async function expiry() {
   await shot("过期", { only: [""] });
 
   // 填到一半的：说清楚没有做，填过的还在；接着填就是把那一下再做一次
+  await p.bringToFront();
   await until("说清楚了", async () => (await says()).includes("等了 5 分钟，这次没有做成"));
   await p.screenshot({ path: "/box/shots/填到一半过期.png" });
   await press("dialog.asking[open]", "接着填");
