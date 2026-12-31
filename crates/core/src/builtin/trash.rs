@@ -121,6 +121,12 @@ struct Opened {
     info: Option<OwnedFd>,
 }
 
+/// 按现在的身份看能不能写。安卓没有这个标志，也没有回收站，用不到。
+#[cfg(not(target_os = "android"))]
+const EFFECTIVE: AtFlags = AtFlags::EACCESS;
+#[cfg(target_os = "android")]
+const EFFECTIVE: AtFlags = AtFlags::empty();
+
 /// 名字被占了，最多另起几次。
 const TRIES: usize = 10;
 /// 文件名最多 255 字节，说明的名字还要多出 `.trashinfo`。
@@ -232,7 +238,7 @@ fn usable(dir: &OwnedFd, name: &str) -> bool {
         Ok(Some(s)) => file_type(&s) == FileType::Directory && s.st_uid == me(),
         Ok(None) => {
             let need = Access::WRITE_OK | Access::EXEC_OK;
-            rustix::fs::accessat(dir, ".", need, AtFlags::EACCESS).is_ok()
+            rustix::fs::accessat(dir, ".", need, EFFECTIVE).is_ok()
         }
         Err(_) => false,
     }
