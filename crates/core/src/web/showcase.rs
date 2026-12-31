@@ -101,6 +101,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "devices" | "rename_device" | "set_device_rights" | "remove_device"
         | "name_this_device" | "set_linking" | "set_identity" | "join_device"
         | "accept_pairing" => "devices",
+        "help_others" | "stop_helping" | "helping_now" => "helping",
         "pairing" | "start_pairing" | "stop_pairing" => "pairing",
         "discard_pending"
         | "choose_provider"
@@ -285,6 +286,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                     "failure",
                     "files",
                     "keep",
+                    "local",
                     "maker",
                     "notifications",
                     "stopped",
@@ -296,7 +298,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
             });
             return ok
                 .then_some(())
-                .ok_or("手机的状态有 maker、failure 和七个是否".into());
+                .ok_or("手机的状态有 maker、failure 和八个是否".into());
         }
         // 没有就是空的
         "phone_wallpaper" => {

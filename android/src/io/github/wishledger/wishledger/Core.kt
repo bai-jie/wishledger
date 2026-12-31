@@ -1,6 +1,7 @@
 package io.github.wishledger.wishledger
 
 import android.content.Context
+import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
@@ -124,6 +125,8 @@ object Core {
         val program = context.applicationInfo.nativeLibraryDir + "/libwishledger.so"
         val b = ProcessBuilder(program, "--data-dir", dir.path, "--home", home, "__android")
         b.environment()["TMPDIR"] = context.cacheDir.path
+        // 配对时别的设备先看到的名字。不用手机的“设备名称”：里面常有人的名字
+        b.environment()["WISHLEDGER_DEVICE_NAME"] = Build.MODEL
         val r = try {
             val p = b.start()
             Running(p, p.outputStream.bufferedWriter())

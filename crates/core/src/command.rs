@@ -1189,7 +1189,8 @@ pub enum ProblemKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub kind: ProblemKind,
-    pub app: String,
+    /// 哪个应用的；没有的是这一台帮忙连接的事
+    pub app: Option<String>,
     pub text: String,
     pub run_id: Option<i64>,
     /// 连续失败的，最近一次的原因

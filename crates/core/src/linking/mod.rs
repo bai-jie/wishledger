@@ -426,6 +426,7 @@ impl Core {
             (over || again || changed, port)
         };
         self.retry_helping();
+        self.repass();
         self.note_traffic(false)?;
         if settle {
             self.linking.changed.notify_all();

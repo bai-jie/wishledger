@@ -519,7 +519,13 @@ fn the_door_serves_only_the_frame() {
     let r = own.with("/api/there", &borrowed, &json!({"look": t.it}));
     assert_eq!(r.status, 401);
     // 不能经那一台再去别处，也问不到这一台自己的
-    for path in ["/api/there", "/api/login2", "/shell/status", "/"] {
+    for path in [
+        "/api/there",
+        "/api/scan",
+        "/api/login2",
+        "/shell/status",
+        "/",
+    ] {
         assert_eq!(
             page.post(path, &json!({"look": t.it})).status,
             404,

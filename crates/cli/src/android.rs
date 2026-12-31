@@ -179,6 +179,7 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.upgrading = Arc::new(|| {
         let _ = say(&Say::Upgrading {});
     });
+    o.device_name = std::env::var("WISHLEDGER_DEVICE_NAME").ok();
     o.file_access = Arc::new(file_access);
     // 共享存储不支持交换两个文件
     o.swaps_files = false;

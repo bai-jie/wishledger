@@ -23,6 +23,7 @@ import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
 import * as prefill from "/prefill.js";
 import * as resources from "/resources.js";
+import { returned } from "/return.js";
 import * as samples from "/samples.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
@@ -349,6 +350,12 @@ async function start() {
   // 开着相机时系统收回过界面：照片交回来以后，回到原来那张表单接着填
   if (onPhone()) phone.photoBack().then((back) => {
     if (!back || ended) return;
+    if (back.pairing) {
+      devices.hold(back.pairing);
+      if (location.hash !== "#/devices/add") location.hash = "#/devices/add";
+      else show();
+      return;
+    }
     prefill.put(back.app, back);
     const at = `#/open/${encodeURIComponent(back.app)}`;
     // 别的 app 刚交来的先看
@@ -365,4 +372,5 @@ async function start() {
   poll();
 }
 
+returned();
 start();

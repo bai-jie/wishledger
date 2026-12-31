@@ -311,8 +311,12 @@ fn each_direction_ends_on_its_own() {
     drop(far.reading);
     let mut writing = near.writing;
     writing.until(Some(Instant::now() + SOON));
-    let e = writing.write_all(&vec![0; 30 * MB]).unwrap_err();
-    assert_ne!(e.kind(), ErrorKind::TimedOut, "{e}");
+    match writing.write_all(&vec![0; 30 * MB]) {
+        Err(e) => assert_ne!(e.kind(), ErrorKind::TimedOut, "{e}"),
+        // Mac 不告诉写的一头，写的都丢掉
+        Ok(()) if cfg!(target_vendor = "apple") => {}
+        Ok(()) => panic!("对方不收了，却都写完了"),
+    }
     let sending = send(far.writing, 2);
     assert_eq!(receive(near.reading, Duration::ZERO).join().unwrap(), 2);
     sending.join().unwrap();

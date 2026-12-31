@@ -13,7 +13,7 @@ use std::{
 use super::{
     control::{FromNetwork, Known, NetworkSeed, Start, ToNetwork},
     keeper::{Heard, Keep, Keeper, Kept, Role},
-    network::{Address, Helping, Incoming, Network, NetworkKey, Route},
+    network::{Address, Helping, Incoming, Network, NetworkKey, Relay, Route},
 };
 use crate::{helper::Helper, text::clip};
 
@@ -218,12 +218,16 @@ impl Network for Process {
     fn address(&self) -> Result<Address, String> {
         let until = Instant::now() + self.0.patience();
         let mut at = (self.0).wait_for(Some(until), |now| now.state.address.clone())?;
-        // 自己帮忙连接时，自己连的是本机的中转；别的设备要从外面连
-        if let Some(r) = &mut at.relay
-            && r.at.ip().is_loopback()
+        // 自己帮忙连接时，自己连的是本机的中转；别的设备要从外面连。还没有连上它也照样写：
+        // 刚打开就显示的配对码里，没有它的话，只放行了 TCP 的配对不了
+        let own = |h: &&Helping| h.relay.at.ip().is_loopback();
+        if let Some(own) = self.0.role.relays.iter().find(own)
             && let Some(outside) = self.0.role.outside.first()
         {
-            r.at = *outside;
+            at.relay = Some(Relay {
+                at: *outside,
+                certificate: own.relay.certificate,
+            });
         }
         Ok(at)
     }

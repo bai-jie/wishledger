@@ -309,3 +309,60 @@ fn only_real_pictures_go_to_the_model() {
     let e = all(&[&base64(&huge)]).unwrap_err();
     assert!(e.contains("超过 1 MB"), "{e}");
 }
+
+/// 像用手机拍的：斜着、近大远小、四周暗、有噪点，存成 JPEG。`far` 越大，二维码在照片里越小。
+fn snapped(text: &str, w: u32, h: u32, far: f64, blur: f32) -> GrayImage {
+    let qr = crate::qr::Qr::new(text).unwrap();
+    let (side, cells) = (qr.size as f64, qr.cells.as_bytes());
+    let mut seed = 7u32;
+    let photo = GrayImage::from_fn(w, h, |x, y| {
+        let long = f64::from(w.min(h));
+        let (x, y) = (
+            (f64::from(x) - f64::from(w) / 2.0) / long,
+            (f64::from(y) - f64::from(h) / 2.0) / long,
+        );
+        let depth = 1.0 + 0.25 * x + 0.15 * y;
+        let (sin, cos) = 0.2f64.sin_cos();
+        let (u, v) = ((x * cos - y * sin) / depth, (x * sin + y * cos) / depth);
+        let at = |n: f64| (n * far + 0.5) * (side + 8.0) - 4.0;
+        let (u, v) = (at(u), at(v));
+        let paper = (-4.0..side + 4.0).contains(&u) && (-4.0..side + 4.0).contains(&v);
+        let inside = (0.0..side).contains(&u) && (0.0..side).contains(&v);
+        let dark = inside && cells[v as usize * qr.size + u as usize] == b'1';
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = f64::from(seed >> 27) - 16.0;
+        let light = 1.0 - 0.6 * (x * x + y * y);
+        let shade = if dark {
+            45.0
+        } else if paper {
+            215.0
+        } else {
+            90.0
+        };
+        image::Luma([(shade * light + noise).clamp(0.0, 255.0) as u8])
+    });
+    image::imageops::blur(&photo, blur)
+}
+
+fn read(raw: &[u8]) -> RequestResult<Vec<String>> {
+    codes(Some(&Helper::current().unwrap()), raw, &|| None)
+}
+
+/// 配对码那么长的一串，从像手机拍的照片里认出来。
+#[test]
+fn codes_are_read_from_photos() {
+    let text = format!("WISHLEDGER:PAIR:{}", "AFU4JULDQ5VH5EKJ".repeat(9));
+    for (w, h, far, blur) in [
+        (1500, 2000, 1.3, 1.0),
+        (3000, 4000, 1.8, 2.5),
+        (1200, 900, 1.2, 0.8),
+    ] {
+        let raw = file(snapped(&text, w, h, far, blur), ImageFormat::Jpeg);
+        assert_eq!(read(&raw).unwrap(), [&*text], "{w}×{h}，{far}");
+    }
+    // 没有二维码、坏的、不是图片
+    let none = file(corner(800, 600), ImageFormat::Jpeg);
+    assert!(read(&none).unwrap().is_empty());
+    assert!(read(&none[..200]).is_err());
+    assert!(read(b"hello").is_err());
+}
