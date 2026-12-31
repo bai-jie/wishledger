@@ -223,6 +223,7 @@ fn models() -> Value {
          "reasoning": {"supported_efforts": ["high", "none"]},
          "pricing": {"prompt": "0.0000001", "completion": "0.0000004"}},
         {"id": "slow"},
+        {"id": "cached", "pricing": {"prompt": "0.000001", "completion": "0", "input_cache_read": "0.0000001"}},
         {"id": "blind", "architecture": {"input_modalities": ["text", "file"]}},
     ]})
 }
@@ -1381,6 +1382,7 @@ fn a_question_goes_to_the_service_that_was_checked() {
     let service = m.config.service.clone();
     save_service(&e, Some(&service), other.service(), Some(KEY));
     let q = crate::model_call::Question {
+        dialog: None,
         what: "try",
         source: None,
         instructions: "问",
