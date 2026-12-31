@@ -16,6 +16,7 @@ use crate::{
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_value::{self, AskedField, for_ledger},
     core::{Core, json_column},
+    handed,
     ledger::{DbResult, Record, RecordType},
     news::SYSTEM,
     sends,
@@ -176,6 +177,9 @@ impl Core {
                 view.fields = s.fields.into_iter().map(kept).collect();
                 partial = true;
             }
+        }
+        if let Some(h) = handed::for_later(q) {
+            view.handed = Some(h);
         }
         let mut apps = p.askers.clone();
         apps.push(q.app_id.clone());
@@ -404,7 +408,9 @@ impl Core {
                     false if r.view.contract.is_some() => {
                         "约定里写明有的内容不记账，所以没有存下来"
                     }
-                    false => "没有打开“记录发给模型的完整内容”，所以没有存下来",
+                    false => {
+                        "没有打开“记录发给模型的完整内容”（在它的应用页，“用的模型”里），所以没有存下来"
+                    },
                 };
                 why.into()
             }),

@@ -1,7 +1,8 @@
 // 填一项设置的输入框：应用的设置里、要权限的卡上共用。
 
 import { run } from "/api.js";
-import { button, chooseFolder, h, handIn, u } from "/dom.js";
+import { button, chooseFolder, fill, h, handIn, message, u } from "/dom.js";
+import { addMail, chooseMailFolder, parts } from "/mail.js";
 import { storing } from "/secret.js";
 
 /**
@@ -10,6 +11,8 @@ import { storing } from "/secret.js";
  */
 export function settingInput(s, changed) {
   if (s.spec.type === "secret") return secretInput(s, changed);
+  if (s.spec.type === "port") return portInput(s, changed);
+  if (s.spec.type === "mailbox") return mailboxInput(s, changed);
   if (s.spec.type === "switch") {
     const box = h("input", { type: "checkbox", name: s.key, checked: s.value === "on", onchange: changed });
     return { node: box, value: () => (box.checked ? "on" : ""), dirty: () => box.checked !== (s.value === "on"), stored: (v) => { s.value = v; } };
@@ -43,8 +46,73 @@ export function settingInput(s, changed) {
     } };
 }
 
+/** 别的设备给这台用的端口，从现在有的里选一个。名字由核心存的时候写上。 */
+function portInput(s, changed) {
+  const bare = (v) => (v ?? "").split("#")[0];
+  const pick = h("select", { "aria-label": s.spec.title, onchange: () => changed() });
+  const note = h("p", { class: "hint", role: "status" }, "正在问你的设备…");
+  const put = (groups) => {
+    const now = pick.value || bare(s.value);
+    const known = groups.some(([, all]) => all.some(([v]) => v === now));
+    fill(pick, h("option", { value: "" }, "还没有选"),
+      now && !known && h("option", { value: now }, `${s.value?.split("#")[1] ?? "以前选的"}（现在看不到）`),
+      groups.map(([name, all]) => h("optgroup", { label: name }, all.map(([v, text]) => h("option", { value: v }, text)))));
+    pick.value = now;
+  };
+  put([]);
+  run("ports").then(({ devices }) => {
+    const all = devices.filter((d) => d.ports.length > 0);
+    put(all.map((d) => [d.name, d.ports.map((p) => [`${d.device}/${p.id}`, `${p.name}（端口 ${p.port}）`])]));
+    fill(note, all.length === 0 && ["还没有能选的。在要连的那台电脑上，打开“我的设备 → 端口转发”加一条，勾上这台设备。"]);
+  }, (e) => fill(note, message(e)));
+  return { node: h("div", {}, pick, note), value: () => pick.value, dirty: () => pick.value !== bare(s.value), stored: (v) => { s.value = v; } };
+}
+
+/** 哪个邮箱的哪个文件夹，存成“地址/文件夹”。`s.mail`：加过哪些邮箱，和各家的服务器。 */
+function mailboxInput(s, changed) {
+  const { accounts, servers } = s.mail;
+  const node = h("div", { class: "secret" });
+  let [address, folder] = parts(s.value ?? "");
+  // 只加过一个的，不用再选
+  if (!address && accounts.length === 1) [address, folder] = [accounts[0].address, "INBOX"];
+  const set = (a, f) => {
+    [address, folder] = [a, f];
+    draw();
+    changed();
+  };
+  const add = async () => {
+    const made = await addMail(servers);
+    if (!made) return draw();
+    const old = accounts.findIndex((a) => a.address === made.address);
+    accounts.splice(old < 0 ? accounts.length : old, old < 0 ? 0 : 1, made);
+    set(made.address, "INBOX");
+  };
+  function draw() {
+    const lost = address && !accounts.some((a) => a.address === address);
+    if (accounts.length === 0 && !lost) {
+      return fill(node, h("div", { class: "folder" }, h("select", { disabled: true, "aria-label": s.spec.title }, h("option", {}, "还没有加过邮箱")),
+        button("添加邮箱…", add)));
+    }
+    const pick = h("select", { name: s.key, "aria-label": s.spec.title, onchange: () => (pick.value === "new" ? add() : set(pick.value, "INBOX")) },
+      !address && h("option", { value: "" }, "请选择"),
+      lost && h("option", { value: address }, `${address}（已经删了，请换一个）`),
+      accounts.map((a) => h("option", { value: a.address }, a.problem ? `${a.address}（现在收不了）` : a.address)),
+      h("option", { value: "new" }, "再加一个邮箱…"));
+    pick.value = address;
+    return fill(node, pick, address && !lost && h("div", { class: "folder" }, h("span", {}, "文件夹：", folder === "INBOX" ? "收件箱" : u(folder)),
+      button("换文件夹…", async () => {
+        const chosen = await chooseMailFolder(address);
+        if (chosen !== null) set(address, chosen);
+      })));
+  }
+  draw();
+  const value = () => (address ? `${address}/${folder}` : "");
+  return { node, value, dirty: () => value() !== (s.value ?? ""), stored: (v) => { s.value = v; } };
+}
+
 /** 这一项的说明；密钥的写明只发给谁。 */
 export const label = (s) => [s.spec.description && u(s.spec.description),
+  s.spec.type === "mailbox" && " 它只读得到这个文件夹里的邮件，而且只能读：不发信，不删信，也不改成已读。",
   s.spec.type === "secret" && (whole(s) ? [" 粘贴完整的网址。它本身就是密钥：只会往 ", u(s.spec.send_to), " 提交，应用和记录里都看不到。",
     Object.keys(whole(s)).length > 0 && ["发送时另加 ", u(Object.entries(whole(s)).map(([k, v]) => `${k}=${v}`).join("、")), "。"]]
     : [" 只会发给 ", u(s.spec.send_to), "；应用看不到密钥本身。"])];

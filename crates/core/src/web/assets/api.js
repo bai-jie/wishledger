@@ -191,7 +191,8 @@ const base64 = (file) => new Promise((done, failed) => {
  * `photo` 拍一张或选一张照片，`photo-back` 界面被系统收回过、回来以后还有没有放回去的；
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
- * `device` 在另一个窗口里打开另一台设备；`share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
+ * `device` 在另一个窗口里打开另一台设备；`share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；
+ * `update` 下载并安装一版，`do` 是 look、start、allow、install、stop，回答到哪一步了；`received` 取别的 app 交来的文件。
  */
 export const shell = (what, args = {}, timeout = 600_000) => post(`/shell/${what}`, args, timeout);
 

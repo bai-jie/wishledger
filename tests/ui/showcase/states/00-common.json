@@ -129,6 +129,11 @@
       ]
     },
     "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
+    "spent": { "calls": 4, "costs": [{ "$like": "cost", "amount": 0.0021 }], "unknown_cost": 0, "failed": 0, "stopped": 0, "input_tokens": 1240, "output_tokens": 212 },
+    "used": { "$like": "spent", "kind": "app", "app": "page-digest", "name": "网页总结", "uninstalled": false },
+    "called": { "id": 12, "time": "@-20m", "kind": "app", "app": "page-digest", "name": "网页总结", "uninstalled": false, "model": "acme/quick-4", "by_command": false, "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.0004 }, "status": "done", "place": { "run": 103 }, "unlinked": false, "deleted": false, "erased": false },
+    "used.all": { "days": 1, "total": { "$like": "spent", "calls": 7, "costs": [{ "$like": "cost", "amount": 0.0372, "estimated": true }], "input_tokens": 41240, "output_tokens": 9212 }, "used_by": [{ "$like": "used" }, { "$like": "used", "kind": "wish", "app": null, "name": null, "calls": 3, "costs": [{ "$like": "cost", "amount": 0.0351, "estimated": true }], "input_tokens": 40000, "output_tokens": 9000 }], "by_command": 0, "by_removed": 0 },
+    "called.all": { "calls": [{ "$like": "called" }, { "$like": "called", "id": 11, "time": "@-3h", "kind": "wish", "app": null, "name": null, "model": "acme/deep-4", "input_tokens": 13400, "output_tokens": 3000, "cost": { "$like": "cost", "amount": 0.0117, "estimated": true }, "place": { "wish": 88 } }], "next": null },
     "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "looks": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
   },
   "answers": {
@@ -144,13 +149,18 @@
       { "id": "focus", "icon": "hourglass", "color": "indigo", "shelf": "日常", "usual": false, "helper": false, "name": "专注", "description": "定一段时间专心做一件事，到点提醒你，看每天专注了多久" },
       { "id": "quick-notes", "icon": "note", "color": "amber", "shelf": "日常", "usual": false, "helper": false, "name": "随手记", "description": "写一句，就在你选的文件夹里记一行，一个月一个文件" },
       { "id": "board", "icon": "checklist", "color": "indigo", "shelf": "日常", "usual": false, "helper": false, "name": "看板", "description": "把事情写成卡片，拖着排先后、换栏目" },
-      { "id": "tidy-downloads", "icon": "download", "color": "blue", "shelf": "网页和文件", "usual": true, "helper": false, "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
-      { "id": "page-watch", "icon": "globe", "color": "red", "shelf": "网页和文件", "usual": false, "helper": false, "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
-      { "id": "page-digest", "icon": "news", "color": "indigo", "shelf": "网页和文件", "usual": false, "helper": false, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" },
-      { "id": "notes-digest", "icon": "book", "color": "purple", "shelf": "网页和文件", "usual": false, "helper": false, "name": "笔记总结", "description": "每周把一个文件夹里最近改过的笔记（.md、.txt）总结成几句话通知你" },
-      { "id": "word-digest", "icon": "news", "color": "blue", "shelf": "网页和文件", "usual": false, "helper": false, "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做" },
+      { "id": "tidy-downloads", "icon": "download", "color": "blue", "shelf": "文件和电脑", "usual": true, "helper": false, "name": "整理下载文件夹", "description": "把图片移到“图片”、安装包移到“安装包”，其他文件不动" },
+      { "id": "folder-backup", "icon": "box", "color": "teal", "shelf": "文件和电脑", "usual": false, "helper": false, "name": "备份文件夹", "description": "每天把一个文件夹里新的和改过的文件复制到另一个地方，如 U 盘；改过的，以前的样子也留着" },
+      { "id": "same-files", "icon": "search", "color": "indigo", "shelf": "文件和电脑", "usual": false, "helper": false, "name": "找重复文件", "description": "在一个文件夹里找内容完全一样的文件，一组一组列出来，你勾哪些，就把哪些移到回收站" },
+      { "id": "this-machine", "icon": "wrench", "color": "green", "shelf": "文件和电脑", "usual": false, "helper": false, "name": "这台机器", "description": "磁盘还剩多少、内存、负载、电量，一眼看得出好不好；磁盘快满时提醒" },
+      { "id": "page-watch", "icon": "globe", "color": "red", "shelf": "网页和文档", "usual": false, "helper": false, "name": "网页更新提醒", "description": "定期读一个网页，关心的那部分文字变了就通知" },
+      { "id": "page-digest", "icon": "news", "color": "indigo", "shelf": "网页和文档", "usual": false, "helper": false, "name": "网页总结", "description": "每天早上把一个网页的内容总结成几句话通知你" },
+      { "id": "notes-digest", "icon": "book", "color": "purple", "shelf": "网页和文档", "usual": false, "helper": false, "name": "笔记总结", "description": "每周把一个文件夹里最近改过的笔记（.md、.txt）总结成几句话通知你" },
+      { "id": "word-digest", "icon": "news", "color": "blue", "shelf": "网页和文档", "usual": false, "helper": false, "name": "Word 总结", "description": "文件夹里有新的 Word 文件（docx）时，读出文字，总结成几句话通知你。读 Word 由“Word 读取”来做" },
       { "id": "chat", "icon": "chat", "color": "purple", "shelf": "聊天和游戏", "usual": false, "helper": false, "name": "聊天", "description": "和模型聊天，边答边看；以前聊的都留着，能接着聊" },
       { "id": "breakout", "icon": "game", "color": "purple", "shelf": "聊天和游戏", "usual": false, "helper": false, "name": "打砖块", "description": "用挡板接住球，把砖块全打掉。过一关、掉一条命、中途离开都自动记下，下次接着玩" },
+      { "id": "to-discord", "icon": "chat", "color": "indigo", "shelf": "发消息", "usual": false, "helper": false, "name": "发到 Discord", "description": "别的应用要发消息时，由它发到你选的 Discord 频道" },
+      { "id": "to-feishu", "icon": "people", "color": "teal", "shelf": "发消息", "usual": false, "helper": false, "name": "发到飞书", "description": "别的应用要发消息时，由它发到你选的飞书群" },
       { "id": "docx-reader", "icon": "file", "color": "blue", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "Word 读取", "description": "读出 Word 文件（docx）里的文字，交给别的应用用。自己不读文件，也不联网" },
       { "id": "xlsx-reader", "icon": "chart", "color": "green", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "Excel 读取", "description": "读出 Excel 文件（xlsx）里的内容，交给别的应用用。自己不读文件，也不联网" },
       { "id": "pdf-reader", "icon": "file", "color": "red", "shelf": "给别的应用用的", "usual": false, "helper": true, "name": "PDF 读取", "description": "读出 PDF 文件里的文字，交给别的应用用。扫描件读不出字。自己不读文件，也不联网" }
@@ -175,7 +185,10 @@
     "versions": [{ "$like": "version" }],
     "package": { "$like": "package" },
     "models": { "$like": "models" },
+    "model_usage": { "$like": "used.all" },
+    "model_calls": { "$like": "called.all" },
     "secrets": [{ "$like": "secret" }],
+    "mail_accounts": { "$like": "mails" },
     "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],
     "wishes": [],
@@ -185,12 +198,14 @@
     "licenses": {"own": "MIT License\n\nCopyright (c) 2026 WishLedger\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n", "built_in": "本程序内嵌了 tsrs，许可证如下。\n\nApache License\nVersion 2.0, January 2004\n"},
     "storage": { "days": 30, "max_mb": 200, "contents": 128, "bytes": 7654321, "file_bytes": 12582912, "purged": 0 },
     "devices": {"name": "笔记本", "kind": "computer", "on": true, "identity": "fine", "devices": [{"key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "said": "study-pc", "kind": "computer", "mine": true, "rights": "operate", "paired": "@-20d", "seen": "@-10s", "gives": "operate", "state": {"is": "up", "relayed": false, "round_trip": 3}}, {"key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "手机", "said": "Pixel 8", "kind": "phone", "mine": true, "rights": "approve", "paired": "@-20d", "seen": "@-10s", "gives": "none", "state": {"is": "up", "relayed": true, "round_trip": 80}}, {"key": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "机房那台", "said": "vps-1", "kind": "server", "mine": true, "rights": "none", "paired": "@-20d", "seen": "@-3h", "gives": "approve", "state": {"is": "down", "why": "20 秒内没有连上"}}, {"key": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "name": "小王的电脑", "said": "wang‑laptop", "kind": "computer", "mine": false, "rights": "none", "paired": "@-20d", "seen": "@-2d", "gives": "operate", "state": {"is": "refused", "why": "那台设备不认得这一台，要重新配对"}}]},
+    "ports": {"entries": [{"id": "3f9a11c20b7d4e58", "name": "网页服务", "host": null, "port": 8080, "devices": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "connections": 1}, {"id": "77aa11c20b7d4e58", "name": "NAS 的网页", "host": "192.168.1.20", "port": 5000, "devices": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"], "connections": 0}, {"id": "99aa11c20b7d4e58", "name": "下载服务", "host": null, "port": 9000, "devices": [], "connections": 0}], "devices": [{"device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "name": "书房电脑", "state": {"is": "up", "relayed": false, "round_trip": 3}, "ports": [{"id": "1a", "name": "网页服务", "port": 8080, "here": true, "open": {"address": "127.0.0.1:18080", "port": 18080, "connections": 1, "sent": 1200000, "received": 86000000, "app": null, "trouble": null}}, {"id": "1b", "name": "相册", "port": 2283, "here": false, "open": null}]}, {"device": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "name": "手机", "state": {"is": "up", "relayed": true, "round_trip": 3}, "ports": []}, {"device": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "name": "机房那台", "state": {"is": "down", "why": "20 秒内没有连上"}, "ports": [{"id": "1c", "name": "下载服务", "port": 9000, "here": true, "open": {"address": "127.0.0.1:19000", "port": 19000, "connections": 0, "sent": 0, "received": 0, "app": null, "trouble": "没有连上那台设备：20 秒内没有连上"}}]}, {"device": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "name": "小王的电脑", "state": {"is": "up", "relayed": false, "round_trip": 3}, "trouble": "那台设备的 wishledger 太旧，还不会转发端口", "ports": []}], "checks_user": true},
     "stop_pairing": { "is": "idle", "why": null },
     "data_place": { "dir": "/home/小明/.local/share/wishledger", "ledger": 12599296, "contents": 7654321, "secrets": 412, "other": 0, "partial": false, "elsewhere": [], "mac": false },
     "llm_config": { "use": "wish", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.5", "--output-format", "json"] }, "is_default": true },
     "llm_config approval": { "use": "approval", "config": { "command": ["claude", "-p", "--safe-mode", "--model", "sonnet", "--max-budget-usd", "0.2", "--output-format", "json"] }, "is_default": true },
     "set_record_input": null,
-    "delete_upgrade_backup": null
+    "delete_upgrade_backup": null,
+    "file_progress": []
   },
   "states": []
 }

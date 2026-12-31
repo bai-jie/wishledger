@@ -79,6 +79,25 @@ export async function devices({ host, context, page, until, sleep, step, shot })
   assert.equal((await host.far_cli("approve", String(p.id), p.digest)).code, 0);
   await until("在那台上批准了就发", async () => (await sent()).slice(before.length).join() === "发第一条,发第二条");
 
+  step("另一台的“花费”：只能操作也看得到，点一次到它自己那一页");
+  assert.equal((await host.far_cli("models", "add-service", await host.chat_service(), "--title", "陪聊", "--no-key")).code, 0);
+  const [service] = (await farData("models")).services;
+  assert.equal((await host.far_cli("models", "add", service.id, "fake/quick", "--title", "快的")).code, 0);
+  const notice = (await host.far_ask({ command: "wish_notice" })).data;
+  await host.far_ask({ command: "accept_wish_notice", to: notice.to });
+  await host.far_ask({ command: "wish", text: "每天提醒我浇花" });
+  await go("#/resources/costs");
+  await says("24 小时内一共问了");
+  await until("那次许愿", async () => {
+    const a = await inside().$("#main a.row[href^='#/wish/']");
+    await a?.click();
+    return !!a;
+  });
+  await says("每天提醒我浇花");
+  await click("花费", "#main");
+  await says("24 小时内一共问了");
+  await shot("另一台设备-花费", { only: ["", "-手机"] });
+
   step("和另一台断开：不说做了，连上接着用；移除以后马上进不去");
   await go("#/open/todo");
   await inside().waitForSelector(".app-ui input[name=field-title]");
@@ -248,10 +267,14 @@ async function hostile({ context, origin, far, bad, until, sleep, step, bar, ins
     p.on("download", (d) => seen.push(`下载 ${d.suggestedFilename()}`));
   }
   const url = `${origin}/there/${bad}`;
+  // 正在换页时问不到，不能一直等
+  const ready = async () => !!inside(p) && Promise.race([
+    inside(p).evaluate(() => window.ready === true).catch(() => false), sleep(500).then(() => false)]);
   const open = async () => {
     await p.goto(`${origin}/#/me`);
     await p.goto(url);
-    await until("坏电脑的页面", async () => !!(await inside(p)?.$("button")));
+    // 按钮先画出来，evil.js 要另外取：没有运行就点，什么都不会发生
+    await until("坏电脑的页面", ready);
   };
   // 另一台设备的门：外层那一页写着是哪个端口
   const csp = (await fetch(`${origin}/there/${far}`)).headers.get("content-security-policy");
@@ -286,7 +309,7 @@ async function hostile({ context, origin, far, bad, until, sleep, step, bar, ins
     if (seen.length > 0) made.push(`${way}：${seen.splice(0)}`);
     if (received > 0) made.push(`${way}：外面收到了 ${received} 次`);
     received = 0;
-    const alive = await inside(p)?.$("button").catch(() => null);
+    const alive = await ready();
     // Firefox 弹出自己的“粘贴”等用户点，它会吃掉下一次点按
     const popup = NAME === "firefox" && way === "读剪贴板";
     if (popup) await p.keyboard.press("Escape");

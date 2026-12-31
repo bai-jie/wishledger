@@ -47,7 +47,7 @@ impl fmt::Debug for SecretValue {
 pub const HIDDEN: &str = "（密钥）";
 
 impl SecretValue {
-    fn check(&self) -> Result<(), String> {
+    pub(crate) fn check(&self) -> Result<(), String> {
         // 太短的会把回复里不相干的字也抹掉
         if !(8..=4096).contains(&self.0.len()) {
             return Err("密钥的长度要在 8 到 4096 个字符之间".into());
@@ -407,6 +407,9 @@ pub struct SecretInfo {
     pub used_by: Vec<String>,
     /// 哪些模型服务在用
     pub services: Vec<String>,
+    /// 是哪个邮箱的授权码；只能在邮箱那里改、那里删
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mail: Option<String>,
     /// 值不见了，要重新填
     pub missing: bool,
     /// 刚存完时要告诉用户的话：用不了钥匙串，存成了明文
@@ -913,10 +916,12 @@ impl Core {
             }
         }
         let services = self.model_services()?;
+        let mut mails = self.mail_codes()?;
         Ok(self
             .all_secrets()?
             .into_iter()
             .map(|(id, spec)| SecretInfo {
+                mail: mails.remove(&id),
                 services: (services.values())
                     .filter(|s| s.secret.as_ref() == Some(&id))
                     .map(|s| s.title.clone())

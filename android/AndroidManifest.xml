@@ -7,6 +7,8 @@
   <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK"/>
   <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+  <!-- 只用来装自己的新版本，见 Update.kt。用户另外允许，每次系统还会再问 -->
+  <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
   <!-- 不让别的 app 盖住界面，骗用户点批准 -->
   <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS"/>
   <!-- 到点叫醒、保持运行 -->

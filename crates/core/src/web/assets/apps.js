@@ -7,6 +7,7 @@ import { recordInput } from "/contents.js";
 import { replace } from "/moves.js";
 import { guest, may, onlyThere } from "/guest.js";
 import { needs } from "/phone.js";
+import { filing } from "/files.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
 import { sharePage } from "/share.js";
@@ -18,7 +19,7 @@ import { abilities, helpers, names as quoted, offered, sending } from "/permissi
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
-import { appStatus, flags, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
+import { appStatus, flags, mailbox, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
@@ -76,6 +77,7 @@ export async function one(root, { id }) {
       await run("secrets"),
       await run("models"),
     ];
+    const mail = settings.some((s) => s.spec.type === "mailbox") && await run("mail_accounts");
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
@@ -85,9 +87,10 @@ export async function one(root, { id }) {
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
     seen = now;
-    // 设置里能选的密钥
+    // 设置里能选的密钥、邮箱
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = usable(s, secrets);
+      if (s.spec.type === "mailbox") s.mail = mail;
       s.opens = review.optional?.find((g) => g.switch?.setting === s.key)?.title;
     }
     const redraw = () => draw(true);
@@ -106,7 +109,7 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
       info.bundled_update && newer(info, redraw),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
-      info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
+      info.watch_problem && unwatched(info.watch_problem),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
@@ -174,6 +177,12 @@ const acting = (text, f, ...more) => action(text, () => {
   if (folded) HTMLElement.prototype.closest.call(folded, "details").open = true;
   throw new ApiError("invalid", "设置改了还没保存，请先保存，再做这一步");
 }, ...more);
+
+/** 核心给的是整句“不会因新邮件运行：为什么”：前半当标题。 */
+function unwatched(text) {
+  const [what, ...why] = text.split("：");
+  return h("div", { class: "risk" }, h("strong", {}, "现在", u(what)), h("p", {}, u(why.join("："))));
+}
 
 /** 应用用模型做的事。 */
 const asks = (info, { uses }) => uses.filter((x) => x.app === info.app && x.key.includes("/"));
@@ -477,6 +486,9 @@ function pending(info, names, now, body, broken, redraw, change) {
       action("放弃这个版本", discard, { class: "danger-outline" }))));
 }
 
+/** 正在用的值。 */
+const shown = (s) => (s.spec.type === "mailbox" ? u(mailbox(s.active_value)) : u(s.active_value));
+
 const checkbox = (label, control, hint) =>
   h("div", {}, h("label", { class: "check" }, control, h("span", {}, label)), hint && h("p", { class: "hint" }, hint));
 
@@ -493,7 +505,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
       [label(s),
         s.opens && [" 打开着，它自己运行时也有“", u(s.opens), "”的权限；不开，就只在你操作时问你要。", info.active && "打开要再确认，关掉马上生效。"],
         info.active && s.value !== s.active_value
-          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
+          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? shown(s) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
       const values = {};
       for (const [s, input] of inputs) {
@@ -522,12 +534,23 @@ const written = ({ capability, args, preview: { detail, truncated } }) => detail
     && h("details", {}, h("summary", {}, "改动太长，上面不完整；看要写的全部内容"), block(args.content, { max: 200 })),
 ];
 
-/** 移动文件的，按移到哪个文件夹分开。每个都写着从哪来；文件夹加名字就是到哪去。换了名字的两个名字都写。 */
+/** 移动、复制文件的，按放到哪个文件夹分开。每个都写着从哪来；文件夹加名字就是到哪去。换了名字的两个名字都写。 */
 const parts = (path) => { const i = path.lastIndexOf("/"); return [path.slice(0, i) || "/", path.slice(i + 1)]; };
-const isMove = (i) => i.capability === "fs.move" && typeof i.args.from === "string" && typeof i.args.to === "string"
-  && i.preview.summary === `把 ${i.args.from} 移动到 ${i.args.to}` && !elsewhere(i);
+const PUTS = { "fs.move": ["移动到", "移到"], "fs.copy": ["复制到", "复制到"] };
+const isPut = (i) => Object.hasOwn(PUTS, i.capability) && typeof i.args.from === "string" && typeof i.args.to === "string"
+  && i.preview.summary === `把 ${i.args.from} ${PUTS[i.capability][0]} ${i.args.to}` && !elsewhere(i);
+const isTrashed = (i) => i.capability === "fs.trash" && i.preview.summary === `把 ${i.args.path} 移到回收站` && !elsewhere(i);
+/** 能合在一起写的：放到文件夹里的、移到回收站的。别的应用代做的，要写明是谁，不合在一起。 */
+const grouped = (items, app) => {
+  const own = items.filter((i) => i.app_id === app);
+  return { puts: own.filter(isPut), trashed: own.filter(isTrashed) };
+};
+const gathered = ({ puts, trashed }) => [
+  Object.entries(PUTS).map(([capability, [, move]]) => moved(puts.filter((i) => i.capability === capability), { move })),
+  thrown(trashed)];
 /** 经过符号链接等，实际位置和写的不是一处。 */
-const elsewhere = (i) => i.capability === "fs.move" && i.preview.resources.some((r, n) => !r.value.endsWith(String([i.args.from, i.args.to][n]).replace(/^~/, "")));
+const elsewhere = (i) => (Object.hasOwn(PUTS, i.capability) || i.capability === "fs.trash")
+  && i.preview.resources.some((r, n) => !r.value.endsWith(String([i.args.from ?? i.args.path, i.args.to][n]).replace(/^~/, "")));
 function moved(items, { move = "移到", old = "原来叫", most = items.length, heading = "h3" } = {}) {
   const to = new Map();
   for (const i of items) {
@@ -545,6 +568,16 @@ function moved(items, { move = "移到", old = "原来叫", most = items.length,
     all.length > most && h("details", {}, h("summary", {}, `还有 ${all.length - most} 个`), rows(all.slice(most)))));
 }
 
+/** 移到回收站的：按原来在哪个文件夹分开。 */
+function thrown(items) {
+  const rows = (some) => h("ul", { class: "rows" }, some.map((i) => {
+    const [folder, name] = parts(i.args.path);
+    return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])), h("p", { class: "hint" }, "在 ", exact(folder)));
+  }));
+  return items.length > 0 && h("section", { class: "moves" }, h("h3", {}, `移到回收站，${items.length} 个`),
+    h("p", { class: "hint" }, "不会真的删除：清空回收站之前都能拿回来，空间也要清空后才空出来。"), rows(items));
+}
+
 /** 撤销了的：移回去的按文件夹分开，和移的时候一样；别的照核心写的。`ops`：那次运行的操作；`heading`：小标题是第几级。 */
 export function takenBack(done, ops, heading) {
   const back = new Map(ops.filter((o) => o.capability === "fs.move" && o.args).map((o) => [`把 ${o.args.to} 移回 ${o.args.from}`, o.args]));
@@ -554,18 +587,19 @@ export function takenBack(done, ops, heading) {
 }
 
 /** 预演中没成的，核心写成“能力：原因”。 */
-const MOVE = "fs.move：";
+const CLASH = /^fs\.(move|copy)：.* 已存在$/s;
 
 function plan(p, info, redraw) {
   const n = p.items.length;
-  // 别的应用代做的，要写明是谁，不合在一起
-  const moves = p.items.filter((i) => i.app_id === p.app && isMove(i));
-  const others = p.items.filter((i) => !moves.includes(i));
-  const clash = p.problems.filter((x) => x.startsWith(MOVE) && x.endsWith(" 已存在"));
+  const own = grouped(p.items, p.app);
+  const others = p.items.filter((i) => !own.puts.includes(i) && !own.trashed.includes(i));
+  const clash = p.problems.filter((x) => CLASH.test(x));
+  const files = filing(p.app);
   // 整个预演因它失败的，上面已经写了
   const problems = p.problems.filter((x) => !clash.includes(x) && !p.error?.includes(x.replace(/^\S+?：/, "")));
   const result = async () => {
-    const r = await run("confirm_plan", { plan: p.id });
+    files.look();
+    const r = await run("confirm_plan", { plan: p.id }).finally(files.stop);
     plans.delete(info.app);
     results.set(info.app, { ...r, items: p.items });
     await redraw();
@@ -574,8 +608,8 @@ function plan(p, info, redraw) {
   return h("section", { class: "plan", "aria-labelledby": "plan" },
     h("h2", { id: "plan" }, p.error ? "预演失败" : n ? `它打算做 ${n} 件事` : "现在没有要做的事"),
     p.error && h("div", { class: "risk" }, failure(p.error), h("p", {}, failedRun({ ...p, kind: "preview" }))),
-    clash.length > 0 && h("div", { class: "risk" }, h("strong", {}, `有 ${clash.length} 次遇到同名的文件：不会覆盖，也没有移到那里`), ul(clash.map((x) => u(x.slice(MOVE.length))), "plain")),
-    moved(moves),
+    clash.length > 0 && h("div", { class: "risk" }, h("strong", {}, `有 ${clash.length} 次遇到同名的文件：不会覆盖，也没有放到那里`), ul(clash.map((x) => u(x.replace(/^\S+?：/, ""))), "plain")),
+    gathered(own),
     others.length > 0 && h("ol", { class: "plain items" }, others.map((i) => h("li", {},
       i.app_id !== p.app && [u(i.app_id, "id"), " "], exact(i.preview.summary), " ",
       elsewhere(i) && ["（实际位置：", i.preview.resources.map((r, n) => [n > 0 && " → ", exact(r.value)]), "）"],
@@ -589,7 +623,8 @@ function plan(p, info, redraw) {
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
         (p.enables || n > 0) && acting(go, result, { class: "primary", needs: "confirm_plan" }, waiting()),
-        acting("重新预演", () => preview(info.app, redraw), { needs: "preview" }, waiting()))]);
+        acting("重新预演", () => preview(info.app, redraw), { needs: "preview" }, waiting())),
+      files.node]);
 }
 
 /** 打开时的样子，不能点；和画出来了没有。 */
@@ -615,11 +650,11 @@ const firstLook = (app, v) => {
 };
 
 function executed(r, info, redraw) {
-  const moves = (r.items ?? []).filter((i) => i.app_id === info.app && isMove(i) && r.done.includes(i.preview.summary));
-  const others = r.done.filter((x) => !moves.some((i) => i.preview.summary === x));
+  const own = grouped((r.items ?? []).filter((i) => r.done.includes(i.preview.summary)), info.app);
+  const others = r.done.filter((x) => ![...own.puts, ...own.trashed].some((i) => i.preview.summary === x));
   return h("section", { class: "result", role: "status" },
     h("h2", {}, r.enabled ? (r.done.length ? "做完了，应用已启用" : "应用已启用") : "做完了，但应用没有启用"),
-    moved(moves),
+    gathered(own),
     others.length > 0 && ul(others.map((x) => exact(x)), "plain"),
     skipped(r),
     r.enabled && h("div", { class: "buttons" }, info.ui && h("a", { class: "button primary", href: opening(info.app) }, "打开它"),

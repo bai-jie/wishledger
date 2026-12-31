@@ -23,6 +23,8 @@ const UNPROVEN: usize = 16;
 const PROVEN: usize = 64;
 /// 同时来配对的：多半是陌生人，不能占认得的设备的位子。
 const PAIRING: usize = 4;
+/// 转发着的端口：会开很久，不能占一问一答的位子。每台设备几条在 ports/serve.rs。
+const FORWARDING: usize = 128;
 
 /// 占一个位子，丢掉就让出来。
 pub(crate) struct Seat(Arc<AtomicUsize>);
@@ -47,6 +49,7 @@ struct Seats {
     unproven: Arc<AtomicUsize>,
     proven: Arc<AtomicUsize>,
     pairing: Arc<AtomicUsize>,
+    forwarding: Arc<AtomicUsize>,
 }
 
 /// 一直接，直到网络停了。`streams`：移除一台时用它断开。
@@ -64,6 +67,7 @@ pub fn listen(
         };
         let (me, answers) = (me.clone(), answers.clone());
         let (streams, seats) = (streams.clone(), seats.clone());
+        let guest = streams.doors.guest();
         std::thread::spawn(move || {
             let met = meet(incoming.stream, &me, &*answers, &streams, &seats);
             let Some((s, purpose, _seat)) = met else {
@@ -72,8 +76,16 @@ pub fn listen(
             drop(seat);
             // 断了、说的看不懂，都是不再答；对方自己会发现
             match purpose {
-                Purpose::Ask => drop(answer_all(s, &*answers)),
-                Purpose::Pair => answers.pair(s),
+                Purpose::Ask => drop(answer_all(s, &*answers, &guest)),
+                Purpose::Pair => {
+                    drop(guest);
+                    answers.pair(s);
+                }
+                // 会开很久：要换网络时不等它，直接断
+                Purpose::Forward { port } => {
+                    drop(guest);
+                    answers.forward(s, &port);
+                }
             }
         });
     }
@@ -111,6 +123,7 @@ fn meet(
         // 认不出的用途也只说不认得：陌生人不用知道我们会什么
         _ if !answers.knows(&s.peer) => Err(Refusal::Stranger),
         None => Err(Refusal::Purpose),
+        Some(p @ Purpose::Forward { .. }) => seated(p, &seats.forwarding, FORWARDING),
         Some(purpose) => seated(purpose, &seats.proven, PROVEN),
     };
     let reply = go

@@ -291,6 +291,45 @@ impl Shape {
         }
     }
 
+    /// 每次都一样。
+    fn is_fixed(&self) -> bool {
+        match self {
+            Self::Fixed(_) => true,
+            Self::List(all) => all.iter().all(Self::is_fixed),
+            Self::Map(all) => all.values().all(Self::is_fixed),
+            _ => false,
+        }
+    }
+
+    /// 会变的几处这一次写的是什么，放进 `out`；先要 `fits` 过。
+    /// 有没有、有几个本身就说明了什么的，说不清，没有。
+    fn varying(&self, v: &Tree, out: &mut Vec<String>) -> Option<()> {
+        if self.is_fixed() {
+            return Some(());
+        }
+        match (self, v) {
+            (Self::Optional(s), v) if !s.is_fixed() => s.varying(v, out),
+            (Self::Each { of, .. }, Tree::List(all)) if !of.is_fixed() => {
+                all.iter().try_for_each(|v| of.varying(v, out))
+            }
+            (Self::List(want), Tree::List(all)) => {
+                (want.iter().zip(all)).try_for_each(|(s, v)| s.varying(v, out))
+            }
+            (Self::Map(want), Tree::Map(all)) => {
+                (all.iter()).try_for_each(|(k, v)| want.get(k)?.varying(v, out))
+            }
+            (Self::Text { .. } | Self::OneOf { .. }, Tree::Text(s)) => {
+                out.push(s.clone());
+                Some(())
+            }
+            (Self::Number { .. } | Self::OneOf { .. }, Tree::Number(n)) => {
+                out.push(n.to_string());
+                Some(())
+            }
+            _ => None,
+        }
+    }
+
     /// 只有数字比 `old` 小，别的都一样。去掉、加上一个数字也算变了。
     fn within(&self, old: &Self) -> bool {
         fn less<T: PartialOrd>(new: &Option<T>, old: &Option<T>) -> bool {
@@ -918,6 +957,34 @@ impl WayNow {
             _ => Ok(()),
         }
     }
+}
+
+impl WayNow {
+    /// 正文里会变的几处这一次写的是什么；先要 `admit` 过。网址、参数、请求头也会变的，说不清，没有。
+    fn varying(&self, s: &Sent) -> Option<Vec<String>> {
+        if (self.way.path.iter()).any(|p| p.split('/').any(|s| s == "*")) {
+            return None;
+        }
+        let mut out = vec![];
+        for (what, shape) in &self.way.shapes().ok()? {
+            match *what {
+                _ if shape.is_fixed() => {}
+                "query" | "headers" => return None,
+                "text" => shape.varying(&Tree::Text(s.body?.into()), &mut out)?,
+                _ => shape.varying(&tree(s.kind?, s.body?)?.ok()?, &mut out)?,
+            }
+        }
+        Some(out)
+    }
+}
+
+/// 要发的这一份里，清单没有写死的几处写的是什么。没写限定的、说不清的没有。
+pub(crate) fn varying(items: &[&ItemNow], s: &Sent) -> Option<Vec<String>> {
+    let ways = items.iter().flat_map(|i| match &i.limits {
+        Some(LimitsNow::Send(l)) => &l.ways[..],
+        _ => &[],
+    });
+    ways.into_iter().find(|w| w.admit(s).is_ok())?.varying(s)
 }
 
 fn fits_body(kind: &str, shape: &Shape, s: &Sent) -> Result<(), String> {

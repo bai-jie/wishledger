@@ -1335,6 +1335,8 @@ const COMMAND_FIELDS: &[&str] = &[
     "/always/most",
     "/always/lasts",
     "/always/only_action",
+    "/to/most",
+    "/to/lasts",
     "/per_day/most",
     "/lasts",
     "/only_action",

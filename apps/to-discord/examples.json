@@ -1,0 +1,161 @@
+[
+  {
+    "name": "只有内容",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "text": "今天 23 度，下午有雨\n出门带伞"
+      },
+      "from": "example"
+    },
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "content": "今天 23 度，下午有雨\n出门带伞",
+            "allowed_mentions": {
+              "parse": []
+            }
+          }
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"id\":\"1\",\"content\":\"\"}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "有标题，写了编号",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "title": "有新视频",
+        "text": "一起学做面包\nhttps://www.example.com/watch?v=1",
+        "once": "video/1"
+      },
+      "from": "example"
+    },
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "content": "有新视频\n一起学做面包\nhttps://www.example.com/watch?v=1",
+            "allowed_mentions": {
+              "parse": []
+            }
+          },
+          "once": "video/1"
+        },
+        "reply": {
+          "ok": {
+            "status": 200,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"id\":\"1\",\"content\":\"\"}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "webhook 被删了：说明原因",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "message": {
+      "kind": "request",
+      "capability": "message.send@1",
+      "args": {
+        "text": "开播了"
+      },
+      "from": "example"
+    },
+    "fails_with": "可能被删了",
+    "requests": [
+      {
+        "capability": "net.send",
+        "args": {
+          "method": "POST",
+          "secret": "my-webhook",
+          "json": {
+            "content": "开播了",
+            "allowed_mentions": {
+              "parse": []
+            }
+          }
+        },
+        "reply": {
+          "ok": {
+            "status": 404,
+            "result": "sent",
+            "content_type": "application/json",
+            "body": "{\"message\":\"Unknown Webhook\",\"code\":10015}"
+          }
+        }
+      }
+    ]
+  },
+  {
+    "name": "在界面里发一条测试消息",
+    "settings": {
+      "webhook": "my-webhook"
+    },
+    "steps": [
+      {
+        "shows": [
+          "还没有试过"
+        ]
+      },
+      {
+        "act": {
+          "name": "test"
+        },
+        "requests": [
+          {
+            "capability": "net.send",
+            "args": {
+              "method": "POST",
+              "secret": "my-webhook",
+              "json": {
+                "content": "测试消息：看得到这一条，就是设置好了",
+                "allowed_mentions": {
+                  "parse": []
+                }
+              }
+            },
+            "reply": {
+              "ok": {
+                "status": 200,
+                "result": "sent",
+                "content_type": "application/json",
+                "body": "{\"id\":\"1\",\"content\":\"\"}"
+              }
+            }
+          }
+        ],
+        "shows": [
+          "发出去了，到频道里看看"
+        ]
+      }
+    ]
+  }
+]

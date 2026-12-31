@@ -14,8 +14,9 @@ use super::{
     listen::listen,
     lock,
     network::{Address, Network, NetworkKey, Route},
-    purpose::Refusal,
-    secure::{DeviceKey, Identity},
+    purpose::{Purpose, Refusal},
+    reopen::{self, Patience, Switch},
+    secure::{DeviceKey, Identity, Secure},
     streams::Streams,
 };
 
@@ -24,7 +25,7 @@ use super::{
 const AGAIN: Duration = Duration::from_secs(8);
 
 pub struct Links {
-    network: Arc<dyn Network>,
+    network: Arc<Switch>,
     me: Arc<Identity>,
     streams: Arc<Streams>,
     lines: Mutex<HashMap<DeviceKey, Arc<Line>>>,
@@ -34,16 +35,36 @@ impl Links {
     /// `streams`：移除一台时用它断开（`System::streams`）。
     pub fn new(network: Arc<dyn Network>, me: Arc<Identity>, streams: Arc<Streams>) -> Arc<Self> {
         Arc::new(Self {
-            network,
+            network: Switch::new(network),
             me,
             streams,
             lines: Mutex::default(),
         })
     }
 
+    /// 用着的网络。换了也还是它。
+    pub fn network(&self) -> Arc<dyn Network> {
+        self.network.clone()
+    }
+
+    /// 换一个网络，不弄断正说着的话，见 [`reopen`]。连着的各台不用重新打听在哪里。
+    pub fn reopen(
+        &self,
+        patience: Patience,
+        still: &dyn Fn() -> bool,
+        start: impl FnOnce() -> Result<Arc<dyn Network>, String>,
+    ) -> Result<bool, String> {
+        let forget = || {
+            let lines: Vec<_> = lock(&self.lines).values().cloned().collect();
+            lines.iter().for_each(|l| l.peer.forget_streams());
+        };
+        let doors = &self.streams.doors;
+        reopen::reopen(doors, &self.network, patience, still, &forget, start)
+    }
+
     #[cfg(test)]
     pub fn parts(&self) -> (Arc<dyn Network>, Arc<Identity>) {
-        (self.network.clone(), self.me.clone())
+        (self.network(), self.me.clone())
     }
 
     /// 别的设备来问时由 `answers` 答，在另一个线程里一直听到网络停了。
@@ -89,7 +110,7 @@ impl Links {
 /// 和一台设备之间。
 pub struct Line {
     peer: Peer,
-    network: Arc<dyn Network>,
+    network: Arc<Switch>,
     at: Mutex<NetworkKey>,
     now: Mutex<Now>,
 }
@@ -151,6 +172,11 @@ impl Line {
         }
         let r = self.peer.ask(path, body);
         Some(self.note(r, true))
+    }
+
+    /// 另开一条流，见 [`Peer::start`]。断着也去连：来用它的正等着。
+    pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
+        self.peer.start(purpose)
     }
 
     /// `tried`：是由这一问去连的，连完了。

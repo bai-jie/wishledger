@@ -21,6 +21,7 @@ use crate::{
     core::Core,
     ledger::{DbResult, Record, RecordType, field},
     link::pair::Card,
+    ports,
     text::{is_deceptive, same_name},
 };
 
@@ -184,6 +185,8 @@ pub fn need(c: &Command) -> Need {
         | Trigger { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | Home {}
         | Opened { .. }
         | Problems {}
@@ -236,8 +239,12 @@ pub fn need(c: &Command) -> Need {
         | Rules {}
         | AutoAllowed {}
         | Secrets {}
+        // 邮箱只有地址、服务器、谁在用、收不了的原因
+        | MailAccounts {}
         | SecretStore {}
         | Models {}
+        | ModelUsage { .. }
+        | ModelCalls { .. }
         | Storage {}
         | DataPlace {}
         | About {}
@@ -267,6 +274,7 @@ pub fn need(c: &Command) -> Need {
         | Uninstall { .. }
         // 权限、规则、由谁来做、应用的设置；选文件夹时看得到这台电脑里的文件夹
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | CheckProvider { .. }
         | ChooseProvider { .. }
@@ -280,6 +288,12 @@ pub fn need(c: &Command) -> Need {
         | LlmConfig { .. }
         | SetSecret { .. }
         | RemoveSecret { .. }
+        // 邮箱：授权码和密钥一样。试登录会用掉次数，试多了那边会锁账号；文件夹名看得出私事
+        | SetMailAccount { .. }
+        | RemoveMailAccount { .. }
+        | TryMailAccount { .. }
+        | MailFolders { .. }
+        | SetMailSensitive { .. }
         | SetModelService { .. }
         | RemoveModelService { .. }
         | SetModelPrice { .. }
@@ -308,7 +322,15 @@ pub fn need(c: &Command) -> Need {
         | SetRecordInput { .. }
         | CheckUpdates {}
         | SetDailyUpdates { .. }
-        | Devices {} => Need::Approve,
+        | Devices {}
+        // 端口转发：别的设备能连到哪里，和这一台连到别的设备
+        | Ports {}
+        | AddPort { .. }
+        | ChangePort { .. }
+        | RemovePort { .. }
+        | RevokePort { .. }
+        | OpenPort { .. }
+        | ClosePort { .. } => Need::Approve,
 
         // 附带的应用（页面的 `/api/sample`），和更新附带的一样；别的代码不能这样装
         Install { package } if bundled::packages().contains(package) => Need::Approve,
@@ -583,6 +605,9 @@ impl Core {
                 Err(e) => return Ok(Err(e)),
             };
             less = all.iter().any(|x| x.key == d.key && x.rights > d.rights);
+            if less && d.rights == DeviceRights::None {
+                ports::list::take_back(tx, &d.key.to_string())?;
+            }
             let now = self.now();
             let device = Device {
                 key: d.key,
@@ -611,6 +636,7 @@ impl Core {
         })??;
         if less {
             self.streams.cut_from(&added.key);
+            self.recheck_ports();
         }
         Ok(added)
     }
@@ -672,11 +698,16 @@ impl Core {
             less = all.iter().any(|d| d.key == *device && d.rights > rights);
             let sql = "UPDATE devices SET rights = ?2 WHERE key = ?1";
             tx.execute(sql, [key, &code(rights)])?;
+            // 说了什么都不给，能连到的端口也不给；只是从能批准改成能操作的，留着
+            if less && rights == DeviceRights::None {
+                ports::list::take_back(tx, key)?;
+            }
             Ok(Ok(()))
         })?;
         // 收回了的，写进账本以后才断：它马上重新连来，查到的已经是新的
         if less {
             self.streams.cut_from(device);
+            self.recheck_ports();
         }
         Ok(left)
     }
@@ -688,10 +719,13 @@ impl Core {
                 "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
                 params![key, self.now(), code(DeviceRights::None)],
             )?;
+            ports::list::forget_device(tx, key)?;
             forget_removed(tx)?;
             Ok(Ok(()))
         })?;
         self.streams.cut(device);
+        self.recheck_ports();
+        self.forget_ports(device);
         self.forget_link(device)?;
         Ok(left)
     }

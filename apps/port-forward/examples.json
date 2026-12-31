@@ -1,0 +1,147 @@
+[
+  {
+    "name": "打开一个，再关掉",
+    "ports": [
+      {
+        "name": "书房电脑",
+        "connected": true,
+        "relayed": false,
+        "ports": [
+          {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1",
+            "name": "网页服务",
+            "number": 8080
+          },
+          {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2",
+            "name": "相册",
+            "number": 2283,
+            "here": false
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "shows": [
+          "书房电脑",
+          "直接连着",
+          "端口 8080",
+          "它局域网里的另一台"
+        ],
+        "hides": [
+          "127.0.0.1"
+        ]
+      },
+      {
+        "act": {
+          "name": "open",
+          "data": {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1",
+            "name": "网页服务"
+          }
+        },
+        "shows": [
+          "127.0.0.1:18080",
+          "把要连的程序的地址和端口填成它",
+          "现在没有连接"
+        ]
+      },
+      {
+        "act": {
+          "name": "open",
+          "data": {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2",
+            "name": "相册"
+          }
+        },
+        "shows": [
+          "127.0.0.1:12283"
+        ]
+      },
+      {
+        "act": {
+          "name": "close",
+          "data": {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1",
+            "name": "网页服务"
+          }
+        },
+        "hides": [
+          "127.0.0.1:18080"
+        ],
+        "shows": [
+          "127.0.0.1:12283"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "还没有别的设备",
+    "steps": [
+      {
+        "shows": [
+          "还没有别的设备",
+          "先在“我的设备”里",
+          "第一次怎么用"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "没有给的，和不在线的",
+    "ports": [
+      {
+        "name": "书房电脑"
+      },
+      {
+        "name": "机房那台",
+        "connected": false,
+        "trouble": "20 秒内没有连上"
+      }
+    ],
+    "steps": [
+      {
+        "shows": [
+          "还没有给这台设备用的端口",
+          "勾上这台设备",
+          "现在连不上：20 秒内没有连上",
+          "打开着 wishledger 时才连得上"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "正用着，上一次出了问题",
+    "ports": [
+      {
+        "name": "书房电脑",
+        "relayed": true,
+        "ports": [
+          {
+            "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/3",
+            "name": "下载服务",
+            "number": 9000,
+            "opened": {
+              "address": "127.0.0.1:19000",
+              "connections": 2,
+              "sent": 1500,
+              "received": 2500000,
+              "trouble": "要连的机器开着，但这个端口没有程序在听"
+            }
+          }
+        ]
+      }
+    ],
+    "steps": [
+      {
+        "shows": [
+          "经中转",
+          "127.0.0.1:19000",
+          "现在有 2 条连接，发了 1.5 KB，收了 2.5 MB",
+          "上一次出的问题：要连的机器开着"
+        ]
+      }
+    ]
+  }
+]

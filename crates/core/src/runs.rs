@@ -284,7 +284,7 @@ impl Core {
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
-            halted: Arc::default(),
+            files: Arc::default(),
             unanswered: AtomicBool::new(false),
         });
         let context = to_value(&Context {
@@ -437,13 +437,17 @@ impl Core {
             return Err(RequestError::new(ErrorCode::LimitExceeded, r));
         }
         let mut askers = from.askers.clone();
-        if let Message::Request { capability, .. } = &message {
+        if let Message::Request {
+            capability, args, ..
+        } = &message
+        {
             askers.push(Asker {
                 by: AskedBy {
                     app_id: from.app.id().into(),
                     app_version: from.app.config.version,
                     capability: capability.clone(),
                 },
+                args: Arc::new(args.clone()),
                 stops: from.stops,
             });
         }
@@ -888,6 +892,8 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            run_id: 0,
+            files: &Arc::default(),
             in_run: None,
             sending: None,
             read: &OnceLock::new(),

@@ -109,3 +109,4 @@ document.querySelector("button").addEventListener("click", async () => {
   await wait(400);
   window.got = done;
 });
+window.ready = true;

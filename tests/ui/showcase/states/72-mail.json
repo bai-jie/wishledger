@@ -1,0 +1,68 @@
+{
+  "title": "邮箱",
+  "templates": {
+    "mail": { "address": "xiaoming@qq.com", "host": "imap.qq.com", "port": 993, "user": "xiaoming@qq.com", "problem": null, "used_by": ["mail-digest"] },
+    "mail.work": { "$like": "mail", "address": "xiaoming@example.com", "host": "imap.exmail.qq.com", "user": "xiaoming@example.com", "used_by": [] },
+    "mail.shut": { "$like": "mail", "problem": "登录不了：多半是授权码不对，或还没有打开 IMAP。对方说：Login fail. Account is abnormal, service is not open, password is incorrect" },
+    "mails": {
+      "accounts": [{ "$like": "mail" }, { "$like": "mail.work" }],
+      "servers": [
+        { "name": "QQ 邮箱", "domains": [["qq.com", "imap.qq.com"], ["foxmail.com", "imap.qq.com"]], "help": "在网页版 QQ 邮箱的设置里打开“IMAP/SMTP 服务”，会给你一个授权码。不要填 QQ 密码。" },
+        { "name": "腾讯企业邮箱", "domains": [], "host": "imap.exmail.qq.com", "help": "在网页版的“设置 → 收发信设置”里打开 IMAP。开了安全登录的，再到“设置 → 邮箱绑定”里生成客户端专用密码。" },
+        { "name": "飞书邮箱", "domains": [], "host": "imap.feishu.cn", "help": "在电脑版飞书的“设置 → 邮箱 → 第三方邮箱客户端登录”里生成专用密码。" },
+        { "name": "Outlook", "domains": [["outlook.com", ""], ["hotmail.com", ""]], "help": "", "blocked": "微软的邮箱（Outlook、Hotmail）不再让其他软件用密码收信，加不了。可以在那边设一条规则，把邮件自动转发到另一个邮箱，再加那个邮箱。" }
+      ]
+    },
+    "app.mails": { "$like": "app", "app": "mail-digest", "icon": "mail", "color": "indigo", "name": "邮件总结", "description": "来了新邮件就总结成一句话通知你", "active": { "version": 1, "settings": { "inbox": "xiaoming@qq.com/INBOX" } }, "triggers": ["xiaoming@qq.com 的收件箱里来了新邮件时（约 5 分钟看一次，一起处理）"], "next_run": null, "asks_models": true },
+    "app.mails.new": { "$like": "app.mails", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "triggers": ["设置“看哪个邮箱”选的邮箱里来了新邮件时（约 5 分钟看一次，一起处理）"], "next_step": "fill_settings" },
+    "setting.mail": { "$like": "setting", "key": "inbox", "spec": { "title": "看哪个邮箱", "type": "mailbox", "required": true }, "value": "xiaoming@qq.com/INBOX", "active_value": "xiaoming@qq.com/INBOX" },
+    "perm.mail.list": { "$like": "perm.fs.list", "of": { "permission": "mail.list", "item": "xiaoming@qq.com/INBOX" }, "key": "mail.list:xiaoming@qq.com/INBOX", "title": "看有哪些邮件", "about": "看里面全部邮件的发件人、主题和时间，看不到正文", "scope": "xiaoming@qq.com 的收件箱", "contracts": ["mail.list"] },
+    "perm.mail.read": { "$like": "perm.fs.list", "of": { "permission": "mail.read", "item": "xiaoming@qq.com/INBOX" }, "key": "mail.read:xiaoming@qq.com/INBOX", "title": "读邮件内容", "about": "读里面全部邮件的正文和附件，可能有账单、没认出来的验证码", "scope": "xiaoming@qq.com 的收件箱", "contracts": ["mail.read", "mail.attachment"] },
+    "review.mails": {
+      "$like": "review", "app": "mail-digest", "name": "邮件总结",
+      "permissions": ["mail.list（看有哪些邮件）：xiaoming@qq.com 的收件箱", "mail.read（读邮件内容）：xiaoming@qq.com 的收件箱", "llm.ask（问模型，内容会发给你选的模型服务；下面的用途是应用自己写的）：总结邮件", "notify（给用户发通知）"],
+      "items": [{ "$like": "perm.mail.list" }, { "$like": "perm.mail.read" }, { "$like": "perm.llm.ask", "of": { "permission": "llm.ask", "item": "summary" }, "key": "llm.ask:summary", "scope": "总结邮件" }, { "$like": "perm.notify" }],
+      "triggers": ["xiaoming@qq.com 的收件箱里来了新邮件时（约 5 分钟看一次，一起处理）"],
+      "risks": ["读到的邮件会发给你选的模型服务；选本机的模型才不离开这台设备"],
+      "sensitive_mail": false
+    },
+    "entry.mails": { "$like": "entry", "app_id": "mail-digest", "app_name": "邮件总结", "summary": "列出邮件 1 次，读了 1 次邮件，取了 1 次附件", "app_says": "妈妈问周末回不回家；电费 86.50 元" },
+    "op.mail": { "$like": "op", "app_id": "mail-digest", "capability": "mail.list", "args": { "mailbox": "xiaoming@qq.com/INBOX", "unread": true }, "summary": "看 xiaoming@qq.com 的收件箱里有哪些邮件", "basis": "清单的 mail.list 权限", "reply": { "mails": [{ "id": "7-812", "from": { "name": "妈妈", "address": "mama@example.com" }, "subject": "周末回来吗", "received_ms": 1767052800000, "unread": true, "size": 4210 }, { "id": "7-811", "from": { "name": "", "address": "bill@power.example.com" }, "subject": "", "received_ms": 1767049200000, "unread": true, "size": 88210 }], "next": null, "hidden": 2 } }
+  },
+  "answers": {
+    "apps": [{ "$like": "app.mails" }],
+    "mail_accounts": { "$like": "mails" },
+    "permissions mail-digest": { "$like": "review.mails" },
+    "settings mail-digest": [{ "$like": "setting.mail" }],
+    "mail_folders": ["INBOX", "发票", "其他文件夹/学校", "已发送", "垃圾邮件"],
+    "app_data mail-digest": { "items": 0, "bytes": 0 }
+  },
+  "states": [
+    { "id": "mail-empty", "title": "还没有加过", "page": "#/mail", "answers": { "mail_accounts": { "$like": "mails", "accounts": [] } } },
+    { "id": "mail", "title": "加过两个，一个收不了", "page": "#/mail", "answers": { "mail_accounts": { "$like": "mails", "accounts": [{ "$like": "mail.shut" }, { "$like": "mail.work" }] } } },
+    { "id": "mail-add", "title": "加一个：认得是哪一家", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }] },
+    { "id": "mail-add-company", "title": "加一个：不认得，选是哪一家", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@example.com" }, { "fill": "which", "text": "1" }] },
+    { "id": "mail-add-own", "title": "加一个：自己填服务器", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@example.com" }, { "fill": "which", "text": "own" }, { "fill": "host", "text": "imap.example.com" }, { "click": "端口和登录名" }] },
+    { "id": "mail-add-blocked", "title": "加一个：加不了的", "page": "#/mail/add", "steps": [{ "fill": "address", "text": "xiaoming@hotmail.com" }] },
+    { "id": "mail-add-wrong", "title": "加一个：登录不了", "page": "#/mail/add", "answers": { "set_mail_account": { "$error": "not_ready", "message": "登录不了：多半是授权码不对，或还没有打开 IMAP。对方说：Login fail. password is incorrect" } }, "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }, { "click": "登录并保存" }] },
+    { "id": "mail-add-waiting", "title": "加一个：正在登录", "page": "#/mail/add", "answers": { "set_mail_account": "$pending" }, "steps": [{ "fill": "address", "text": "xiaoming@qq.com" }, { "fill": "code", "text": "abcdefghijklmnop" }, { "click": "登录并保存" }, { "wait": 600 }] },
+    { "id": "mail-one", "title": "一个邮箱", "page": "#/mail/xiaoming%40qq.com" },
+    { "id": "mail-one-shut", "title": "一个邮箱：收不了，展开服务器", "page": "#/mail/xiaoming%40qq.com", "answers": { "mail_accounts": { "$like": "mails", "accounts": [{ "$like": "mail.shut" }] } }, "steps": [{ "click": "服务器和登录名" }] },
+    { "id": "mail-remove", "title": "删除正在用的（对话框）", "page": "#/mail/xiaoming%40qq.com", "steps": [{ "click": "删除这个邮箱" }] },
+    { "id": "mail-missing", "title": "没有这个邮箱", "page": "#/mail/nobody%40qq.com" },
+    { "id": "mail-secrets", "title": "密钥页里的授权码", "page": "#/resources/secrets", "answers": { "secrets": [{ "$like": "secret" }, { "$like": "secret", "id": "xiaoming-qq-com", "title": "xiaoming@qq.com 的授权码", "send_to": "imap.qq.com:993", "services": [], "mail": "xiaoming@qq.com" }] } },
+    { "id": "mail-setting", "title": "应用的设置：选邮箱", "page": "#/app/mail-digest", "answers": { "apps": [{ "$like": "app.mails.new" }], "settings mail-digest": [{ "$like": "setting.mail", "value": null, "active_value": null }], "permissions mail-digest": { "$like": "review.mails", "missing_settings": ["inbox（看哪个邮箱）"], "needs_confirmation": true } }, "steps": [{ "fill": "inbox", "text": "xiaoming@qq.com" }] },
+    { "id": "mail-setting-none", "title": "应用的设置：还没有加过邮箱", "page": "#/app/mail-digest", "answers": { "mail_accounts": { "$like": "mails", "accounts": [] }, "apps": [{ "$like": "app.mails.new" }], "settings mail-digest": [{ "$like": "setting.mail", "value": null, "active_value": null }], "permissions mail-digest": { "$like": "review.mails", "missing_settings": ["inbox（看哪个邮箱）"], "needs_confirmation": true } } },
+    { "id": "mail-setting-add", "title": "应用的设置：当场加一个（对话框）", "page": "#/app/mail-digest", "answers": { "mail_accounts": { "$like": "mails", "accounts": [] }, "apps": [{ "$like": "app.mails.new" }], "settings mail-digest": [{ "$like": "setting.mail", "value": null, "active_value": null }], "permissions mail-digest": { "$like": "review.mails", "missing_settings": ["inbox（看哪个邮箱）"], "needs_confirmation": true } }, "steps": [{ "click": "添加邮箱…" }, { "fill": "address", "text": "xiaoming@qq.com" }] },
+    { "id": "mail-setting-lost", "title": "应用的设置：选过的邮箱删了", "page": "#/app/mail-digest", "answers": { "mail_accounts": { "$like": "mails", "accounts": [{ "$like": "mail.work" }] }, "apps": [{ "$like": "app.mails", "watch_problem": "不会因新邮件运行：没有加过 xiaoming@qq.com 这个邮箱，或已经删了" }] } },
+    { "id": "mail-folders", "title": "应用的设置：换文件夹（对话框）", "page": "#/app/mail-digest", "steps": [{ "click": "换文件夹…" }] },
+    { "id": "mail-app", "title": "读邮件的应用：权限", "page": "#/app/mail-digest" },
+    { "id": "mail-codes", "title": "也给它看验证码（对话框）", "page": "#/app/mail-digest", "steps": [{ "click": "验证码、重置密码、登录提醒也给它看" }] },
+    { "id": "mail-codes-on", "title": "给它看验证码了", "page": "#/app/mail-digest", "answers": { "permissions mail-digest": { "$like": "review.mails", "sensitive_mail": true, "risks": ["读到的邮件会发给你选的模型服务；选本机的模型才不离开这台设备", "你让它也看像验证码、重置密码的邮件：拿到它们，就可能登录你别的账号，或改掉密码"] } } },
+    { "id": "mail-approval", "title": "读邮件每次问我", "page": "#/approvals", "answers": { "approvals": [{ "$like": "approval.move", "id": 720, "app": "mail-digest", "capability": "mail.list", "args": { "mailbox": "xiaoming@qq.com/INBOX", "from": "example.com", "unread": true, "since_ms": "@-14h" }, "summary": "看 xiaoming@qq.com 的收件箱里有哪些邮件", "resources": [{ "kind": "mailbox", "value": "xiaoming@qq.com/INBOX" }], "asked": [], "digest": "m1" }] } },
+    { "id": "mail-run", "title": "展开：列出、读邮件，取附件", "page": "#/timeline?run=101", "answers": { "timeline": [{ "$like": "entry.mails" }], "run 101": { "$like": "run", "cause": "来了 2 封新邮件", "entry": { "$like": "entry.mails" }, "operations": [
+      { "$like": "op.mail", "request_id": 711 },
+      { "$like": "op.mail", "request_id": 712, "capability": "mail.read", "args": { "mailbox": "xiaoming@qq.com/INBOX", "id": "7-811" }, "summary": "读 xiaoming@qq.com 的收件箱里的一封邮件", "basis": "清单的 mail.read 权限", "reply": { "id": "7-811", "from": { "name": "国家电网", "address": "bill@power.example.com" }, "to": [{ "name": "", "address": "xiaoming@qq.com" }], "cc": [], "subject": "12 月电费账单", "received_ms": 1767049200000, "unread": true, "text": "（312 字节，没有记入账本，sha256 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08）", "truncated": false, "attachments": [{ "number": 2, "name": "账单.pdf", "type": "application/pdf", "size": 81200, "inline": false }], "more_attachments": false } },
+      { "$like": "op.mail", "request_id": 713, "capability": "mail.attachment", "args": { "mailbox": "xiaoming@qq.com/INBOX", "id": "7-811", "number": 2 }, "summary": "取 xiaoming@qq.com 的收件箱里一封邮件的附件", "basis": "清单的 mail.read 权限", "reply": { "data": "（原文件 81200 字节，没有记入账本，sha256 60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752）", "size": 81200, "name": "账单.pdf", "type": "application/pdf" } }] } }, "steps": [{ "click": "看 xiaoming@qq.com 的收件箱里有哪些邮件" }, { "click": "列出的 2 封" }, { "click": "读 xiaoming@qq.com 的收件箱里的一封邮件" }, { "click": "取 xiaoming@qq.com 的收件箱里一封邮件的附件" }] }
+  ]
+}

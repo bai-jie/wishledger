@@ -15,7 +15,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    capability::for_apps,
+    capability::{MAIL_LIST, for_apps},
     codegen,
     helper::Helper,
     manifest::{Manifest, Package, PermissionSpec},
@@ -138,11 +138,16 @@ pub fn check(
             false => format!("用到了 {}，但清单里没有这项权限", clip(u, 200)),
         });
     }
-    // 看新文件要写 `fs.list`，代码里不一定列文件夹
-    let watches = manifest.triggers.iter().any(|t| t.folder.is_some());
+    // 看新文件要写 `fs.list`，看新邮件要写 `mail.list`，代码里不一定自己列
+    let triggers = &manifest.triggers;
+    let watches = |key: &str| match key {
+        "fs.list" => triggers.iter().any(|t| t.folder.is_some()),
+        MAIL_LIST => triggers.iter().any(|t| t.mailbox.is_some()),
+        _ => false,
+    };
     let unused: Vec<String> = declared
         .into_iter()
-        .filter(|d| !(watches && *d == "fs.list"))
+        .filter(|d| !watches(d))
         .filter(|d| !(manifest.ui.is_some() && out.pictures && *d == "fs.read_image"))
         .filter(|d| problems.is_empty() && !out.used.contains(d.as_str()))
         .cloned()

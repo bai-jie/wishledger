@@ -254,6 +254,7 @@ pub(crate) fn app(workdir: &str) -> LoadedApp {
                 every: None,
                 if_missed: None,
                 folder: None,
+                mailbox: None,
                 only_if: None,
                 actor: "main".into(),
             }],
@@ -340,7 +341,7 @@ impl Core {
             logs: Mutex::default(),
             session: Some(session),
             action: false,
-            halted: Arc::default(),
+            files: Arc::default(),
             unanswered: AtomicBool::new(false),
         };
         self.sessions.0.lock().unwrap().insert(id, Arc::new(run));

@@ -1006,8 +1006,8 @@ fn another_app_that_can_feed_the_folder_is_explained() {
     e.install(only_reads("du"));
     choose(&e, "du", "~/Downloads/笔记").unwrap();
     e.install(mover("wai", "~/Downloads"));
-    assert!(risks(&e, "wai").contains("移进这些应用读的文件夹，它们就读得到了：du"));
-    assert!(risks(&e, "du").contains("移进它读的文件夹，它就读得到了：wai"));
+    assert!(risks(&e, "wai").contains("放进这些应用读的文件夹，它们就读得到了：du"));
+    assert!(risks(&e, "du").contains("放进它读的文件夹，它就读得到了：wai"));
 
     // 只在选的文件夹里面、或完全在别处移动的，不提醒
     for (n, folder) in [

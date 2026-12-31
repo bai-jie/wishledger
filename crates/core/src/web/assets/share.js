@@ -67,7 +67,7 @@ export async function show(root, { id: app, reload }) {
   }
   const version = (a) => JSON.stringify([a?.active, a?.active ? null : a?.pending]);
   const settings = await run("settings", { app });
-  const stays = (s) => ["secret", "folder"].includes(s.spec.type);
+  const stays = (s) => ["secret", "folder", "mailbox"].includes(s.spec.type);
   const value = (s) => (info.active ? s.active_value : s.value) ?? "";
   const chosen = new Set();
   const begin = turns();
@@ -159,8 +159,8 @@ function look(got) {
   else location.hash = "#/received";
 }
 
-/** 弹出来问的时候又交来了别的：答应的话，看最后来的那个。 */
-let latest;
+/** 弹出来问着的 `{ go, d }`：这时又交来了别的，答应的话看最后来的那个。 */
+let asking;
 
 /** 外面交来的，用户正在做别的就先问，不换掉他的页面。`what`：说收到了什么；`go`：去看。 */
 export async function offer(what, go) {
@@ -168,15 +168,15 @@ export async function offer(what, go) {
   const open = () => [...document.querySelectorAll("dialog[open]")];
   if (open().length > 0) {
     // 开着弹出的面板时，压在它下面的看不清、也点不到，所以也弹出来
-    const asked = latest;
-    latest = go;
-    if (asked) return;
-    const yes = await confirm({ title: what, body: writing() ? "正在填的还没有提交，现在去看就没有了。" : "现在开着的这个会关上。", ok: "看一看" });
-    const to = latest;
-    latest = undefined;
+    // 点了按钮，过一会儿才听到它关上：这之间来的，点的是“看一看”就换成看它，点的是“取消”就另外再问
+    if (asking && (asking.d.open || asking.d.returnValue === "yes")) return void (asking.go = go);
+    const answer = confirm({ title: what, body: writing() ? "正在填的还没有提交，现在去看就没有了。" : "现在开着的这个会关上。", ok: "看一看" });
+    const mine = asking = { go, d: open().at(-1) };
+    const yes = await answer;
+    if (asking === mine) asking = undefined;
     if (!yes) return;
     for (const d of open()) d.close();
-    return to();
+    return mine.go();
   }
   if (!writing()) return go();
   const box = h("div", { id: "incoming", role: "status" }, h("p", {}, what),

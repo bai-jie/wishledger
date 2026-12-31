@@ -8,7 +8,7 @@ use std::{
     io::{self, BufRead, IoSlice, IoSliceMut, Read, Write},
     marker::PhantomData,
     mem::MaybeUninit,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     os::{
         fd::{BorrowedFd, OwnedFd},
         unix::net::UnixStream,
@@ -21,7 +21,7 @@ use rustix::net::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-use super::network::{Address, Helping, NetworkKey, Route};
+use super::network::{Address, CertificateSum, Helping, NetworkKey, Route};
 
 /// 一行最长多少。
 pub const MAX_LINE: usize = 16 << 10;
@@ -48,10 +48,17 @@ pub enum ToNetwork {
     Refuse { incoming: u64 },
     /// 换了网络，或刚从睡眠中醒来
     Moved,
+    /// 要停了：交给你的都送到对方，跟连着的说一声，再答 `Left`
+    Leave,
     /// 现在怎么连着它
     Route { id: u64, key: NetworkKey },
     /// 换成这份名单
     Known(Known),
+    /// 用这张证书的中转，局域网地址换成这些
+    Near {
+        certificate: CertificateSum,
+        ips: Vec<IpAddr>,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -137,6 +144,8 @@ pub enum FromNetwork {
         id: u64,
         route: Option<Route>,
     },
+    /// `Leave` 做完了
+    Left,
     /// 启动不了，说完就退出
     Broken(String),
 }

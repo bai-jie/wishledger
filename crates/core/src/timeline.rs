@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     approver::{Asked, Basis, BasisKind, RequestedContract},
-    capability::{self, Effect, FS_ADDED},
+    capability::{self, Effect, FS_ADDED, MAIL_RECEIVED},
     core::Core,
     devices::OnDevice,
     failure::Failure,
@@ -74,6 +74,9 @@ pub struct Operation {
     /// 问模型时，有没有记录发给它的完整内容；没有记录时 `args` 里只有大小和校验和
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub input_recorded: Option<bool>,
+    /// 现在开着记录它的应用发给模型的内容没有；只在看一次运行、那次没有记录时有，应用已卸载的没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub records_input: Option<bool>,
     /// 参数、回复等内容已由用户删除
     #[serde(default)]
     pub erased: bool,
@@ -579,7 +582,12 @@ impl Core {
         else {
             return Ok(None);
         };
-        let (entry, operations) = self.entry(&start, DETAIL_BYTES)?;
+        let (entry, mut operations) = self.entry(&start, DETAIL_BYTES)?;
+        for o in &mut operations {
+            if o.input_recorded == Some(false) && !o.erased && !o.uninstalled {
+                o.records_input = Some(self.records_input(Some(&o.app_id))?);
+            }
+        }
         let cause = match start
             .parent_id
             .map(|p| self.store.record(p))
@@ -604,6 +612,16 @@ impl Core {
                             p["files"].as_array().map_or(0, Vec::len)
                         ),
                         _ => "文件夹里出现了新文件".into(),
+                    },
+                    MAIL_RECEIVED if p.body["source"] == "manual/main" => {
+                        "手动触发（邮箱里最近的几封）".into()
+                    }
+                    MAIL_RECEIVED => match self.store.resolve(&p, "/payload") {
+                        Ok(Value::Object(p)) if p.contains_key("mails") => format!(
+                            "来了 {} 封新邮件",
+                            p["mails"].as_array().map_or(0, Vec::len)
+                        ),
+                        _ => "来了新邮件".into(),
                     },
                     ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
@@ -828,6 +846,11 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
     if files > 0 && kind != RunKind::Agent {
         parts.push(format!("读取文件 {files} 次"));
     }
+    let sums =
+        count(&|o| o.capability == capability::CHECKSUM && o.status == OperationStatus::Succeeded);
+    if sums > 0 {
+        parts.push(format!("算了 {sums} 个文件的校验和"));
+    }
     let asked = count(&|o| o.capability == "llm.ask" && o.status == OperationStatus::Succeeded);
     if asked > 0 {
         parts.push(format!("问了模型 {asked} 次"));
@@ -883,6 +906,7 @@ impl Core {
                     purged,
                     input_recorded: (b["capability"] == "llm.ask")
                         .then(|| b["input_recorded"] == true),
+                    records_input: None,
                     erased,
                     trials: 0,
                     undoable: false,

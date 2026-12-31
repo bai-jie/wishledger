@@ -1,10 +1,14 @@
 use super::{
+    sends::{
+        KEY, always,
+        others::{SAY, by, go, ready, set},
+    },
     switches::{choose, whole_run},
     *,
 };
 use crate::{
     agent::AgentSpec,
-    approver::{ASK_LLM, ASK_USER, Choice},
+    approver::{ASK_LLM, ASK_USER, Choice, Requester},
     auto_allowed::{AgreedHow, AutoAllowed, AutoItem, AutoWhat, FROM_APPROVAL, Really},
 };
 
@@ -124,6 +128,41 @@ fn permissions_agreed_when_enabling() {
 
     e.run(Command::Disable { app: "mv".into() });
     assert!(auto(&e).apps.is_empty());
+}
+
+/// 读邮件的：打开了“像验证码的也给它看”，这一页要写明。
+#[test]
+fn reading_mail_and_the_switch_for_codes() {
+    let (e, _) = super::mail::mail_env();
+    super::mail::add(&e);
+    let inbox = json!([{"setting": "inbox"}]);
+    let m = json!({
+        "settings": {"inbox": {"title": "邮箱", "type": "mailbox", "required": true}},
+        "permissions": {"mail.list": inbox, "mail.read": inbox},
+        "triggers": [{"event": "mail.received", "mailbox": inbox[0], "actor": "main"}],
+    });
+    e.install(package("ma", 1, m, &actor("")));
+    super::mail::choose(&e, "ma", "me@example.com/INBOX");
+    e.finish_pending("ma");
+    let titles = || -> Vec<String> {
+        (auto(&e).apps.remove(0).items.into_iter())
+            .map(|i| match i.what {
+                AutoWhat::Permission { title, .. } => title,
+                w => panic!("{w:?}"),
+            })
+            .collect()
+    };
+    let before = titles();
+    assert_eq!(before.len(), 2);
+    assert!(before.iter().all(|t| !t.contains("验证码")), "{before:?}");
+    let i = item(&e, "ma", "mail.read:@inbox").unwrap();
+    assert_eq!(i.really, Really::Auto);
+    e.run(Command::SetMailSensitive {
+        app: "ma".into(),
+        on: true,
+    });
+    let after = titles();
+    assert!(after.iter().all(|t| t.contains("验证码")), "{after:?}");
 }
 
 /// 换了网站、更新了版本：没有同意过的不列，去掉了的也不列。
@@ -328,6 +367,70 @@ fn rules_that_leave_it_to_the_model() {
     // 卸载了的应用的规则管不到什么
     add(&e, rule(ask(ASK_LLM), Some("nobody"), None));
     assert!(auto(&e).model.is_empty());
+}
+
+/// 应别的应用的请求提交的“以后都允许”：和它自己的分开列，各数各的；请求方停用、收回了就不列。
+#[test]
+fn sends_for_other_apps_are_listed_apart() {
+    let (_s, e) = ready(json!({}));
+    let list = |e: &Env| -> Vec<(Vec<Requester>, AutoItem)> {
+        let sends = auto(e).sends.into_iter();
+        let one = |i: AutoItem| match &i.what {
+            AutoWhat::Send { app, by, who, .. } => {
+                assert_eq!((&**app, by.len()), ("relay", who.len()));
+                (by.clone(), i)
+            }
+            w => panic!("{w:?}"),
+        };
+        sends.map(one).collect()
+    };
+    let one = by(&[("one", SAY)]);
+    assert!(list(&e).is_empty());
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    go(&e, "one", &[always(Some(1))]);
+    let [(who, i)] = &list(&e)[..] else { panic!() };
+    assert_eq!((who, i.really), (&one, Really::Auto));
+    assert_eq!(
+        (i.since, i.how),
+        (Some(T0 + 1000), AgreedHow::Approving),
+        "是批准的时候选的"
+    );
+    assert_eq!((i.used.last, i.used.day), (None, 0), "问过的那次不算");
+
+    // 它自己的也选了“允许”：两条，次数不混
+    choose(&e, "relay", KEY, Choice::Allow);
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    assert_eq!(go(&e, "relay", &[]).1, 0);
+    let used = |e: &Env| -> Vec<_> {
+        let all = list(e).into_iter();
+        all.map(|(by, i)| (by, i.used.day, i.used.last)).collect()
+    };
+    let first = Some(T0 + 2000);
+    assert_eq!(used(&e), [(vec![], 1, first), (one.clone(), 0, None)]);
+    e.clock.fetch_add(1000, Ordering::SeqCst);
+    assert_eq!(go(&e, "one", &[]).1, 0);
+    let both = [(vec![], 1, first), (one.clone(), 1, Some(T0 + 3000))];
+    assert_eq!(used(&e), both);
+    // 替它提交的次数用完了：其实会问，它自己的不受影响
+    let all = list(&e);
+    assert_eq!(
+        (all[0].1.really, all[1].1.really),
+        (Really::Auto, Really::Ask)
+    );
+    assert!(all[1].1.why.as_ref().unwrap().contains("到了你定的上限"));
+    e.run(set(&one, always(Some(5)).1));
+    assert_eq!(list(&e)[1].1.really, Really::Auto);
+    let id = add(&e, rule(ask(ASK_USER), None, Some("net.send")));
+    assert_eq!(list(&e)[1].1.really, Really::Ask);
+    e.run(Command::RemoveRule { id });
+
+    e.run(Command::Disable { app: "one".into() });
+    assert_eq!(list(&e).len(), 1);
+    e.run(Command::Enable { app: "one".into() });
+    assert_eq!(list(&e).len(), 2);
+    e.run(set(&one, None));
+    assert_eq!(list(&e).len(), 1);
+    assert_eq!(go(&e, "one", &[]).1, 1, "收回以后真的会问");
 }
 
 /// 这次运行里都允许：看得到、收得回，运行结束就没有了。

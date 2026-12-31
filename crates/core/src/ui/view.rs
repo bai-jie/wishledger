@@ -102,6 +102,8 @@ pub enum TextStyle {
     Hint,
     /// 要读的长文，如文章、总结
     Article,
+    /// 要抄到别处去的一小段，如地址、编号、命令：单独一行，旁边有复制
+    Copy,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

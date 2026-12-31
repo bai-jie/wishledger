@@ -51,7 +51,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "app_picture" => "app_picture",
         "app_canvas" => "app_canvas",
         "chat_progress" => "chat_progress",
-        "stop_chat" => "done",
+        "stop_chat" | "stop_files" => "done",
+        "file_progress" => "file_progress",
         "glance" => "glance",
         "trigger" | "app_act" | "rerun" => "triggered",
         "timeline" => "timeline",
@@ -62,6 +63,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "unanswered" => "unanswered",
         "problems" => "problems",
         "models" => "models",
+        "model_usage" => "model_usage",
+        "model_calls" => "model_calls",
         "set_model_service" => "model_service",
         "set_model_config" => "model_config",
         "list_models" => "model_list",
@@ -72,6 +75,9 @@ fn result_of(command: &str) -> Option<&'static str> {
         "secrets" => "secrets",
         "set_secret" => "secret",
         "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
+        "mail_accounts" => "mail_accounts",
+        "set_mail_account" | "try_mail_account" => "mail_account",
+        "mail_folders" => "mail_folders",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
@@ -101,9 +107,12 @@ fn result_of(command: &str) -> Option<&'static str> {
         "devices" | "rename_device" | "set_device_rights" | "remove_device"
         | "name_this_device" | "set_linking" | "set_identity" | "join_device"
         | "accept_pairing" => "devices",
+        "ports" | "add_port" | "change_port" | "remove_port" | "revoke_port" | "open_port"
+        | "close_port" => "ports",
         "help_others" | "stop_helping" | "helping_now" => "helping",
         "pairing" | "start_pairing" | "stop_pairing" => "pairing",
         "discard_pending"
+        | "set_through"
         | "choose_provider"
         | "remove_rule"
         | "ask_instead"
@@ -113,6 +122,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "set_llm_config"
         | "accept_wish_notice"
         | "remove_secret"
+        | "remove_mail_account"
         | "remove_model_service"
         | "remove_model_config"
         | "set_model_use"
@@ -300,6 +310,19 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 .then_some(())
                 .ok_or("手机的状态有 maker、failure 和八个是否".into());
         }
+        // 见 `Update.kt` 的 `said`
+        "phone_update" => {
+            let ok = data.as_object().is_some_and(|o| {
+                let text = |k| o.get(k).is_some_and(|v| v.is_string());
+                let number = |k| o.get(k).is_some_and(|v| v.is_u64());
+                o.len() == 5
+                    && ["state", "name", "why"].into_iter().all(text)
+                    && ["got", "total"].into_iter().all(number)
+            });
+            return ok
+                .then_some(())
+                .ok_or("要有 state、name、why、got、total".into());
+        }
         // 没有就是空的
         "phone_wallpaper" => {
             let ok = data.as_object().is_some_and(|o| {
@@ -425,4 +448,31 @@ fn showcase_copies_are_current() {
             path.display()
         );
     }
+}
+
+/// 展示页用自己的 `api.js`。少了一个名字，用到它的模块就载入不了，所有的状态都打不开。
+#[test]
+fn showcase_has_the_whole_api() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let exports = |path: &str| -> Vec<String> {
+        let text = std::fs::read_to_string(dir.join(path)).unwrap();
+        (text.lines().filter_map(|l| l.strip_prefix("export ")))
+            .map(|l| {
+                let l = l.strip_prefix("async ").unwrap_or(l);
+                let name = l.split_once(' ').expect("后面是名字").1;
+                name.split(|c: char| !c.is_alphanumeric())
+                    .next()
+                    .unwrap()
+                    .into()
+            })
+            .collect()
+    };
+    let have = exports("../../tests/ui/showcase/api.js");
+    let want = exports("src/web/assets/api.js");
+    assert!(want.len() > 10);
+    let lacking: Vec<_> = want.iter().filter(|n| !have.contains(n)).collect();
+    assert!(
+        lacking.is_empty(),
+        "tests/ui/showcase/api.js 里没有：{lacking:?}"
+    );
 }

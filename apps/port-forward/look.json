@@ -1,0 +1,40 @@
+{
+  "now": "2026-01-15T10:00:00+08:00",
+  "ports": [
+    {
+      "name": "书房电脑",
+      "connected": true,
+      "relayed": false,
+      "ports": [
+        {
+          "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/1",
+          "name": "网页服务",
+          "number": 8080,
+          "opened": {
+            "address": "127.0.0.1:18080",
+            "connections": 1,
+            "sent": 1200000,
+            "received": 86000000
+          }
+        },
+        {
+          "port": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/2",
+          "name": "相册",
+          "number": 2283,
+          "here": false
+        }
+      ]
+    },
+    {
+      "name": "机房那台",
+      "relayed": true,
+      "ports": [
+        {
+          "port": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/1",
+          "name": "下载服务",
+          "number": 9000
+        }
+      ]
+    }
+  ]
+}

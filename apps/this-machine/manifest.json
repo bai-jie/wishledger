@@ -1,0 +1,20 @@
+{
+  "id": "this-machine",
+  "version": 1,
+  "name": "这台机器",
+  "description": "磁盘还剩多少、内存、负载、电量，一眼看得出好不好；磁盘快满时提醒",
+  "icon": "wrench",
+  "color": "green",
+  "settings": {
+    "folder": { "title": "还要看哪个磁盘", "type": "folder", "description": "选那个磁盘上的一个文件夹，如放备份的地方；不填就只看这台机器自己的" }
+  },
+  "triggers": [
+    { "event": "timer", "every": "30m", "actor": "main" }
+  ],
+  "ui": { "actor": "main" },
+  "permissions": {
+    "sys.info": true,
+    "notify": true,
+    "state": true
+  }
+}

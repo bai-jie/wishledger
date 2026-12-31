@@ -645,7 +645,7 @@ fn type_errors_and_lost_promises_are_found() {
         ("later(1).then((x) => x);", "漏写了 await"),
         ("console.log(later(1));", "漏写了 await"),
         ("const v = state.get({ key: 'a' }).value;", "TS2339"),
-        ("await fs.copy({ from: 'a', to: 'b' });", "TS2339"),
+        ("await fs.erase({ path: 'a' });", "TS2339"),
         ("const n: number = 'x';", "TS2322"),
         ("context.settings.from.length;", "TS18048"),
         ("context.settings.typo;", "TS2339"),

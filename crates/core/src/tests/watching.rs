@@ -208,9 +208,12 @@ fn a_missing_folder_is_not_an_empty_one() {
     e.file("a.txt", "x");
     e.enable(watcher("w", "~/Downloads", NOTHING));
     let (here, away) = (e.dl(""), e.root.path().join("home/别处"));
+    let (state, records) = (e.sys().watch_state(), e.sys().last_record().unwrap());
     fs::rename(&here, &away).unwrap();
     settle(&e);
     assert!(e.app("w").watch_problem.is_some());
+    assert_eq!(e.sys().last_record().unwrap(), records);
+    assert_ne!(e.sys().watch_state(), state, "没有记账，开着的页面也要知道");
     let Response::Problems(p) = e.run(Command::Problems {}) else {
         panic!()
     };
@@ -220,6 +223,7 @@ fn a_missing_folder_is_not_an_empty_one() {
     fs::create_dir(&here).unwrap();
     settle(&e);
     assert_eq!(e.app("w").watch_problem, None);
+    assert_eq!(e.sys().watch_state(), state);
     fs::remove_dir(&here).unwrap();
     fs::rename(&away, &here).unwrap();
     e.file("b.txt", "x");
@@ -247,6 +251,35 @@ fn own_moves_and_undo_do_not_trigger_again() {
     settle(&e);
     assert_eq!(batches(&e), ["w：a.txt+0"]);
     assert!(e.dl("a.txt").exists());
+}
+
+/// 自己复制进来的也不算新文件，撤销也不会再触发。
+#[test]
+fn own_copies_do_not_trigger_again() {
+    let e = Env::new();
+    let folder = json!([{"setting": "folder"}]);
+    let m = json!({
+        "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+        "permissions": {"fs.list": folder, "fs.copy": folder},
+        "triggers": [{"event": "fs.added", "folder": {"setting": "folder"}, "actor": "main"}],
+    });
+    let code = "const files = (message as any).payload.files;
+        for (const f of files) await fs.copy({ from: f.path, to: f.path.replace(/\\.txt$/, ' 副本.txt') });";
+    e.install(package("w", 1, m, &actor(code)));
+    e.run(Command::SetSettings {
+        app: "w".into(),
+        values: [("folder".into(), "~/Downloads".into())].into(),
+    });
+    e.finish_pending("w");
+    e.file("a.txt", "x");
+    settle(&e);
+    assert!(e.dl("a 副本.txt").exists());
+    settle(&e);
+    let run = e.timeline()[0].run_id.unwrap();
+    e.undo(run);
+    settle(&e);
+    assert!(e.dl("a.txt").exists() && !e.dl("a 副本.txt").exists());
+    assert_eq!(batches(&e), ["w：a.txt+0"]);
 }
 
 /// 应用写出的文件不会触发自己，接着改它也不会；别的应用照样知道。

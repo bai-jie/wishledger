@@ -1,6 +1,6 @@
 //! 应用界面：应用只描述界面上有什么（view.rs），由系统画出来。
 //!
-//! 画界面（`AppView`）是只读的：运行应用的 `view`，只能读自己的数据和时间，不记账，
+//! 画界面（`AppView`）是只读的：运行应用的 `view`，只能读自己的数据、时间和能连到哪些端口，不记账，
 //! 也不等应用正在进行的运行。界面操作（`AppAct`）走平常的路：一个 `ui.action` 事件，
 //! 一次运行，应用发出的请求照常送审、记账、可以撤销。点按钮不等于批准。
 
@@ -27,7 +27,7 @@ use crate::{
     approver::{DecideRequest, Verdict},
     bounds::check_value,
     builtin::{Cx, Overlay},
-    capability::{self, to_value},
+    capability::{self, PORT_LIST, PortListReply, to_value},
     command::{AppView, CommandError, CommandErrorCode, CommandResult},
     core::{Core, LoadedApp},
     manifest::Scope,
@@ -45,7 +45,7 @@ use crate::{
 pub const ACTION: &str = "ui.action";
 
 /// `view` 里能用的能力。
-pub(crate) const READS: &[&str] = &["state.get", "state.list", "time.now"];
+pub(crate) const READS: &[&str] = &["state.get", "state.list", "time.now", PORT_LIST];
 
 /// 一次操作带的内容。
 const MAX_INPUT: usize = 256 * 1024;
@@ -146,6 +146,13 @@ impl Reader<'_> {
             .ok_or_else(|| not_in_view(capability))?;
         capability::check_request(capability, args)?;
         let core = self.core;
+        // 还没有启用的，权限没有同意过：不让它知道有哪些设备
+        if capability == PORT_LIST && self.brought.is_some() {
+            return Ok(to_value(&PortListReply {
+                devices: vec![],
+                shared: false,
+            }));
+        }
         let actor = core
             .builtin(spec.actor)
             .ok_or(RequestError::failed("没有这个 actor"))?;
@@ -162,6 +169,8 @@ impl Reader<'_> {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            run_id: 0,
+            files: &Arc::default(),
             in_run: None,
             sending: None,
             read: &OnceLock::new(),
@@ -183,11 +192,11 @@ impl Reader<'_> {
             task: None,
             ask_by_default: false,
             workdir: None,
-            // 只读自己的数据和时间，没有能收紧的权限
-            items: vec![],
+            items: core.items_of(self.app).map_err(RequestError::failed)?,
             askers: vec![],
             contract: None,
             agreed: None,
+            handed: None,
             tapped: false,
             live: true,
             once: Default::default(),

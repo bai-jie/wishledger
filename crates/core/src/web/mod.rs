@@ -30,7 +30,7 @@ use std::{
     borrow::Cow,
     collections::BTreeMap,
     io::{self, Write},
-    net::{Ipv4Addr, SocketAddr, TcpListener},
+    net::{Ipv4Addr, SocketAddr},
     os::unix::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{
@@ -52,6 +52,7 @@ use crate::{
     devices::{DeviceKey, Need, need},
     llm::{LlmConfig, LlmUse},
     picking,
+    ports::own,
     sandbox::engine,
     system::System,
     text, ui, updates,
@@ -184,12 +185,14 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
         "/devices.js" => js(file!("devices.js")),
+        "/ports.js" => js(file!("ports.js")),
         "/helping.js" => js(file!("helping.js")),
         "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
         "/home.js" => js(file!("home.js")),
         "/about.js" => js(file!("about.js")),
         "/download.js" => js(file!("download.js")),
+        "/phone-update.js" => js(file!("phone-update.js")),
         "/me.js" => js(file!("me.js")),
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
@@ -217,6 +220,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/pictures.js" => js(file!("pictures.js")),
         "/qr.js" => js(file!("qr.js")),
         "/widgets.js" => js(file!("widgets.js")),
+        "/files.js" => js(file!("files.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
         "/explain.js" => js(file!("explain.js")),
@@ -233,6 +237,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
+        "/costs.js" => js(file!("costs.js")),
+        "/mail.js" => js(file!("mail.js")),
         "/return.js" => js(file!("return.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
@@ -289,6 +295,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UpdateBundled { .. }
         | MuteBundled { .. }
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | Contract { .. }
         | Providers {}
@@ -337,7 +344,15 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | SecretStore {}
         | UnlockSecrets {}
         | MoveSecrets { .. }
+        | MailAccounts {}
+        | SetMailAccount { .. }
+        | TryMailAccount { .. }
+        | MailFolders { .. }
+        | RemoveMailAccount { .. }
+        | SetMailSensitive { .. }
         | Models {}
+        | ModelUsage { .. }
+        | ModelCalls { .. }
         | SetModelService { .. }
         | RemoveModelService { .. }
         | SetModelPrice { .. }
@@ -370,6 +385,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ExplainProgress { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | TrialProgress { .. }
         | Wishes { .. }
         | Explanations { .. }
@@ -418,9 +435,14 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Pairing {}
         | AcceptPairing { .. }
         | StopPairing {}
-        | HelpOthers { .. }
-        | StopHelping {}
-        | HelpingNow {} => Ok(()),
+        | Ports {}
+        | AddPort { .. }
+        | ChangePort { .. }
+        | RemovePort { .. }
+        | RevokePort { .. }
+        | OpenPort { .. }
+        | ClosePort { .. } => Ok(()),
+        HelpOthers { .. } | StopHelping {} | HelpingNow {} => Ok(()),
         SetLlmConfig { what, config } => match config {
             Some(c) if !is_default_but_model(*what, c) => Err(invalid(
                 "界面里只能换默认命令的模型和花费上限；换成别的程序要在终端里用 wishledger models external",
@@ -625,7 +647,7 @@ impl Web {
 
     /// 开始监听。端口由系统分配。
     pub fn start(system: Arc<System>) -> io::Result<Arc<Self>> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let listener = own::listen(Ipv4Addr::LOCALHOST, 0)?;
         let web = Self::new(system, listener.local_addr()?, true);
         gate::serve(vec![listener], &web, &web.connections);
         Ok(web)
@@ -714,7 +736,7 @@ impl Web {
         }
     }
 
-    /// 页面每两秒来问一次：待批准的，和账本有没有新记录。
+    /// 页面每两秒来问一次：待批准的，账本有没有新记录，看着的文件夹、邮箱有没有新的问题。
     fn status(&self, from: Option<&DeviceKey>) -> CommandResult<Value> {
         let approvals = self.system.execute(Command::Approvals {})?;
         let Response::Approvals(approvals) = approvals else {
@@ -726,6 +748,7 @@ impl Web {
         let mut now = json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
+            "watching": self.system.watch_state(),
             "samples": bundled::samples(),
             "look": self.system.look_now()?,
             "home": home,

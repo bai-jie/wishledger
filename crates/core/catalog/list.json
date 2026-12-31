@@ -6,6 +6,10 @@
       "file": "contracts/docx.text@1.json",
       "sha256": "cef4b882d5b8f2430fbbb5d960d3dc2c5860059d54e687928776a9bfc11f0ce5"
     },
+    "message.send@1": {
+      "file": "contracts/message.send@1.json",
+      "sha256": "93aeca50882f3ee9180e4b9a85198a3cc41bd2b57f6759328ac0f146ece4d7f8"
+    },
     "pdf.text@1": {
       "file": "contracts/pdf.text@1.json",
       "sha256": "fa5206d0e00e1b1bc0b9ffc82eeffab4310a5c81974df5844ba7516622febd07"

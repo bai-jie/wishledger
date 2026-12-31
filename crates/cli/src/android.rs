@@ -24,9 +24,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
     OpenError, System, SystemOptions,
+    builtin::trash,
     devices::DeviceKey,
     news::News,
-    server::{answer_devices, tell_news, watch_files},
+    server::{answer_devices, start_watching, tell_news},
     web::{
         Web, page,
         there::{Given, Windows},
@@ -183,6 +184,8 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.file_access = Arc::new(file_access);
     // 共享存储不支持交换两个文件
     o.swaps_files = false;
+    // 也没有系统的回收站
+    o.trash = trash::Bin::Missing;
     o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
     o.may_pop = Arc::new(|| POPS.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
@@ -215,14 +218,17 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
         let _ = notices.ended().into_iter().try_for_each(tell);
     });
     let _ = say(&Say::Ready {});
-    let watcher = watch_files(&system);
+    let watchers = start_watching(&system);
     keep_time(&system);
-    watcher.stop();
+    watchers.stop();
     system.shut_down();
     OVER.store(true, Ordering::Relaxed);
     let _ = news.join();
     Ok(())
 }
+
+/// 打开的端口这么久没有连接，切到后台就不再为它连着。
+const FORWARDING: Duration = Duration::from_secs(600);
 
 /// 到点的发出去，有变化就告诉外壳，直到要退出。
 fn keep_time(system: &System) {
@@ -233,11 +239,15 @@ fn keep_time(system: &System) {
         if AGAIN.swap(false, Ordering::Relaxed) {
             (told, next) = (None, None);
         }
-        system.links_asleep(!VISIBLE.load(Ordering::Relaxed));
+        // 打开了端口的，这时用户多半在别的 app 里用着它：接着连着，也不让系统冻结
+        let forwarding = system.ports_in_use(FORWARDING);
+        system.links_asleep(!VISIBLE.load(Ordering::Relaxed) && !forwarding);
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }
-        let busy = system.is_busy();
+        // 该看的邮箱看完以前也不能睡
+        let (looking, look) = system.mail_turns();
+        let busy = system.is_busy() || forwarding || looking;
         let record = system.last_record().unwrap_or_default();
         if next.is_none_or(|(at, t, _)| at != record || t.elapsed() > Duration::from_secs(60)) {
             match system.next_timer() {
@@ -245,7 +255,8 @@ fn keep_time(system: &System) {
                 Err(e) => eprintln!("定时出错：{e}"),
             }
         }
-        let state = (busy, next.and_then(|(_, _, n)| n));
+        let timer = next.and_then(|(_, _, n)| n);
+        let state = (busy, timer.into_iter().chain(look).min());
         if told != Some(state) {
             let (busy, next) = state;
             if say(&Say::State { busy, next }).is_err() {

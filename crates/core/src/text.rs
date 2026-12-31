@@ -81,6 +81,23 @@ pub fn escape(s: &str) -> String {
     out
 }
 
+/// 给人看的大小，1000 进位：和磁盘上标的、Mac 上看到的一样。
+pub fn size(n: u64) -> String {
+    let units = [("TB", 12), ("GB", 9), ("MB", 6), ("KB", 3)];
+    for (name, zeros) in units {
+        let one = 10u64.pow(zeros);
+        // 四舍五入后刚好满 1000 的，用大一级的单位
+        if n >= one - one / 2000 {
+            let x = n as f64 / one as f64;
+            return match x < 99.95 && zeros > 3 {
+                true => format!("{x:.1} {name}"),
+                false => format!("{x:.0} {name}"),
+            };
+        }
+    }
+    format!("{n} 字节")
+}
+
 /// 最多留 `max` 个字符。
 pub fn clip(s: &str, max: usize) -> String {
     match s.char_indices().nth(max) {
@@ -108,5 +125,21 @@ mod tests {
         assert_eq!(exact(plain), (vec![plain.to_string()], false));
         assert_eq!(clip("一二三", 2), "一二…");
         assert_eq!(clip("一二", 2), "一二");
+    }
+
+    #[test]
+    fn sizes_are_easy_to_read() {
+        for (n, text) in [
+            (0, "0 字节"),
+            (999, "999 字节"),
+            (1500, "2 KB"),
+            (999_600, "1.0 MB"),
+            (12_340_000, "12.3 MB"),
+            (250_000_000, "250 MB"),
+            (3_460_000_000, "3.5 GB"),
+            (2_000_000_000_000, "2.0 TB"),
+        ] {
+            assert_eq!(size(n), text);
+        }
     }
 }

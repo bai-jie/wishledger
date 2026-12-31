@@ -9,8 +9,10 @@ use std::{
         Arc, Mutex,
         mpsc::{Receiver, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
+
+use rustix::event::{PollFd, PollFlags, poll};
 
 use super::{
     lock,
@@ -34,6 +36,8 @@ struct State {
     cut_after: Option<usize>,
     /// 正开着的，断的时候用
     open: Vec<([NetworkKey; 2], UnixStream)>,
+    /// 读到了、还没有送过去的有几段
+    moving: usize,
 }
 
 /// 网络上的一台。
@@ -99,6 +103,10 @@ impl Wires {
                     }
                     return;
                 }
+                // 先记下再读：`leave` 随时看，都看得到路上的
+                let mut fds = [PollFd::new(&from, PollFlags::IN)];
+                let _ = poll(&mut fds, None);
+                lock(&wires.state).moving += 1;
                 let n = from.read(&mut buf[..room]).unwrap_or(0);
                 let delay = {
                     let mut state = lock(&wires.state);
@@ -106,7 +114,9 @@ impl Wires {
                     state.delay
                 };
                 std::thread::sleep(delay);
-                if n == 0 || to.write_all(&buf[..n]).is_err() {
+                let sent = n > 0 && to.write_all(&buf[..n]).is_ok();
+                lock(&wires.state).moving -= 1;
+                if !sent {
                     let _ = to.shutdown(Shutdown::Write);
                     let _ = from.shutdown(Shutdown::Read);
                     return;
@@ -157,6 +167,19 @@ impl Network for Fake {
     fn moved(&self) {}
     fn route(&self, _: &NetworkKey) -> Option<Route> {
         None
+    }
+    fn leave(&self) {
+        // 等路上的都送到，不是等一个固定的时间：机器忙的时候，几十毫秒里可能一步也没有走
+        let until = Instant::now() + Duration::from_secs(2);
+        let on_the_way = || {
+            let state = lock(&self.wires.state);
+            let unread = |s: &UnixStream| rustix::io::ioctl_fionread(s).is_ok_and(|n| n > 0);
+            state.moving > 0
+                || (state.open.iter()).any(|(ends, s)| ends.contains(&self.key) && unread(s))
+        };
+        while on_the_way() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
     fn stop(&self) {
         let mut state = lock(&self.wires.state);

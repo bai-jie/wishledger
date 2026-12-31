@@ -72,5 +72,11 @@ pub fn confine(_: For) -> Result<(), String> {
         };
         let _ = setrlimit(what, l);
     }
+    // 和 Linux 上一样多
+    let l = Rlimit {
+        current: Some(1024),
+        maximum: Some(1024),
+    };
+    let _ = setrlimit(Resource::Nofile, l);
     crate::core_dump::forbid()
 }

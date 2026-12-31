@@ -14,6 +14,8 @@ UI_JOBS=2 最多同时跑两份，1 就是一份接一份。
 
 import collections, hashlib, http.server, json, os, pathlib, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
 
+import fake_mail
+
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
 BROWSER = os.environ.get("UI_BROWSER") or "chromium"
@@ -112,6 +114,25 @@ KEYED = {
     }),
     "main.ts": "export default async function main(_m: Message, context: Context) { return context.settings.key; }\n",
 }
+# 来了新邮件就运行的应用
+MAILS = {
+    "manifest.json": json.dumps({
+        "id": "mails", "version": 1, "name": "来信提醒", "icon": "mail", "color": "indigo",
+        "settings": {"inbox": {"title": "看哪个邮箱", "type": "mailbox", "required": True}},
+        "triggers": [{"event": "mail.received", "mailbox": {"setting": "inbox"}, "actor": "main"}],
+        "permissions": {"mail.list": [{"setting": "inbox"}], "mail.read": [{"setting": "inbox"}], "notify": True},
+    }),
+    "main.ts": """export default async function main(message: Message, context: Context) {
+  if (message.kind !== "event") return "";
+  const { mails, hidden } = message.payload as MailReceivedPayload;
+  for (const m of mails) {
+    const { text } = await mail.read({ mailbox: context.settings.inbox, id: m.id }, { reason: "看看说了什么" });
+    await notify({ title: m.subject, body: `${m.from.name}（${m.from.address}）：${text.trim()}` });
+  }
+  return `来了${mails.map((m) => `“${m.subject}”`).join("、")}，没给看 ${hidden} 封`;
+}
+""",
+}
 # 用模型的应用
 ASKER = {
     "manifest.json": json.dumps({
@@ -163,6 +184,32 @@ WEBHOOK = {
 export async function view(): Promise<View> { return { type: "button", label: "告诉大家", action: { name: "tell" } }; }
 export async function act(_a: UiAction, context: Context) { await tell(context); return "说了"; }
 export default async function main(_m: Message, context: Context) { return tell(context); }
+""",
+}
+# 自己什么也不提交，只应别的应用的请求提交；和请求它的
+SAY = {"contracts/note.say@1.json": json.dumps({
+    "id": "note.say@1", "title": "往网站发一句话", "reply": {},
+    "request": {"type": "object", "properties": {"text": {"type": "string", "title": "内容", "description": "要发的话"}}, "required": ["text"]},
+})}
+SAYER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "sayer", "version": 1, "name": "代发到网站", "triggers": [],
+        "permissions": {"net.send": ["notes.example.com"]}, "provides": {"note.say@1": {"actor": "main"}},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if (m.kind !== "request") return;
+  await net.send({ url: "http://notes.example.com/say", method: "POST", json: { content: (m.args as any).text } });
+}
+""",
+}
+CALLER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "caller", "version": 1, "name": "每天一句", "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"note.say@1": True},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if ((m as any).source === "manual/main") await request("note.say@1", { text: "今天也要好好吃饭" });
+}
 """,
 }
 # 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
@@ -660,7 +707,7 @@ def command(*args, at=OUT):
 # 在容器里运行的
 SCRIPTS = ["e2e.mjs", "link.mjs", "browsers.mjs"]
 # 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
-PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80, "设备": 120}
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 110, "设备": 120}
 # 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
 # 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
 ROOM, LOW = 5700, 2000
@@ -672,6 +719,7 @@ class Host:
     mcps = []
     models = None
     site = None
+    mail = None
 
     def cli(self, *args, at=OUT):
         r = subprocess.run(command(*args, at=at), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
@@ -684,10 +732,12 @@ class Host:
         # 当作没装 claude：这样没有设置模型时才看得到引导
         path = [d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "claude").exists()]
         if not self.site:
+            self.mail = fake_mail.start()
             self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
             threading.Thread(target=self.site.serve_forever, daemon=True).start()
         server = subprocess.Popen(command("serve", at=at), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
-                                  env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
+                                  env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_MAIL": self.mail,
+                                       "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
         try:
             for _ in range(100):
                 if (at / "data/socket").exists() and self.cli("apps", at=at)["code"] == 0:
@@ -728,6 +778,7 @@ class Host:
         d = at / name
         d.mkdir()
         for f, text in files.items():
+            (d / f).parent.mkdir(exist_ok=True)
             (d / f).write_text(text)
         r = self.cli("install", str(d), at=at)
         assert r["code"] == 0, r
@@ -826,6 +877,11 @@ class Host:
     def webhook(self):
         self.install("webhook", WEBHOOK)
 
+    def sayer(self):
+        for name, files in [("sayer", SAYER), ("caller", CALLER)]:
+            self.install(name, files)
+            self.enable(name)
+
     def jotter(self):
         self.install("jotter", JOTTER)
 
@@ -844,6 +900,19 @@ class Host:
 
     def filler(self):
         self.install("filler", FILLER)
+
+    def mails(self):
+        self.install("mails", MAILS)
+
+    def mail_comes(self, *letters):
+        fake_mail.comes(*letters)
+
+    def mail_code(self, code):
+        """邮箱那边换了授权码，以前的作废。"""
+        fake_mail.change_code(code)
+
+    def mail_heard(self):
+        return fake_mail.heard
 
     def site_got(self):
         return Site.got

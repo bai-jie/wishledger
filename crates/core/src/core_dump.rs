@@ -102,6 +102,7 @@ pub fn turn_off() -> Result<(), String> {
 }
 
 /// 用户自己的程序（浏览器、外部命令）用启动时的上限，和用户自己打开它一样。
+/// 桌面版也直接用这个文件；核心和命令行里用 `open_files::as_user`，它还管能打开多少个文件。
 pub fn as_user(c: &mut Command) -> &mut Command {
     if let Some(l) = ORIGINAL.get().copied() {
         // SAFETY: fork 之后只调用 setrlimit，它可以在信号处理函数里用

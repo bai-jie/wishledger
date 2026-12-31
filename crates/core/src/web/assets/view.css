@@ -69,6 +69,8 @@ button.ui-fold { all: unset; box-sizing: border-box; display: flex; align-items:
 .ui-text.hint { font-size: var(--small); color: var(--muted); }
 .ui-text.article { font-size: calc(var(--text) * 1.07); line-height: 1.75; max-width: 40em; }
 .ui-passage { display: grid; justify-items: start; gap: var(--s2); }
+.ui-passage.copy { display: flex; flex-wrap: wrap; align-items: center; }
+.ui-text.copy { font-family: var(--mono); font-weight: 600; overflow-wrap: anywhere; user-select: all; }
 .ui-text.article p { min-height: .6em; margin-bottom: .5em; }
 /* 系统的说明，应用写不出这个样子：没显示完、有一处用不了 */
 .ui-notice { display: flex; align-items: flex-start; gap: var(--s2); font-size: var(--small); color: var(--muted); padding: var(--s2) var(--s3); border: 1px dashed var(--line); border-radius: var(--s3); }

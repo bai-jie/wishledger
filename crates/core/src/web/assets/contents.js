@@ -2,18 +2,19 @@
 
 import { run } from "/api.js";
 import { action, confirm, field, fill, h, list as ul, message, toast, u } from "/dom.js";
+import { may, onlyThere } from "/guest.js";
 import { goneOptions } from "/uninstall.js";
 import { time } from "/words.js";
 
 /** 字节数。 */
 export const size = (n) => n < 1024 ? `${n} 字节`
-  : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
+  : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / 2 ** 30).toFixed(1)} GB`;
 
 export const ERASED = "内容已由你删除";
 
-/** “记录发给模型的完整内容”的开关。`app` 不写是许愿的。 */
+/** “记录发给模型的完整内容”的开关。`app` 不写是许愿的。同一个应用的可能同时有几处，一起变。 */
 export function recordInput(app, on, hint) {
-  const box = h("input", { type: "checkbox", name: "record-input", checked: on, needs: "set_record_input" });
+  const box = h("input", { type: "checkbox", name: "record-input", checked: on, needs: "set_record_input", "data-records": app ?? "" });
   const note = h("span", { class: "hint", role: "status" });
   box.addEventListener("change", async () => {
     box.disabled = true;
@@ -21,6 +22,7 @@ export function recordInput(app, on, hint) {
       await run("set_record_input", { app, on: box.checked });
       // 页面随后会重画，写在旁边会被冲掉
       fill(note);
+      for (const x of document.querySelectorAll("[data-records]")) if (x.dataset.records === (app ?? "")) x.checked = box.checked;
       toast(box.checked ? "打开了，从下一次开始记" : "关掉了，以前记的还在");
     } catch (e) {
       box.checked = !box.checked;
@@ -31,6 +33,26 @@ export function recordInput(app, on, hint) {
   return h("div", {}, h("label", { class: "check" }, box, "记录发给模型的完整内容"), " ", note,
     h("p", { class: "hint" }, hint));
 }
+
+/** 大块内容留多久；一页里可能有很多处要写，只问一次。 */
+let asking;
+const keeps = () => {
+  asking ??= run("storage").finally(() => setTimeout(() => { asking = undefined; }, 5000));
+  return asking;
+};
+
+/** 直接放开关，不叫人去别处找。`app` 不写是许愿和解释应用的，`who` 写明管着谁。 */
+export function turnOn(app, who) {
+  if (!may("set_record_input")) return h("p", { class: "hint" }, `想看以后的，${onlyThere("打开“记录发给模型的完整内容”")}。`);
+  const days = h("span", {}, "留到选定的时间");
+  keeps().then((s) => fill(days, s.days === null ? "会一直留着" : `留 ${s.days} 天`)).catch(() => {});
+  return recordInput(app, false, ["只管", who, "，从下一次开始记。可能有私人内容，", days, "；在", h("a", { href: "#/settings" }, "“记录”"), "里改时间、删除。"]);
+}
+
+/** 那一次没有记录发给模型的内容：还没打开的放开关，`on` 是现在已经打开了。 */
+export const unrecorded = (app, who, on) => (on
+  ? h("p", { class: "hint" }, "没有记录发给模型的内容，那时还没有打开。现在已经打开，从下一次开始就有。")
+  : [h("p", { class: "hint" }, "没有记录发给模型的内容。"), turnOn(app, who)]);
 
 const counts = (r) => [[r.runs, "次运行"], [r.requests, "个请求"], [r.wishes, "次许愿"], [r.explanations, "次解释"], [r.looks, "次换外观"]]
   .filter(([n]) => n > 0).map(([n, what]) => `${n} ${what}`).join("、");

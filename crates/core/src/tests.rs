@@ -36,10 +36,14 @@ mod auto_allowed;
 mod bundled_updates;
 /// 应用里的对话。
 mod chat;
+/// 算校验和。
+mod checksum;
 /// 记录发给模型的内容、内容保留多久、删除内容。
 mod contents;
 /// 能力的约定。
 mod contracts;
+/// 复制文件：半途停下、断开、崩溃、撤销，都不留半个文件，也不丢东西。
+mod copy;
 /// 数据在哪、占多大。
 mod data_place;
 /// 别的设备能做什么，账本里记是哪一台。
@@ -62,8 +66,12 @@ mod history;
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
+/// 收邮件：邮箱、读信、有新邮件时运行。
+mod mail;
 /// 旧格式的数据升上来。
 pub(crate) mod migrate;
+/// 使用记录：按谁用的合计、每一次。
+mod model_usage;
 /// 模型服务、模型配置和 `llm.ask`。
 mod models;
 #[cfg(target_os = "linux")]
@@ -98,8 +106,12 @@ mod stream;
 mod switches;
 /// 由开关决定的权限和定时，确认页上变大了的。
 mod switching;
+/// 这台机器的状态。
+mod sys;
 /// 和附带的应用一起启用。
 mod together;
+/// 移到回收站。
+mod trash;
 /// 试问：换个模型或参数，用同样的输入再问一次。
 mod trials;
 /// 按条存取的数据和应用界面。
@@ -780,13 +792,15 @@ fn samples_pass_their_examples() {
         "quick-notes",
         "notes-digest",
         "word-digest",
+        "to-discord",
+        "to-feishu",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" | "chat" => 1,
+            "page-watch" | "page-digest" | "chat" | "to-discord" | "to-feishu" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
@@ -1709,6 +1723,10 @@ fn crash_child() {
         write_back::crash_child(&s, step.parse().unwrap());
         return;
     }
+    if let Some(step) = point.strip_prefix("copy:") {
+        copy::crash_child(&s, step.parse().unwrap());
+        return;
+    }
     if point == "wish_installed" {
         *s.core().fault.lock().unwrap() = Some("wish_installed");
         let _ = s.execute(Command::Wish {
@@ -2354,6 +2372,7 @@ fn prompt_fences_untrusted_data() {
         askers: vec![],
         contract: None,
         agreed: None,
+        handed: None,
         tapped: false,
         live: false,
         once: Default::default(),

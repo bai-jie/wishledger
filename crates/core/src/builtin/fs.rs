@@ -8,6 +8,7 @@ use std::{
     io,
     os::fd::OwnedFd,
     path::{Component, Path, PathBuf},
+    sync::Arc,
 };
 
 use rustix::{
@@ -17,12 +18,12 @@ use rustix::{
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{BuiltinActor, Cx, Reconciled, save::check_move};
+use super::{BuiltinActor, Cx, Overlay, Reconciled, disk::Disks, save::check_move, trash::Bin};
 use crate::{
     agent::is_system_dir,
     capability::{
-        EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply, SAVES, file_content,
-        parse, to_value,
+        CHECKSUM, COPY, EntryType, FsEntry, FsListArgs, FsListReply, FsMoveArgs, FsMoveReply,
+        SAVES, TRASH, file_content, parse, to_value,
     },
     core::{FileAccess, LoadedApp, SystemOptions},
     manifest::{Permissions, Scope, expand_home},
@@ -37,6 +38,8 @@ pub struct FsActor {
     /// 数据目录的 (设备, inode)：任何经过它的路径都拒绝
     pub data_dir: (u64, u64),
     pub access: FileAccess,
+    pub(super) disks: Arc<dyn Disks>,
+    pub(super) trash: Bin,
 }
 
 /// 认出“还是那个文件，而且没被改过”。不含设备号：btrfs、外接盘、网络盘重新挂载后会变。
@@ -65,7 +68,7 @@ struct MoveData {
     file: Fingerprint,
 }
 
-fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
+pub(super) fn error(code: ErrorCode, m: impl Into<String>) -> RequestError {
     RequestError::new(code, m)
 }
 
@@ -94,12 +97,12 @@ pub(super) fn io_error(what: &str, path: &Path, e: Errno) -> RequestError {
 }
 
 #[allow(clippy::unnecessary_cast)] // 各平台的字段类型不同
-fn stat_id(s: &Stat) -> (u64, u64) {
+pub(super) fn stat_id(s: &Stat) -> (u64, u64) {
     (s.st_dev as u64, s.st_ino as u64)
 }
 
 #[allow(clippy::unnecessary_cast)]
-fn fingerprint(s: &Stat) -> Fingerprint {
+pub(super) fn fingerprint(s: &Stat) -> Fingerprint {
     Fingerprint {
         ino: s.st_ino as u64,
         size: s.st_size as u64,
@@ -119,13 +122,13 @@ pub(super) fn file_type(s: &Stat) -> FileType {
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]
-const WALK: OFlags = OFlags::PATH
+pub(super) const WALK: OFlags = OFlags::PATH
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
 // macOS 没有 O_PATH（未在 Mac 上验证）
 #[cfg(not(any(target_os = "linux", target_os = "android")))]
-const WALK: OFlags = OFlags::RDONLY
+pub(super) const WALK: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
     .union(OFlags::NOFOLLOW)
     .union(OFlags::CLOEXEC);
@@ -230,6 +233,34 @@ pub(super) fn text(p: &Path) -> RequestResult<String> {
         .ok_or(error(ErrorCode::Unsupported, "路径不是有效的 UTF-8"))
 }
 
+/// 在哪个文件夹里，给人看。
+pub(super) fn parent(p: &str) -> String {
+    let p = Path::new(p).parent();
+    p.map(|p| p.display().to_string()).unwrap_or_default()
+}
+
+/// 预演里动过的位置放在 `Overlay` 的这一栏，不会和应用的 ID 相同：值是现在有没有东西。
+fn place_key(real: &Path) -> (String, String) {
+    ("\0fs:at".into(), real.to_string_lossy().into_owned())
+}
+
+/// 预演里前面的请求动过这里的话，现在有没有东西。
+fn planned_at(planned: Option<&Overlay>, real: &Path) -> Option<bool> {
+    let o = planned?.0.lock().unwrap();
+    o.get(&place_key(real))?.as_bool()
+}
+
+/// 预演里算是做过了：`from` 腾空了，`to` 有了文件。
+pub(super) fn plan_places(planned: Option<&Overlay>, from: Option<&str>, to: Option<&str>) {
+    let Some(o) = planned else { return };
+    let mut o = o.0.lock().unwrap();
+    for (p, there) in [(from, false), (to, true)] {
+        if let Some(p) = p {
+            o.insert(place_key(Path::new(p)), Value::Bool(there));
+        }
+    }
+}
+
 pub(super) fn split(p: &Path) -> RequestResult<(&Path, &OsStr)> {
     match (p.parent(), p.file_name()) {
         (Some(d), Some(n)) => Ok((d, n)),
@@ -269,7 +300,8 @@ fn private_in(real: &Path, home: &Path) -> Option<&'static str> {
 /// 只选给一种读法的文件夹，不能靠移动文件让另一种也读到。
 pub fn readable(p: &Permissions) -> impl Iterator<Item = &[String]> {
     p.iter()
-        .filter(|(k, _)| file_content(k).is_some())
+        // 校验和也算：能试出是不是某份已知的内容
+        .filter(|(k, _)| file_content(k).is_some() || *k == CHECKSUM)
         .filter_map(|(_, s)| match s {
             Scope::Folders(f) => Some(&f[..]),
             _ => None,
@@ -312,6 +344,7 @@ pub(crate) fn is_key_file(path: &Path) -> bool {
 
 /// 应用和用户都看得到，不能带具体的路径。
 pub const BRINGS_IN: &str = "不能把别处的文件移进自己能读的文件夹：那样就能读到用户没有选的文件；先移到别处，或让用户选包含两边的文件夹";
+pub const COPIES_IN: &str = "不能把别处的文件复制进自己能读的文件夹：那样就能读到用户没有选的文件；复制到别处，或让用户选包含两边的文件夹";
 
 fn data_dir_error() -> RequestError {
     error(ErrorCode::Denied, "系统自己的数据目录不能访问")
@@ -323,6 +356,8 @@ impl FsActor {
             home: options.home.clone(),
             data_dir,
             access: options.file_access.clone(),
+            disks: options.disks.clone(),
+            trash: options.trash.clone(),
         }
     }
 
@@ -372,23 +407,33 @@ impl FsActor {
             }
         }
         match (capability, paths.as_slice()) {
-            ("fs.read" | "fs.read_raw" | "fs.read_image", [p]) if is_key_file(p) => Err(deny(KEY)),
+            ("fs.read" | "fs.read_raw" | "fs.read_image" | CHECKSUM, [p]) if is_key_file(p) => {
+                Err(deny(KEY))
+            }
             // 真是文件夹的可以列；是文件和不存在的，报同样的错
             ("fs.list", [p]) if is_key_file(p) && !p.is_dir() => Err(deny(KEY)),
             // 可以整理它们，但不能改了名再读
             ("fs.move", [from, to]) if is_key_file(from) && !is_key_file(to) => Err(deny(KEY)),
-            ("fs.move", [from, to])
+            // 多一份就多一个地方会泄漏
+            (COPY, paths) if paths.iter().any(|p| is_key_file(p)) => Err(deny(KEY)),
+            (TRASH, [p]) if is_key_file(p) => Err(deny(KEY)),
+            ("fs.move" | COPY, [from, to])
                 if app.is_some_and(|a| {
                     readable(&a.permissions).any(|r| brings_in(r, from, to, &self.home))
                 }) =>
             {
-                Err(error(ErrorCode::Denied, BRINGS_IN))
+                let why = if capability == COPY {
+                    COPIES_IN
+                } else {
+                    BRINGS_IN
+                };
+                Err(error(ErrorCode::Denied, why))
             }
             _ => Ok(()),
         }
     }
 
-    fn check_dir(&self, fd: &OwnedFd, path: &Path) -> RequestResult<Stat> {
+    pub(super) fn check_dir(&self, fd: &OwnedFd, path: &Path) -> RequestResult<Stat> {
         let s = rustix::fs::fstat(fd).map_err(|e| io_error("读取", path, e))?;
         if stat_id(&s) == self.data_dir {
             return Err(data_dir_error());
@@ -411,7 +456,7 @@ impl FsActor {
         Ok(fd)
     }
 
-    fn stat(&self, dir: &OwnedFd, name: &OsStr, path: &Path) -> RequestResult<Stat> {
+    pub(super) fn stat(&self, dir: &OwnedFd, name: &OsStr, path: &Path) -> RequestResult<Stat> {
         rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)
             .map_err(|e| io_error("读取", path, e))
     }
@@ -524,17 +569,13 @@ impl FsActor {
         })
     }
 
-    fn preview_move(&self, args: &FsMoveArgs) -> Preview {
+    fn preview_move(&self, planned: Option<&Overlay>, args: &FsMoveArgs) -> Preview {
         let summary = format!("把 {} 移动到 {}", args.from, args.to);
         let mut resources = vec![];
-        let r = self.plan_move(args, &mut resources);
+        let r = self.plan_move(planned, args, &mut resources);
         match r {
             Ok(d) => {
-                let dir = |p: &str| {
-                    let p = Path::new(p).parent();
-                    p.map(|p| p.display().to_string()).unwrap_or_default()
-                };
-                let behavior = format!("fs.move {} → {}", dir(&d.from), dir(&d.to));
+                let behavior = format!("fs.move {} → {}", parent(&d.from), parent(&d.to));
                 let reply = FsMoveReply {
                     to: d.to.clone(),
                     created_dirs: d.create_dirs.clone(),
@@ -549,71 +590,109 @@ impl FsActor {
         .resources(resources)
     }
 
+    /// 一头的实际路径，和它所在的文件夹有几级还不存在。先填好资源：失败时审批看到的也要完整。
+    /// 要动的是最后一级本身，不跟随它。
+    pub(super) fn one_end(
+        &self,
+        path: &str,
+        resources: &mut Vec<Resource>,
+    ) -> RequestResult<(PathBuf, usize)> {
+        let lexical = absolute(path, &self.home);
+        let r = lexical.clone().and_then(|p| {
+            let (dir, name) = split(&p)?;
+            let (dir, missing) = resolve(dir).map_err(|e| {
+                error(
+                    ErrorCode::NotFound,
+                    format!("解析路径 {}：{e}", p.display()),
+                )
+            })?;
+            Ok((dir.join(name), missing))
+        });
+        let shown = match (&r, &lexical) {
+            (Ok((p, _)), _) => p.clone(),
+            (_, Ok(p)) => p.parent().map_or(p.clone(), |d| {
+                aimed(&d.to_string_lossy(), &self.home).join(p.file_name().unwrap_or_default())
+            }),
+            _ => aimed(path, &self.home),
+        };
+        resources.push(Resource::Path(shown.to_string_lossy().into_owned()));
+        r
+    }
+
+    /// 要动的那个文件现在的样子，和它所在的文件夹。
+    pub(super) fn source(
+        &self,
+        planned: Option<&Overlay>,
+        what: &str,
+        from: &Path,
+        missing: usize,
+    ) -> RequestResult<(OwnedFd, Stat)> {
+        if missing > 0 || planned_at(planned, from) == Some(false) {
+            return Err(io_error(what, from, Errno::NOENT));
+        }
+        let (dir, name) = split(from)?;
+        let dir = self.open_dir(dir)?;
+        let stat = self.stat(&dir, name, from)?;
+        Ok((dir, stat))
+    }
+
+    /// 目标要空着。返回它所在的文件夹里已经有的那一级，和要新建的。
+    pub(super) fn vacant(
+        &self,
+        planned: Option<&Overlay>,
+        what: &str,
+        to: &Path,
+        missing: usize,
+    ) -> RequestResult<(OwnedFd, Vec<String>)> {
+        let (dir, name) = split(to)?;
+        let mut existing = dir;
+        let mut create_dirs = vec![];
+        for _ in 0..missing {
+            create_dirs.insert(0, text(existing)?);
+            existing = existing.parent().unwrap_or(Path::new("/"));
+        }
+        let dir = self.open_dir(existing)?;
+        let taken = match planned_at(planned, to) {
+            Some(there) => there,
+            None if missing > 0 => false,
+            None => match self.stat(&dir, name, to) {
+                Ok(_) => true,
+                Err(e) if e.code == ErrorCode::NotFound => false,
+                Err(e) => return Err(e),
+            },
+        };
+        match taken {
+            true => Err(io_error(what, to, Errno::EXIST)),
+            false => Ok((dir, create_dirs)),
+        }
+    }
+
     fn plan_move(
         &self,
+        planned: Option<&Overlay>,
         args: &FsMoveArgs,
         resources: &mut Vec<Resource>,
     ) -> RequestResult<MoveData> {
         // 先填好两个资源，保证失败时审批看到的也是完整的
-        let mut real = |path: &str| -> RequestResult<(PathBuf, usize)> {
-            let lexical = absolute(path, &self.home);
-            let r = lexical.clone().and_then(|p| {
-                let (dir, name) = split(&p)?;
-                let (dir, missing) = resolve(dir).map_err(|e| {
-                    error(
-                        ErrorCode::NotFound,
-                        format!("解析路径 {}：{e}", p.display()),
-                    )
-                })?;
-                Ok((dir.join(name), missing))
-            });
-            let shown = match (&r, &lexical) {
-                (Ok((p, _)), _) => p.clone(),
-                // 要移动的是最后一级本身，不跟随它
-                (_, Ok(p)) => p.parent().map_or(p.clone(), |d| {
-                    aimed(&d.to_string_lossy(), &self.home).join(p.file_name().unwrap_or_default())
-                }),
-                _ => aimed(path, &self.home),
-            };
-            resources.push(Resource::Path(shown.to_string_lossy().into_owned()));
-            r
-        };
-        let (from, to) = (real(&args.from), real(&args.to));
+        let (from, to) = (
+            self.one_end(&args.from, resources),
+            self.one_end(&args.to, resources),
+        );
         let ((from, from_missing), (to, to_missing)) = (from?, to?);
         check_move(&from, &to)?;
-        if from_missing > 0 {
-            return Err(io_error("移动", &from, Errno::NOENT));
-        }
         if from == to {
             return Err(error(ErrorCode::InvalidArgs, "原路径和目标路径相同"));
         }
-        let (from_dir, from_name) = split(&from)?;
-        let from_fd = self.open_dir(from_dir)?;
-        let stat = self.stat(&from_fd, from_name, &from)?;
+        let (_, stat) = self.source(planned, "移动", &from, from_missing)?;
         if file_type(&stat) != FileType::RegularFile {
             return Err(error(
                 ErrorCode::Unsupported,
                 format!("{} 不是普通文件，第一版只支持移动文件", from.display()),
             ));
         }
-        // 目标所在目录中已存在的部分
-        let (to_dir, to_name) = split(&to)?;
-        let mut existing = to_dir;
-        let mut create_dirs = vec![];
-        for _ in 0..to_missing {
-            create_dirs.insert(0, text(existing)?);
-            existing = existing.parent().unwrap_or(Path::new("/"));
-        }
-        let to_fd = self.open_dir(existing)?;
-        if stat_id(&self.check_dir(&to_fd, existing)?).0 != stat_id(&stat).0 {
+        let (to_fd, create_dirs) = self.vacant(planned, "移动", &to, to_missing)?;
+        if stat_id(&self.check_dir(&to_fd, &to)?).0 != stat_id(&stat).0 {
             return Err(io_error("移动", &to, Errno::XDEV));
-        }
-        if to_missing == 0 {
-            match self.stat(&to_fd, to_name, &to) {
-                Ok(_) => return Err(io_error("移动", &to, Errno::EXIST)),
-                Err(e) if e.code == ErrorCode::NotFound => {}
-                Err(e) => return Err(e),
-            }
         }
         Ok(MoveData {
             from: text(&from)?,
@@ -706,7 +785,7 @@ impl FsActor {
         }
     }
 
-    fn open_or_create(
+    pub(super) fn open_or_create(
         &self,
         dir: &Path,
         allowed: &[String],
@@ -795,7 +874,10 @@ impl BuiltinActor for FsActor {
             }
             c if SAVES.contains(&c) => self.preview_save(cx, capability, args),
             "fs.list" => parse(args).map_or_else(bad, |a| self.preview_list(&a)),
-            _ => parse(args).map_or_else(bad, |a| self.preview_move(&a)),
+            COPY => parse(args).map_or_else(bad, |a| self.preview_copy(cx, &a)),
+            TRASH => parse(args).map_or_else(bad, |a| self.preview_trash(cx, &a)),
+            CHECKSUM => parse(args).map_or_else(bad, |a| self.preview_checksum(cx, &a)),
+            _ => parse(args).map_or_else(bad, |a| self.preview_move(cx.overlay, &a)),
         };
         // 不管看到了什么：没有权限时，有的也会说成没有
         if let Err(e) = self.check_access() {
@@ -812,10 +894,18 @@ impl BuiltinActor for FsActor {
     }
 
     fn planned(&self, cx: &Cx, capability: &str, args: &Value, preview: &Preview) -> usize {
-        match SAVES.contains(&capability) {
-            true => self.planned_save(cx, capability, args, preview),
-            false => 0,
+        match capability {
+            c if SAVES.contains(&c) => return self.planned_save(cx, capability, args, preview),
+            "fs.move" => {
+                if let Ok(d) = move_data(&preview.data) {
+                    plan_places(cx.overlay, Some(&d.from), Some(&d.to));
+                }
+            }
+            COPY => self.planned_copy(cx, preview),
+            TRASH => self.planned_trash(cx, preview),
+            _ => {}
         }
+        0
     }
 
     fn execute(
@@ -842,6 +932,9 @@ impl BuiltinActor for FsActor {
                     cx.session.is_some(),
                 )
                 .map(|r| to_value(&r)),
+            COPY => self.execute_copy(cx, approved),
+            TRASH => self.execute_trash(cx, approved),
+            CHECKSUM => self.execute_checksum(cx, approved.data.as_str().unwrap_or_default()),
             _ => {
                 let d = move_data(&approved.data)?;
                 let created_dirs = self.placing(cx, cx.app_id, &d, || self.do_move(&d, true))?;
@@ -855,6 +948,12 @@ impl BuiltinActor for FsActor {
 
     fn preview_undo(&self, _cx: &Cx, capability: &str, done: &Value) -> RequestResult<Preview> {
         self.check_access()?;
+        if capability == COPY {
+            return self.preview_uncopy(done);
+        }
+        if capability == TRASH {
+            return self.preview_untrash(done);
+        }
         if capability != "fs.move" {
             return self.preview_restore(done);
         }
@@ -880,6 +979,12 @@ impl BuiltinActor for FsActor {
     }
 
     fn execute_undo(&self, cx: &Cx, capability: &str, undo: &Preview) -> RequestResult {
+        if capability == COPY {
+            return self.execute_uncopy(cx, undo);
+        }
+        if capability == TRASH {
+            return self.execute_untrash(cx, undo);
+        }
         if capability != "fs.move" {
             return self.execute_restore(cx, undo, SAVES.contains(&capability));
         }
@@ -893,8 +998,11 @@ impl BuiltinActor for FsActor {
     }
 
     fn reconcile(&self, cx: &Cx, capability: &str, data: &Value) -> Reconciled {
-        if capability == "fs.list" {
-            return Reconciled::NotExecuted;
+        match capability {
+            "fs.list" | CHECKSUM => return Reconciled::NotExecuted,
+            COPY => return self.reconcile_copy(cx, data),
+            TRASH => return self.reconcile_trash(data),
+            _ => {}
         }
         if SAVES.contains(&capability) {
             self.drop_partial(cx, data);
@@ -935,16 +1043,19 @@ mod tests {
         let actor = FsActor {
             home,
             data_dir: stat_id(&s),
-            access: std::sync::Arc::new(|| Ok(())),
+            access: Arc::new(|| Ok(())),
+            trash: Bin::Missing,
+            disks: Arc::new(crate::builtin::disk::Real),
         };
         (t, actor)
     }
 
     fn preview(a: &FsActor, from: &str, to: &str) -> Preview {
-        a.preview_move(&FsMoveArgs {
+        let args = FsMoveArgs {
             from: from.into(),
             to: to.into(),
-        })
+        };
+        a.preview_move(None, &args)
     }
 
     fn code(p: &Preview) -> ErrorCode {

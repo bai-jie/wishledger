@@ -5,7 +5,8 @@ import {
   action, block, button, confirm, empty, exact, failure, fill, h, inlineOrBlock, list as ul, message, named, toast, turns, u,
 } from "/dom.js";
 import { skipped, takenBack } from "/apps.js";
-import { deleteContents, ERASED } from "/contents.js";
+import { deleteContents, ERASED, unrecorded } from "/contents.js";
+import { fromCosts } from "/costs.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
 import { before } from "/moves.js";
@@ -122,15 +123,17 @@ export async function show(root, { query }) {
   fill(root, h("h1", {}, "动态"), h("div", { class: "filters" }, filter, order), news, rows);
   return {
     title: "动态",
-    // 正在看明细时不挪动页面，只提示有新的
-    changed: () => (reading() ? hint() : refresh(true)),
+    // 正在看明细时不挪动页面，只提示有新的；没有新的（如只改了设置）什么也不说
+    changed: () => refresh(true),
     stop: () => { sizes.disconnect(); watch?.disconnect(); },
   };
 }
 
 /** 一次运行自己的一页。 */
 async function one(root, id) {
+  const costs = fromCosts();
   const from = before("#/timeline") ?? "#/timeline";
+  const back = () => costs ?? h("a", { class: "back", href: from }, "动态");
   const top = h("header", { class: "run-top" });
   const body = h("div", {});
   let entry;
@@ -142,11 +145,11 @@ async function one(root, id) {
     });
     if (!d) {
       entry = undefined;
-      return fill(root, h("a", { class: "back", href: from }, "动态"), empty("没有这次运行", h("p", {}, "可能历史已经删除。")));
+      return fill(root, back(), empty("没有这次运行", h("p", {}, "可能历史已经删除。")));
     }
     renew(d.entry);
     fill(body, runDetail(d, renew, body, 1, "h2"));
-    fill(root, h("a", { class: "back", href: from }, "动态"), top, body);
+    fill(root, back(), top, body);
   }
   function renew(e) {
     entry = e;
@@ -165,7 +168,7 @@ async function one(root, id) {
 const place = (e) => e.device && ["，", onDevice(e.device), "操作的"];
 /** 应用的图标；只在画的时候查。 */
 const looks = new Map();
-const dayOf = (ms) => {
+export const dayOf = (ms) => {
   const day = (t) => new Date(t).toDateString();
   const d = new Date(ms);
   if (day(ms) === day(Date.now())) return "今天";
@@ -366,12 +369,15 @@ function operation(o, e, undo, erase, only) {
     changes(r),
     typeof r.diff === "string" && r.diff && part("改动内容", block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k] && part(name, block(r[k], { max: 200 }))),
-    r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    r.truncated === true && o.capability !== "mail.read" && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    o.capability === "mail.list" && r.mails?.length > 0 && h("details", {}, h("summary", {}, `列出的 ${r.mails.length} 封`),
+      ul(r.mails.map((m) => [u(sender(m.from)), "：", u(m.subject || "（没有主题）")]), "plain dots")),
     o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“我的 → 记录”里选的保留时间清理：", parts(o.purged), "。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     h("dl", { class: "facts" }, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
       ["fs.read", "fs.read_raw", "fs.read_image"].includes(o.capability) && read(r),
+      o.capability.startsWith("mail.") && mailed(r),
       why, o.reason && fact("它说的原因", u(o.reason))),
     h("div", { class: "buttons" },
       o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }), { class: "link" }, "正在撤销…"),
@@ -400,13 +406,19 @@ function submitted(o) {
 }
 
 const PARTS = {
-  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",
+  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容", "reply.mails": "列出的邮件",
   "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
 /** 读到的文件：内容不记，只有大小和校验和，文本还有编码，图片还有宽高。 */
 const read = (r) => [r.original_width && fact("图片", `${r.original_width}×${r.original_height}，应用看到的是 ${r.width}×${r.height}`), r.not_drawn && fact("没画全", u(r.not_drawn)), r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
+
+const sender = (p) => (p.name ? `${p.name}（${p.address}）` : p.address || "（没有写是谁）");
+/** 读到的邮件：谁来的、主题、附件的名字；正文和附件的内容不记，只有校验和。 */
+const mailed = (r) => [r.from && fact("发件人", u(sender(r.from))), typeof r.subject === "string" && fact("主题", u(r.subject || "（没有主题）")),
+  typeof r.name === "string" && fact("附件", u(r.name || "（没有名字）")), (r.text ?? r.data) && fact("内容", u(r.text ?? r.data)),
+  r.hidden > 0 && fact("没有给它看的", `${r.hidden} 封，像验证码、重置密码或登录提醒`)];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {
@@ -426,8 +438,8 @@ function question(o) {
       ? [text("发给模型的要求", o.args?.instructions), text("发给模型的内容", o.args?.content),
         Array.isArray(o.args?.messages) && part(`发给模型的对话：${o.args.messages.length} 条，全部由应用给出`,
           o.args.messages.map((m) => [h("p", { class: "hint" }, m.role === "user" ? "用户说" : "模型说"), block(String(m.text), { max: 20 })]))]
-      : o.input_recorded === false && h("p", { class: "hint" }, "没有记录发给模型的内容。", !o.uninstalled && ["要看的话，在",
-        h("a", { href: `#/app/${encodeURIComponent(o.app_id)}` }, "应用页"), "打开“记录发给模型的完整内容”，之后的就会记。"]),
+      : o.input_recorded === false && (o.records_input === undefined ? h("p", { class: "hint" }, "没有记录发给模型的内容。")
+        : unrecorded(o.app_id, ["“", u(looks.get(o.app_id)?.name ?? o.app_id, "name"), "”"], o.records_input)),
     images.length > 0 && part(`发给模型的图片：${images.length} 张`,
       h("p", { class: "hint" }, "历史里不存图片，只记大小和校验和，看得出是不是同一张。"), ul(images.map((x) => u(String(x))), "plain")),
     h("dl", { class: "facts" }, used(o))];

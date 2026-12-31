@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     On,
     helping::{Offer, TRY},
+    known_links,
 };
 use crate::{
     core::Core,
@@ -23,6 +24,7 @@ use crate::{
         pair::{Card, rights},
         secure::Secure,
     },
+    ports::{serve::serve, wire},
 };
 
 const PATH: &str = "/hello";
@@ -65,10 +67,15 @@ impl Answers for Front {
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
             PATH | TRY => MOST,
+            wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
     }
     fn answer(&self, who: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
+        if path == wire::PATH {
+            let own = self.core.upgrade().and_then(|c| c.ports_given(who).ok());
+            return own.map_or_else(|| Answer::text(503, "正在退出"), Answer::bytes);
+        }
         if path == TRY {
             return match self.core.upgrade() {
                 Some(core) => core.try_helper(who, &body),
@@ -95,11 +102,14 @@ impl Answers for Front {
             core.guest_comes(s);
         }
     }
+    fn forward(&self, s: Secure, port: &str) {
+        serve(&self.core, s, port);
+    }
 }
 
 impl Core {
     /// 跟那台说的；不认得它就没有。
-    fn hello_to(&self, who: &DeviceKey) -> DbResult<Option<Vec<u8>>> {
+    pub(super) fn hello_to(&self, who: &DeviceKey) -> DbResult<Option<Vec<u8>>> {
         let Some(d) = self.device(who)? else {
             return Ok(None);
         };
@@ -109,25 +119,33 @@ impl Core {
             .on
             .as_ref()
             .map(|on| on.network.clone());
+        let at = network.and_then(|n| n.address().ok());
+        // 别人的设备不用这一台帮忙，不用告诉它局域网地址
+        let ips = at.as_ref().filter(|_| d.mine).map(|a| &a.ips[..]);
+        let helps = self.own_offer(ips.unwrap_or_default())?;
         let hello = Hello {
             who: self.own_card()?,
-            at: network.and_then(|n| n.address().ok()),
+            at,
             gives: d.rights,
-            helps: self.own_offer()?,
+            helps,
         };
         Ok(serde_json::to_vec(&hello).ok())
     }
 
     /// 那台说了一遍自己。看不懂就算了：两台的版本可以不同。
-    fn heard(&self, who: &DeviceKey, said: &[u8]) {
+    pub(super) fn heard(&self, who: &DeviceKey, said: &[u8]) {
         let Ok(mut h) = serde_json::from_slice::<Hello>(said) else {
             return;
         };
         if let Some(at) = &mut h.at {
             at.ips.truncate(IPS);
         }
-        // 一个地址都不知道的，不如原来记着的
-        let at = h.at.filter(|a| !a.ips.is_empty() || a.relay.is_some());
+        // 刚断过网的，一时只说得出回环，别的机器用不上：和一个地址都不知道的一样，不如原来记着的。
+        // 同一台机器上的两个本来就只有回环，照记
+        let far = |a: &Address| a.relay.is_some() || a.ips.iter().any(|i| !i.ip().is_loopback());
+        let known = self.store.tx(known_links).unwrap_or_default();
+        let was_far = known.get(&who.to_string()).is_some_and(|(a, _)| far(a));
+        let at = h.at.filter(|a| far(a) || !a.ips.is_empty() && !was_far);
         let noted = self
             .device_says(who, &h.who)
             .and_then(|()| self.note_link(who, at.as_ref(), Some(h.gives)))
@@ -176,7 +194,7 @@ impl Core {
         }
     }
 
-    pub(super) fn greet_soon(&self, who: &DeviceKey) {
+    pub(crate) fn greet_soon(&self, who: &DeviceKey) {
         self.greet(who, LOOKING);
     }
 

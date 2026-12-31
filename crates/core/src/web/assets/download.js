@@ -1,7 +1,8 @@
-// 下载新版本，用户在“关于”里点了才开始。电脑上交给系统的浏览器。
+// 下载新版本，用户在“关于”里点了才开始。电脑上交给系统的浏览器，安卓上见 `phone-update.js`。
 
 import { ApiError, onDesktop, onPhone, shell } from "/api.js";
 import { action, exact, h } from "/dom.js";
+import { onAndroid } from "/phone-update.js";
 
 /** 桌面版的外壳认得这两个（那边的 `pages.rs`），网址由外壳自己拼。 */
 const DESKTOP = "desktop://localhost/";
@@ -53,7 +54,7 @@ function onComputer(r) {
 export function get(r) {
   if (r.packages.length === 0) return h("div", { class: "buttons" }, toPage(r, true));
   if (r.packages.some((p) => KINDS[p.kind])) return onComputer(r);
-  if (r.packages.some((p) => p.kind === "apk")) return h("div", { class: "buttons" }, toPage(r, true));
+  if (r.packages.some((p) => p.kind === "apk")) return onAndroid(r, () => toPage(r));
   return [h("p", { class: "error-text" }, "这个包是临时签名的，要先卸载现在的才能装，数据会清空。所以不能在这里直接装。"),
     h("div", { class: "buttons" }, toPage(r, true))];
 }

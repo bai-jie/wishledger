@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     os::{fd::AsFd, unix::net::UnixStream},
     sync::mpsc,
     time::{Duration, Instant},
@@ -12,8 +12,8 @@ use std::{
 
 use super::{
     control::{FromNetwork, Known, NetworkSeed, Start, ToNetwork},
-    keeper::{Heard, Keep, Keeper, Kept, Role},
-    network::{Address, Helping, Incoming, Network, NetworkKey, Relay, Route},
+    keeper::{Heard, Keep, Keeper, Kept, Now, Role},
+    network::{Address, CertificateSum, Helping, Incoming, Network, NetworkKey, Relay, Route},
 };
 use crate::{helper::Helper, text::clip};
 
@@ -22,6 +22,8 @@ pub const HELPER: &str = Net::COMMAND;
 
 /// 除了连接本身的时限，再等它答复多久。
 const GRACE: Duration = Duration::from_secs(3);
+/// 要停了，等它把最后的送到，最多多久。比它自己的时限长一点。
+const LEAVING: Duration = Duration::from_secs(2);
 /// 接进来、还没有接好或上层还没有取走的，最多几条。
 const WAITING: usize = 32;
 
@@ -56,12 +58,12 @@ pub struct Process(Keeper<Net>);
 /// 每次启动都一样的。
 struct Net {
     key: NetworkSeed,
-    relays: Vec<Helping>,
     outside: Vec<SocketAddr>,
 }
 
 #[derive(Default)]
 struct State {
+    relays: Vec<Helping>,
     /// 准备好了才有
     address: Option<Address>,
     asked: HashMap<u64, Asked>,
@@ -70,6 +72,8 @@ struct State {
     /// 上次用的端口，重新启动时还用它
     port: u16,
     known: Known,
+    /// 说了要停，它做完了
+    left: bool,
 }
 
 /// 问了、还没有答复的。流的那一头等答复了才在这里关：Mac 上刚交出去就关，那边会拿到坏的。
@@ -93,7 +97,7 @@ impl Role for Net {
         ToNetwork::Start(Start {
             key: self.key,
             port: state.port,
-            relays: self.relays.clone(),
+            relays: state.relays.clone(),
             known: state.known.clone(),
             outside: self.outside.clone(),
         })
@@ -126,6 +130,11 @@ impl Role for Net {
             FromNetwork::Incoming { incoming, from } => {
                 drop(now);
                 take(kept, incoming, from);
+            }
+            FromNetwork::Left => {
+                state.left = true;
+                drop(now);
+                kept.notify();
             }
             FromNetwork::Broken(why) => return Heard::Broken(why),
         }
@@ -198,13 +207,10 @@ impl Process {
         let state = State {
             port,
             known,
+            relays,
             ..State::default()
         };
-        let net = Net {
-            key,
-            relays,
-            outside,
-        };
+        let net = Net { key, outside };
         Self(Keeper::start(keep, net, state))
     }
 
@@ -221,7 +227,7 @@ impl Network for Process {
         // 自己帮忙连接时，自己连的是本机的中转；别的设备要从外面连。还没有连上它也照样写：
         // 刚打开就显示的配对码里，没有它的话，只放行了 TCP 的配对不了
         let own = |h: &&Helping| h.relay.at.ip().is_loopback();
-        if let Some(own) = self.0.role.relays.iter().find(own)
+        if let Some(own) = self.0.now().state.relays.iter().find(own)
             && let Some(outside) = self.0.role.outside.first()
         {
             at.relay = Some(Relay {
@@ -280,6 +286,17 @@ impl Network for Process {
         route.ok()?
     }
 
+    fn leave(&self) {
+        // 没有在跑的、崩了的，没有要送的
+        if self.0.say(&[], |_| ToNetwork::Leave).is_ok() {
+            let until = Instant::now() + LEAVING;
+            let done = |now: &mut Now<State>| {
+                (now.state.left || now.state.address.is_none()).then_some(())
+            };
+            let _ = self.0.wait_for(Some(until), done);
+        }
+    }
+
     /// 进程一停，它手里的流都断。
     fn stop(&self) {
         self.0.stop();
@@ -298,5 +315,14 @@ impl Network for Process {
         self.0.now().state.known = known.clone();
         // 它没有在跑的话，下次启动时会给它
         let _ = self.0.say(&[], |_| ToNetwork::Known(known));
+    }
+
+    fn near(&self, certificate: CertificateSum, ips: Vec<IpAddr>) {
+        for h in &mut self.0.now().state.relays {
+            if h.relay.certificate == certificate {
+                h.near.clone_from(&ips);
+            }
+        }
+        let _ = (self.0).say(&[], |_| ToNetwork::Near { certificate, ips });
     }
 }

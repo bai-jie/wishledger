@@ -3,6 +3,9 @@
 //!
 //! 断开时分清两种：`NotDone`、`Refused` 是肯定没有做，`Unknown` 是全发出去了、没等到答复。后一种**绝不自动再发**，
 //! 调用的人也不能当成没有做：同一件事可能做两次。要重新连上，看过那边的情况再说。
+//!
+//! 答的一方要换网络时（reopen.rs），不答了的流都好好说完再关。问的一方没等到一个字就看到说完了，就是肯定没有做，
+//! 过一会儿自己再问。
 
 use std::{
     borrow::Cow,
@@ -16,7 +19,8 @@ use serde::{Deserialize, Serialize};
 use super::{
     lock,
     network::{Address, Network},
-    purpose::{Opening, Purpose, Refusal, Reply, read_head, write_head},
+    purpose::{Opening, Purpose, Refusal, Reply, read_head, read_head_or_end, write_head},
+    reopen::Guest,
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
     streams::{Streams, Way},
 };
@@ -44,6 +48,9 @@ const KEEP_ANSWERING: Duration = Duration::from_secs(20);
 const IDLE: usize = 8;
 /// 同时新开几条，别的等着。要比对方 `listen.rs` 的 `UNPROVEN` 少得多：超过了它直接断开，看起来像断线了。
 const OPENING: usize = 6;
+/// 那台说了要换网络，隔多久再去问；说了以后这么久以内，连不上也接着试。
+const AGAIN: Duration = Duration::from_millis(300);
+const RESTING: Duration = Duration::from_secs(10);
 
 /// 这么多内容最多收发多久：隔着网络，比本机宽得多，但每秒不到 50 KB 就算太慢。
 fn time_for(bytes: usize) -> Duration {
@@ -149,6 +156,8 @@ pub struct Peer {
     idle: Mutex<Vec<(Secure, Instant)>>,
     opening: Mutex<usize>,
     opened: Condvar,
+    /// 上次看到它要换网络是什么时候
+    resting: Mutex<Option<Instant>>,
 }
 
 /// 轮到新开一条；丢掉就让给下一个。
@@ -179,12 +188,43 @@ impl Peer {
             idle: Mutex::default(),
             opening: Mutex::default(),
             opened: Condvar::new(),
+            resting: Mutex::default(),
         }
     }
 
     /// 它换了地址。
     pub fn moved_to(&self, at: Address) {
         *lock(&self.at) = at;
+    }
+
+    /// 另开一条流，做一问一答以外的事。对方答应了才返回。
+    pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
+        use Unanswered::NotDone;
+        let (doors, since) = (&self.streams.doors, Instant::now());
+        // 换了网络就重新连，和 `once` 一样；但不算正在问，要换网络时不等它
+        let (mut s, turn) = loop {
+            let which = (doors.open()).ok_or_else(|| NotDone("网络一直没有重新打开".into()))?;
+            // 和一问一答的一起排：对方只看总数
+            let turn = self.turn(CONNECT).map_err(NotDone)?;
+            match self.open(CONNECT) {
+                Ok(s) if doors.is(which) => break (s, turn),
+                // 那台正在换网络，过一会儿就好
+                Err(_) if doors.is(which) && self.rests() && since.elapsed() < RESTING => {
+                    drop(turn);
+                    std::thread::sleep(AGAIN);
+                }
+                Err(why) if doors.is(which) => return Err(NotDone(why)),
+                _ => {}
+            }
+        };
+        s.until(Some(Instant::now() + HANDSHAKE));
+        let sent = write_head(&mut s.writing, &Opening { purpose });
+        drop(turn);
+        match read_head(&mut s.reading) {
+            Ok(Reply::Go) => Ok(s),
+            Ok(Reply::Refused(why)) => Err(Unanswered::Refused(why)),
+            Err(e) => Err(broken(&sent, e)),
+        }
     }
 
     pub fn ask(&self, path: &str, body: &[u8]) -> Result<Answer, Unanswered> {
@@ -198,16 +238,59 @@ impl Peer {
         body: &[u8],
         connect: Duration,
     ) -> Result<Answer, Unanswered> {
-        use Unanswered::{NotDone, Unknown};
+        use Unanswered::NotDone;
         if path.len() > MAX_PATH || body.len() > LARGEST {
             return Err(NotDone("内容太大".into()));
         }
-        // 留着的已经断了就换一条：还什么都没有发，不算重发
-        let (mut s, turn) = match self.kept() {
-            Some(s) => (s, None),
-            None => {
-                let turn = self.turn(connect).map_err(NotDone)?;
-                (self.open(connect).map_err(NotDone)?, Some(turn))
+        let since = Instant::now();
+        loop {
+            // 走到再来一遍的，都是肯定没有做
+            let why = match self.once(path, body, connect) {
+                Ok(Some(a)) => return Ok(a),
+                Ok(None) => "那台设备正在重新打开网络".into(),
+                Err(NotDone(why)) if self.rests() => why,
+                Err(e) => return Err(e),
+            };
+            if since.elapsed() + AGAIN >= connect.min(RESTING) {
+                return Err(NotDone(why));
+            }
+            std::thread::sleep(AGAIN);
+        }
+    }
+
+    /// 它刚说过要换网络。
+    fn rests(&self) -> bool {
+        lock(&self.resting).is_some_and(|t| t.elapsed() < RESTING)
+    }
+
+    /// 问一遍。空的是肯定没有做，而且该再问：那台要换网络了，或这一台刚换了。
+    fn once(
+        &self,
+        path: &str,
+        body: &[u8],
+        connect: Duration,
+    ) -> Result<Option<Answer>, Unanswered> {
+        use Unanswered::{NotDone, Unknown};
+        let doors = &self.streams.doors;
+        // 换了网络的话，连到一半的、刚连好的都不能用了，换好了再连。换得再勤也不会一直这样
+        let (mut s, turn, _busy) = loop {
+            let which = (doors.open()).ok_or_else(|| NotDone("网络一直没有重新打开".into()))?;
+            // 留着的已经断了就换一条：还什么都没有发，不算重发
+            let (s, turn) = match self.kept() {
+                Some(s) => (Ok(s), None),
+                None => {
+                    let turn = self.turn(connect).map_err(NotDone)?;
+                    (self.open(connect), Some(turn))
+                }
+            };
+            match s {
+                Ok(s) => {
+                    if let Some(busy) = doors.ask(which) {
+                        break (s, turn, busy);
+                    }
+                }
+                Err(why) if doors.is(which) => return Err(NotDone(why)),
+                Err(_) => {}
             }
         };
         let new = turn.is_some();
@@ -232,13 +315,17 @@ impl Peer {
             Err(_) => Instant::now() + Duration::from_secs(2),
         }));
         if new {
-            match read_head(&mut s.reading) {
-                Ok(Reply::Go) => {}
-                Ok(Reply::Refused(why)) => return Err(Unanswered::Refused(why)),
+            match read_head_or_end(&mut s.reading) {
+                Ok(Some(Reply::Go)) => {}
+                Ok(Some(Reply::Refused(why))) => return Err(Unanswered::Refused(why)),
+                Ok(None) => return Ok(self.declined()),
                 Err(e) => return Err(broken(&sent, e)),
             }
         }
-        let head: Head = read_head(&mut s.reading).map_err(|e| broken(&sent, e))?;
+        let head = read_head_or_end(&mut s.reading).map_err(|e| broken(&sent, e))?;
+        let Some(head): Option<Head> = head else {
+            return Ok(self.declined());
+        };
         if head.length > LARGEST {
             return Err(Unknown("答复太大".into()));
         }
@@ -247,11 +334,22 @@ impl Peer {
         if sent.is_ok() {
             self.keep(s);
         }
-        Ok(Answer {
+        Ok(Some(Answer {
             status: head.status,
             kind: head.kind.into(),
             body,
-        })
+        }))
+    }
+
+    /// 它没有答就好好说完了。
+    fn declined<T>(&self) -> Option<T> {
+        *lock(&self.resting) = Some(Instant::now());
+        None
+    }
+
+    /// 要换网络了，留着的流都不要。
+    pub(super) fn forget_streams(&self) {
+        lock(&self.idle).clear();
     }
 
     /// 等轮到新开一条，最多等 `within`。
@@ -289,12 +387,28 @@ impl Peer {
     pub fn lost(&self) -> bool {
         let mut idle = lock(&self.idle);
         idle.retain(|(_, since)| since.elapsed() < KEEP);
-        !idle.is_empty() && !idle.iter().any(|(s, _)| s.quiet())
+        if idle.is_empty() || idle.iter().any(|(s, _)| s.quiet()) {
+            return false;
+        }
+        // 说完了才关的，是它要换网络，马上就回来
+        let rests = idle.iter_mut().any(|(s, _)| s.ended());
+        idle.clear();
+        drop(idle);
+        if rests {
+            self.declined::<()>();
+        }
+        !rests
     }
 
     fn kept(&self) -> Option<Secure> {
         let mut idle = lock(&self.idle);
-        idle.retain(|(s, since)| since.elapsed() < KEEP && s.quiet());
+        idle.retain_mut(|(s, since)| {
+            let quiet = s.quiet();
+            if !quiet && s.ended() {
+                self.declined::<()>();
+            }
+            quiet && since.elapsed() < KEEP
+        });
         idle.pop().map(|(s, _)| s)
     }
 
@@ -343,14 +457,25 @@ pub trait Answers: Send + Sync {
     }
     /// 有人来配对，从头谈到完；`pairs` 为真时才会有。
     fn pair(&self, _: Secure) {}
+    /// 认得的一台要转发单子上的一条，从头到完。能不能用由这里查。
+    fn forward(&self, _: Secure, _port: &str) {}
 }
 
 /// 在一条流上一直答，直到对方不问了、断了，或说的看不懂。
-pub(super) fn answer_all(mut s: Secure, answers: &dyn Answers) -> io::Result<()> {
+pub(super) fn answer_all(mut s: Secure, answers: &dyn Answers, guest: &Guest) -> io::Result<()> {
     let who = s.peer;
     loop {
         s.until(Some(Instant::now() + KEEP_ANSWERING));
-        let q: Question = read_head(&mut s.reading)?;
+        let Some(id) = guest.waits(s.cut()) else {
+            return s.writing.finish();
+        };
+        let q = read_head::<Question>(&mut s.reading);
+        // 要换网络了：听到了也不做，好好说完，它就知道没有做
+        let Some(_busy) = guest.begins(id) else {
+            s.until(Some(Instant::now() + HANDSHAKE));
+            return s.writing.finish();
+        };
+        let q = q?;
         let most = answers.accepts(&who, &q.path).min(LARGEST);
         s.until(Some(Instant::now() + time_for(q.length.min(LARGEST))));
         let a = if q.path.len() > MAX_PATH || q.length > most {

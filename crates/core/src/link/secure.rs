@@ -393,6 +393,12 @@ impl Secure {
         self.reading.left.is_empty() && matches!(poll(&mut fds, Some(&now)), Ok(0))
     }
 
+    /// 对方好好说完了，没有别的话。只在不 `quiet` 时问，很快就知道。
+    pub(super) fn ended(&mut self) -> bool {
+        self.reading.until = Some(Instant::now() + Duration::from_millis(100));
+        matches!(self.reading.read(&mut [0]), Ok(0))
+    }
+
     /// 从别处断开它用的。
     pub(crate) fn cut(&self) -> Cut {
         Cut(Arc::downgrade(&self.reading.shared))
@@ -412,6 +418,13 @@ impl Cut {
     pub fn cut(&self) {
         if let Some(s) = self.0.upgrade() {
             let _ = s.socket.shutdown(Shutdown::Both);
+        }
+    }
+
+    /// 不再听了：正等着它说话的醒来，还能好好说完。
+    pub fn hush(&self) {
+        if let Some(s) = self.0.upgrade() {
+            let _ = s.socket.shutdown(Shutdown::Read);
         }
     }
 }

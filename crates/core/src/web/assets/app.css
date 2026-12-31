@@ -216,8 +216,9 @@ textarea { resize: vertical; max-width: none; }
 input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .secret { display: grid; gap: var(--s2); }
 .folder { display: flex; gap: var(--s2); align-items: center; }
-.folder input { flex: 1; min-width: 0; }
+.folder > :is(input, select, span) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .folder button { flex: none; }
+.secret > .folder { max-width: 560px; }
 .folders { list-style: none; margin: 0; padding: var(--s1) 0; max-height: min(320px, 45vh); overflow: auto; background: var(--sunken); border-radius: var(--radius-s); }
 .folders li { padding: var(--s1) var(--s3); overflow-wrap: anywhere; }
 .folders button { text-align: left; }
@@ -518,6 +519,7 @@ a.entry-head { color: inherit; text-decoration: none; }
 .auto { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s1) var(--s4); padding: var(--s3) 0; align-items: start; }
 .auto .status { white-space: normal; }
 .auto > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s1); min-width: 0; overflow-wrap: anywhere; }
+.through { grid-column: 1 / -1; padding: var(--s2) var(--s3); background: var(--sunken); border-radius: var(--radius-s); }
 .permission > .tag { justify-self: end; }
 .permission select.ask { border-color: var(--warn); color: var(--warn); }
 .permission select.deny { border-color: var(--bad); color: var(--bad); }
@@ -768,3 +770,11 @@ dialog .buttons { justify-content: flex-end; }
 [data-phone] [data-press="bare"] { border-radius: var(--radius-s); background-image: var(--pressed); }
 /* 一个词，或本来就没有底的 */
 [data-phone] :is([data-press="word"], :is(.link, .back, .menu > summary:not(.round))[data-press]) { background-image: none; opacity: .5; }
+
+/* 正在复制、算校验和的文件（files.js） */
+.filings { display: grid; gap: var(--s3); margin: var(--s4) 0; }
+.filings[hidden] { display: none; }
+.filing { display: grid; grid-template-columns: 1fr auto; gap: var(--s2) var(--s4); align-items: center; padding: var(--s4); border-radius: var(--radius-m); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); --hue: var(--accent); }
+.filing > * { grid-column: 1; min-width: 0; margin: 0; }
+.filing > .action { grid-area: 1 / 2 / span 3 / 3; }
+.filing-name { overflow-wrap: anywhere; }

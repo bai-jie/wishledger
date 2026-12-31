@@ -1,0 +1,35 @@
+{
+  "id": "to-discord",
+  "version": 1,
+  "name": "发到 Discord",
+  "description": "别的应用要发消息时，由它发到你选的 Discord 频道",
+  "icon": "chat",
+  "color": "indigo",
+  "settings": {
+    "webhook": {
+      "title": "频道的 webhook 网址",
+      "description": "在 Discord 里点开“编辑频道”，到“整合”里新建一个 Webhook，复制它的网址，粘贴到这里。要有管理这个频道的权限",
+      "type": "secret",
+      "required": true,
+      "send_to": "discord.com",
+      "send_as": { "url": { "wait": "true" } }
+    }
+  },
+  "ui": { "actor": "main" },
+  "permissions": { "net.send": [{ "setting": "webhook" }] },
+  "limits": {
+    "net.send:@webhook": {
+      "ways": [
+        {
+          "title": "往频道里发一条文字",
+          "method": "POST",
+          "json": {
+            "content": { "any": "text", "title": "消息", "max": 2000 },
+            "allowed_mentions": { "parse": [] }
+          }
+        }
+      ]
+    }
+  },
+  "provides": { "message.send@1": { "actor": "main" } }
+}

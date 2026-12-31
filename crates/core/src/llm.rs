@@ -6,7 +6,7 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use schemars::JsonSchema;
@@ -18,6 +18,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text},
     core::Core,
     model_call::Question,
+    model_usage::{ByCommand, Source},
     models::{APPROVAL, Model},
     process,
     text::clip,
@@ -237,8 +238,7 @@ pub fn unwrap(text: &str) -> Reply {
     r
 }
 
-fn parse(text: &str) -> Result<Output, String> {
-    let r = unwrap(text);
+fn parse(r: Reply) -> Result<Output, String> {
     let mut o: Output = serde_json::from_value(r.output?).map_err(|_| BAD.to_string())?;
     if o.answer == Answer::NoAnswer {
         return Err(BAD.into());
@@ -313,7 +313,7 @@ pub fn nonce() -> Result<String, String> {
     Ok(crate::builtin::changes::hex(&b))
 }
 
-/// 执行外部命令，返回退出码、标准输出、标准错误。
+/// 执行外部命令，返回退出码、标准输出、标准错误。用完要 `note_command`。
 pub fn call(
     config: &LlmConfig,
     place: &Place,
@@ -330,28 +330,46 @@ pub fn call(
         .env("PATH", path)
         // 空目录：不让它读到任何项目的内容
         .current_dir(place.dir);
-    crate::core_dump::as_user(&mut c);
+    crate::open_files::as_user(&mut c);
     process::run(&mut c, prompt, timeout, max_output, cancelled)
 }
 
-pub fn ask(
+pub(crate) fn ask(
     config: &LlmConfig,
     place: &Place,
     timeout: Duration,
     q: &DecideRequest,
     note: &str,
     cancelled: &dyn Fn() -> Option<String>,
-) -> Asked {
+) -> (Asked, Option<ByCommand>) {
+    let mut used = ByCommand {
+        model: None,
+        cost_usd: None,
+        max_usd: config.max_usd(),
+        failed: true,
+        stopped: false,
+        began: Instant::now(),
+    };
+    let mut started = false;
     let r = (|| -> Result<Output, String> {
         let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给模型")?;
-        let (code, out, err) = call(config, place, timeout, prompt, 1 << 20, cancelled)?;
-        parse(&out).map_err(|e| match code {
+        let done = call(config, place, timeout, prompt, 1 << 20, cancelled);
+        started = done.as_ref().map_or_else(|e| e.started, |_| true);
+        used.stopped = done.is_err() && cancelled().is_some();
+        let (code, out, err) = done?;
+        let said = unwrap(&out);
+        used.cost_usd = said.cost_usd;
+        used.model = said.model.clone();
+        let o = parse(said).map_err(|e| match code {
             Some(0) => e,
             _ if e.starts_with("出错") => e,
             _ => format!("命令失败：{}", err.lines().next().unwrap_or_default()),
-        })
+        })?;
+        used.failed = false;
+        used.model = o.model.as_deref().map(|m| clip(m, 200));
+        Ok(o)
     })();
-    asked(r)
+    (asked(r), started.then_some(used))
 }
 
 /// 用模型配置询问；提示词和外部命令的相同。
@@ -366,6 +384,7 @@ pub fn ask_model(
         let prompt = prompt(q, note, &nonce()?).ok_or("内容太长，没有交给模型")?;
         let question = Question {
             what: APPROVAL,
+            source: Some(Source::Approval(q.request_id)),
             instructions: SYSTEM,
             content: Some(&prompt),
             images: &[],

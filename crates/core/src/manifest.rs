@@ -12,11 +12,13 @@ use serde_json::Value;
 use crate::{
     bounds::check_value,
     builtin::fs::moved_to,
-    capability::{self, FS_ADDED, ScopeKind},
+    capability::{self, FS_ADDED, MAIL_LIST, MAIL_RECEIVED, ScopeKind},
     contract_file::{self, Catalog, ContractFile, NAME_RULE, is_versioned},
     limits::{self, LimitSpec, LimitsNow},
+    mail::Place,
     optional::{self, Group, OptionalSpec},
     picking::WHAT,
+    ports,
     secrets::{self, SendAs},
     text::is_deceptive,
     types::Reply,
@@ -183,6 +185,10 @@ pub enum SettingKind {
     Secret,
     /// 开关：开着是 "on"，关着是空的
     Switch,
+    /// 别的设备给这台用的一个端口，由用户选；值交给 port.open，不要显示
+    Port,
+    /// 用户加好的一个邮箱里的一个文件夹，如收件箱；必须是 required，只用在 mail.* 的权限和 mail.received 里
+    Mailbox,
 }
 
 /// 开关开着时的值。
@@ -203,7 +209,10 @@ pub struct Trigger {
     /// 只用于 fs.added：看哪个文件夹（不含子文件夹），如 {"setting": "folder"}；要和 fs.list 权限里的一项相同
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<ScopeItem>,
-    /// 只用于 timer、fs.added：一个 "type": "switch" 的设置，开着才定时或因新文件运行；不写就是一直开着
+    /// 只用于 mail.received：看哪个邮箱的哪个文件夹，如 {"setting": "inbox"}；要和 mail.list 权限里的一项相同
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox: Option<ScopeItem>,
+    /// 只用于 timer、fs.added、mail.received：一个 "type": "switch" 的设置，开着才定时、因新文件或新邮件运行；不写就是一直开着
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub only_if: Option<String>,
     pub actor: String,
@@ -217,13 +226,28 @@ impl Trigger {
 
     /// 因新文件运行的：现在看哪个文件夹（设置里写的样子）。用户关着、还没填的返回 None。
     pub fn watches(&self, settings: &BTreeMap<String, String>) -> Option<String> {
-        let get = |k: &String| settings.get(k).filter(|v| !v.is_empty());
-        if self.event != FS_ADDED || !self.is_on(settings) {
+        self.place(FS_ADDED, &self.folder, settings)
+    }
+
+    /// 因新邮件运行的：现在看哪个邮箱的哪个文件夹。用户关着、还没选的返回 None。
+    pub fn watches_mail(&self, settings: &BTreeMap<String, String>) -> Option<String> {
+        self.place(MAIL_RECEIVED, &self.mailbox, settings)
+    }
+
+    fn place(
+        &self,
+        event: &str,
+        at: &Option<ScopeItem>,
+        settings: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        if self.event != event || !self.is_on(settings) {
             return None;
         }
-        match self.folder.as_ref()? {
+        match at.as_ref()? {
             ScopeItem::Literal(f) => Some(f.clone()),
-            ScopeItem::Setting { setting } => get(setting).cloned(),
+            ScopeItem::Setting { setting } => {
+                settings.get(setting).filter(|v| !v.is_empty()).cloned()
+            }
             ScopeItem::Picked { .. } => None,
         }
     }
@@ -376,6 +400,10 @@ pub struct Example {
     /// 一开始保存着的数据，键 → 值；不写就是什么都没有保存
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub data: BTreeMap<String, Value>,
+    /// 用了 `port` 权限的：别的设备和它们给的端口，`port.list` 照它回答，格式一样，可以只写 name 和 ports 里的
+    /// port、name、kind、number。打开、关掉也自动模拟，地址是 127.0.0.1 加上（10000 + number）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Value>,
     /// 在界面上做的事
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<ExampleStep>,
@@ -701,10 +729,14 @@ pub enum Scope {
     Folders(Vec<String>),
     Domains(Vec<String>),
     Events(Vec<String>),
+    /// 哪台设备的哪个端口，写法见 `ports::refer`；`*` 是都可以
+    Ports(Vec<String>),
     /// 密钥库里的名字
     Secrets(Vec<String>),
     /// 能用哪几种读法读当场选的文件，见 `PICKED`
     Picked(Vec<String>),
+    /// 邮箱里的文件夹，写法见 `mail::Place`
+    Mailboxes(Vec<String>),
 }
 
 /// 使用密钥的权限。清单里不用写：有“密钥”类型的设置就是申请，用户选了哪条就是哪条。
@@ -864,6 +896,11 @@ impl Manifest {
             if let Some(d) = &s.default {
                 check_setting(key, s, d)?;
             }
+            if s.kind == SettingKind::Mailbox && (!s.required || s.default.is_some()) {
+                return Err(format!(
+                    "设置 {key} 是邮箱，要写 \"required\": true，不写 default：由用户选"
+                ));
+            }
             match (s.kind, &s.send_to, &s.send_as) {
                 (SettingKind::Secret, Some(to), Some(how)) => {
                     // net.get、net.send 只能访问默认端口的域名
@@ -889,6 +926,7 @@ impl Manifest {
             }
         }
         self.check_addresses()?;
+        self.check_ports()?;
         self.check_receives()?;
         if self.llm_uses.len() > 20 {
             return Err("llm_uses 超过 20 项".into());
@@ -907,8 +945,22 @@ impl Manifest {
         for t in &self.triggers {
             if t.event == FS_ADDED {
                 self.check_watch(t)?;
-            } else if t.folder.is_some() || t.only_if.is_some() && t.event != "timer" {
-                return Err(format!("{} 事件不能写 folder 和 only_if", t.event));
+            }
+            if t.event == MAIL_RECEIVED {
+                self.check_mail_watch(t)?;
+            }
+            for (there, what, of) in [
+                (t.folder.is_some(), "folder", &[FS_ADDED][..]),
+                (t.mailbox.is_some(), "mailbox", &[MAIL_RECEIVED]),
+                (
+                    t.only_if.is_some(),
+                    "only_if",
+                    &[FS_ADDED, MAIL_RECEIVED, "timer"],
+                ),
+            ] {
+                if there && !of.contains(&&*t.event) {
+                    return Err(format!("{} 事件不能写 {what}", t.event));
+                }
             }
             self.check_only_if(t)?;
             if t.event == "timer" {
@@ -972,13 +1024,16 @@ impl Manifest {
             if capability::chosen().any(|c| c == key) {
                 self.check_chosen(key, spec)?;
             }
+            if capability::permission_scope(key) == Some(ScopeKind::Mailboxes) {
+                self.check_mailbox(key, spec)?;
+            }
             match capability::permission_scope(key) {
                 Some(ScopeKind::Switch | ScopeKind::OwnData) => {
                     if !matches!(spec, PermissionSpec::Switch(_)) {
                         return Err(format!("权限 {key} 只能写 true 或 false"));
                     }
                 }
-                Some(_) => match spec {
+                Some(scope) => match spec {
                     PermissionSpec::Scope(items) if items.len() > 50 => {
                         return Err(format!("权限 {key} 的范围超过 50 项"));
                     }
@@ -989,6 +1044,14 @@ impl Manifest {
                                     if !self.settings.contains_key(setting) =>
                                 {
                                     return Err(format!("权限 {key} 引用了不存在的设置 {setting}"));
+                                }
+                                ScopeItem::Setting { setting }
+                                    if self.is_mailbox(setting)
+                                        && scope != ScopeKind::Mailboxes =>
+                                {
+                                    return Err(format!(
+                                        "设置 {setting} 是邮箱，只能用在 mail.* 的权限里"
+                                    ));
                                 }
                                 ScopeItem::Picked { .. }
                                     if capability::file_content(key).is_none() =>
@@ -1031,6 +1094,37 @@ impl Manifest {
         Ok(())
     }
 
+    /// 清单里写不出是哪台设备的哪个端口：只能是用户选的，或都可以。
+    fn check_ports(&self) -> Result<(), String> {
+        let is_port =
+            |k: &String| (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Port);
+        for (key, spec) in &self.permissions {
+            let PermissionSpec::Scope(items) = spec else {
+                continue;
+            };
+            for i in items {
+                let right = match i {
+                    ScopeItem::Setting { setting } => is_port(setting) == (key == capability::PORT),
+                    ScopeItem::Literal(l) => key != capability::PORT || l == ports::ANY,
+                    ScopeItem::Picked { .. } => true,
+                };
+                if !right {
+                    return Err(format!(
+                        "权限 {key} 的范围不对：连到别的设备的端口用权限 port，范围写 {{\"setting\": …}}，\
+                         引用一个 \"type\": \"port\" 的设置，或写 \"*\"，表示用户的设备给的都可以；\
+                         这种设置也只能用在 port"
+                    ));
+                }
+            }
+        }
+        let preset =
+            |(_, s): &(&String, &SettingSpec)| s.kind == SettingKind::Port && s.default.is_some();
+        match self.settings.iter().find(preset) {
+            Some((k, _)) => Err(format!("设置 {k} 是端口，由用户选，不能写默认值")),
+            None => Ok(()),
+        }
+    }
+
     /// 能收分享来的什么。
     fn check_receives(&self) -> Result<(), String> {
         let all = self.ui.as_ref().map_or(&[][..], |u| &u.receives);
@@ -1070,6 +1164,34 @@ impl Manifest {
         Ok(())
     }
 
+    fn is_mailbox(&self, setting: &str) -> bool {
+        (self.settings.get(setting)).is_some_and(|s| s.kind == SettingKind::Mailbox)
+    }
+
+    /// 知道来了哪些邮件，和列出这个文件夹看到的一样，所以要有 `mail.list` 的同一项权限。
+    fn check_mail_watch(&self, t: &Trigger) -> Result<(), String> {
+        let at = (t.mailbox.as_ref())
+            .ok_or("mail.received 要写 mailbox：看哪个邮箱，如 {\"setting\": \"inbox\"}")?;
+        let may = self.permissions.get(MAIL_LIST);
+        if !matches!(may, Some(PermissionSpec::Scope(items)) if items.contains(at)) {
+            return Err("mail.received 的 mailbox 要和 mail.list 权限里的一项相同".into());
+        }
+        Ok(())
+    }
+
+    /// 看哪个邮箱只能由用户选：引用必填、没有默认值的“邮箱”设置。
+    fn check_mailbox(&self, key: &str, spec: &PermissionSpec) -> Result<(), String> {
+        let chosen =
+            |i: &ScopeItem| matches!(i, ScopeItem::Setting { setting } if self.is_mailbox(setting));
+        match spec {
+            PermissionSpec::Scope(items) if !items.is_empty() && items.iter().all(chosen) => Ok(()),
+            _ => Err(format!(
+                "看哪个邮箱只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
+                 那个设置写 \"type\": \"mailbox\"、\"required\": true"
+            )),
+        }
+    }
+
     fn check_only_if(&self, t: &Trigger) -> Result<(), String> {
         let switch = |k: &String| {
             (self.settings.get(k)).is_some_and(|s| s.kind == SettingKind::Switch && !s.required)
@@ -1097,9 +1219,12 @@ impl Manifest {
             _ => Err(format!(
                 "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
                  那个设置写 \"type\": \"folder\"、\"required\": true，不写 default{}",
-                match capability::file_content(key) {
-                    Some(_) => "读",
-                    None => "写进",
+                match key {
+                    _ if capability::file_content(key).is_some() => "读",
+                    capability::COPY => "从哪个文件夹复制到",
+                    capability::TRASH => "清理",
+                    capability::CHECKSUM => "看",
+                    _ => "写进",
                 },
                 match capability::file_content(key) {
                     Some(_) => "；只读用户在界面里当场选的一个文件，写 [{\"picked\": \"file\"}]",
@@ -1166,6 +1291,10 @@ impl Manifest {
             if chosen.contains(&k.as_str()) && !before.contains(&k.as_str()) {
                 continue;
             }
+            // 原来是别的类型的，也可能是默认值
+            if self.is_mailbox(k) && !old.is_mailbox(k) {
+                continue;
+            }
             if let Some(s) = self.settings.get(k)
                 && check_setting(k, s, v).is_ok()
             {
@@ -1226,10 +1355,16 @@ impl Manifest {
                 }
                 v
             }
+            ScopeKind::Ports if value != ports::ANY && ports::read(&value).is_none() => {
+                return Err(format!("{key} 的范围 {value:?} 不是选好的端口"));
+            }
             ScopeKind::Folders if !valid_folder(&value) => {
                 return Err(format!(
                     "{key} 的范围 {value:?} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"
                 ));
+            }
+            ScopeKind::Mailboxes if Place::read(&value).is_none() => {
+                return Err(format!("{key} 的范围 {value:?} 不是选好的邮箱"));
             }
             ScopeKind::Events
                 if !value.starts_with(&format!("{}.", self.id)) || !is_dotted(&value) =>
@@ -1275,17 +1410,13 @@ impl Manifest {
                             continue;
                         }
                         let value = self.scope_value(key, i, settings).ok().flatten();
-                        let scope = value.clone().map(|v| match kind {
-                            Some(ScopeKind::Folders) => Scope::Folders(vec![v]),
-                            Some(ScopeKind::Domains) => Scope::Domains(vec![v]),
-                            _ => Scope::Events(vec![v]),
+                        let scope = value.clone().map(|v| scope_of(kind, vec![v]));
+                        let shown = value.map(|v| match kind {
+                            Some(ScopeKind::Ports) => ports::shown(&v).to_string(),
+                            Some(ScopeKind::Mailboxes) => Place::shown(&v),
+                            _ => secrets::site_shown(&v, None),
                         });
-                        add(
-                            key,
-                            Some(i.clone()),
-                            scope,
-                            value.map(|v| secrets::site_shown(&v, None)),
-                        );
+                        add(key, Some(i.clone()), scope, shown);
                     }
                 }
             }
@@ -1346,12 +1477,7 @@ impl Manifest {
                     list.push(value);
                 }
             }
-            let scope = match kind {
-                ScopeKind::Folders => Scope::Folders(list),
-                ScopeKind::Domains => Scope::Domains(list),
-                _ => Scope::Events(list),
-            };
-            out.insert(key.clone(), scope);
+            out.insert(key.clone(), scope_of(Some(kind), list));
         }
         if !picked.is_empty() {
             picked.dedup();
@@ -1377,6 +1503,16 @@ impl Manifest {
     }
 }
 
+fn scope_of(kind: Option<ScopeKind>, list: Vec<String>) -> Scope {
+    match kind {
+        Some(ScopeKind::Folders) => Scope::Folders(list),
+        Some(ScopeKind::Domains) => Scope::Domains(list),
+        Some(ScopeKind::Ports) => Scope::Ports(list),
+        Some(ScopeKind::Mailboxes) => Scope::Mailboxes(list),
+        _ => Scope::Events(list),
+    }
+}
+
 pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), String> {
     if value.len() > 4000 {
         return Err(format!("设置 {key} 太长"));
@@ -1389,6 +1525,12 @@ pub fn check_setting(key: &str, spec: &SettingSpec, value: &str) -> Result<(), S
         SettingKind::Switch if value == ON => Ok(()),
         SettingKind::Switch => Err(format!("设置 {key} 是开关，要写 {ON}，或留空表示关着")),
         SettingKind::Secret => secrets::check_id(value).map_err(|e| format!("设置 {key}：{e}")),
+        SettingKind::Port if ports::read(value).is_some() => Ok(()),
+        SettingKind::Port => Err(format!("设置 {key} 要从别的设备给的端口里选")),
+        SettingKind::Mailbox if Place::read(value).is_some() => Ok(()),
+        SettingKind::Mailbox => Err(format!(
+            "设置 {key} 要写加好的邮箱和里面的文件夹，如 me@example.com/INBOX"
+        )),
         SettingKind::Folder if valid_folder(value) => Ok(()),
         SettingKind::Folder => Err(format!(
             "设置 {key} 要写绝对路径或以 ~/ 开头，且不能含 ..、连续的 / 或控制字符"

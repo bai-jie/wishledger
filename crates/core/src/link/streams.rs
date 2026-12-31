@@ -11,11 +11,16 @@ use std::{
 
 use super::{
     lock,
+    reopen::Doors,
     secure::{Cut, DeviceKey, Secure},
 };
 
 #[derive(Default)]
-pub struct Streams(Mutex<Open>);
+pub struct Streams {
+    open: Mutex<Open>,
+    /// 要换网络时，在这里等正说着的说完
+    pub(super) doors: Arc<Doors>,
+}
 
 #[derive(Default)]
 struct Open {
@@ -46,7 +51,7 @@ pub(super) struct Listed {
 
 impl Drop for Listed {
     fn drop(&mut self) {
-        lock(&self.streams.0).all.remove(&self.id);
+        lock(&self.streams.open).all.remove(&self.id);
     }
 }
 
@@ -54,7 +59,7 @@ impl Streams {
     /// 记下一条已经核对过是谁的流。
     pub fn add(self: &Arc<Self>, s: &Secure, way: Way) {
         let id = {
-            let mut open = lock(&self.0);
+            let mut open = lock(&self.open);
             open.last += 1;
             let id = open.last;
             let (device, cut) = (s.peer, s.cut());
@@ -76,7 +81,7 @@ impl Streams {
     }
 
     fn cut_those(&self, those: impl Fn(&One) -> bool) {
-        let cuts: Vec<Cut> = lock(&self.0)
+        let cuts: Vec<Cut> = lock(&self.open)
             .all
             .values()
             .filter(|s| those(s))
@@ -86,8 +91,13 @@ impl Streams {
         cuts.iter().for_each(Cut::cut);
     }
 
+    /// 现在是第几个网络；正在换就没有。
+    pub(crate) fn network(&self) -> Option<u64> {
+        self.doors.now()
+    }
+
     #[cfg(test)]
     pub fn open(&self) -> usize {
-        lock(&self.0).all.len()
+        lock(&self.open).all.len()
     }
 }

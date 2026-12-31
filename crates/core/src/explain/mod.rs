@@ -22,6 +22,7 @@ use crate::{
     llm,
     manifest::{PICKED, Package, Permissions, SECRET, SettingKind},
     model_call::Question,
+    model_usage::Source,
     models::{Cost, DAY, EXPLAIN, Usage},
     text::clip,
 };
@@ -241,7 +242,9 @@ fn facts(p: &Package, permissions: &Permissions) -> Vec<PermissionFact> {
                     _ if k == SECRET => "使用密钥，但看不到密钥本身".into(),
                     [] => "请求其他应用实现的能力".into(),
                     _ if k == "state" => "读写本应用自己的数据".into(),
-                    [c, ..] => capability::file_content(k).unwrap_or(c.description).into(),
+                    [c, ..] => (capability::file_content(k).or(capability::mail_content(k)))
+                        .unwrap_or(c.description)
+                        .into(),
                 },
                 undo: match changes.as_slice() {
                     // 发给了它登记的网站，收不回来
@@ -536,6 +539,7 @@ impl Core {
         self.record_explanation(&x, "send", send)?;
         let q = Question {
             what: EXPLAIN,
+            source: Some(Source::Explanation(id)),
             instructions: prompt::SYSTEM,
             content: Some(&text),
             images: &[],

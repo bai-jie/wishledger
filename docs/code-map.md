@@ -6,18 +6,21 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
-- 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`，批准时逐项列出内容在 `send_items.rs`，清单写的“只能提交什么”在 `limits.rs`（格式、核对、给用户看的话，见 [grants.md](grants.md)），“只能读哪些地址”在 `limits/get.rs`（重定向的每一跳在 `builtin/net.rs` 核对），用户选的自动提交几次、多久、什么时候在 `sends.rs` 的 `Terms`。
+- 复制文件：`builtin/copy.rs`（写临时名字、撤销、崩溃后收拾），认磁盘、看剩多少在 `builtin/disk.rs`；移到回收站：`builtin/trash.rs`；校验和：`builtin/checksum.rs`；这台机器的状态：`builtin/sys.rs`。做到哪里、停止在 `progress.rs` 的 `FileWork`，网页在 `files.js`。
+- 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`，批准时逐项列出内容在 `send_items.rs`，清单写的“只能提交什么”在 `limits.rs`（格式、核对、给用户看的话，见 [grants.md](grants.md)），“只能读哪些地址”在 `limits/get.rs`（重定向的每一跳在 `builtin/net.rs` 核对），用户选的自动提交几次、多久、什么时候在 `sends.rs` 的 `Terms`。应别的应用的请求提交的：允许了谁在 `approver.rs` 的 `Requester`、`Rule::covers`，收回、改次数在 `switches.rs` 的 `set_through`，编号是谁给的在 `sends.rs` 的 `numbered_by`，卡上“交给它的”在 `handed.rs`。
 - 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`。
+- 读邮件、有新邮件时运行：`mail/`（`accounts.rs` 加邮箱、什么时候再试登录，`servers.rs` 各家的服务器，`conn.rs` 连接，`imap.rs` 协议，`letter.rs` 可信的一侧、`child.rs` 子进程里拆信，`private.rs` 认验证码那类，`watch.rs` 看新邮件），能力在 `builtin/mail.rs`，网页在 `mail.js`。假的邮箱：`mail/fake.rs`，界面测试用 `tests/ui/fake_mail.py`。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
 - 升级旧格式的数据：`migrate/`（怎么加一步写在 `mod.rs` 开头，升级前的备份在 `backup.rs`，核对在 `check.rs`），测试数据在 `tests/migrate/`。
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`。
 - 现成的应用：`bundled.rs`（分成哪几类、谁在前、装之前的介绍），小样由 `tests/sample_looks.rs` 照 `apps/<应用>/look.json` 画进 `sample-looks.json`，网页在 `samples.js`；首页搜索在 `home.js`。
 - 附带的应用有新版：`bundled_updates.rs`（怎么认、装哪一版），网页在 `samples.js` 的 `update`、`apps.js` 的 `newer`、首页的一行。
-- 关于、检查更新：`updates.rs`，网页在 `about.js`，下载在 `download.js`；安装包的文件名和网址只在 `version.rs` 里拼。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
+- 关于、检查更新：`updates.rs`，网页在 `about.js`，下载在 `download.js`，安卓上在 `phone-update.js` 和外壳的 `Update.kt`；安装包的文件名和网址只在 `version.rs` 里拼。第三方许可证的清单在安装包里，网页从 `/licenses.txt` 取，安卓由 `Page.kt` 给。
 - 卸载、清除应用保存的数据：`uninstall.rs`。
 - 系统时间不对时怎么办：`clock.rs`。
+- 能同时打开多少文件：`open_files.rs`。
 - 进度：`progress.rs`，只在内存里，网页在 `progress.js`。
 
 ## 权限、审批、约定、密钥
@@ -41,7 +44,7 @@
 
 ## 模型和许愿
 
-- 模型：`models.rs`（模型服务、模型配置、用途）、`model_call.rs`（发请求），`model_stream.rs`（边出边收），`model_hints.rs`（选模型时的提示），能力 `llm.ask` 在 `builtin/llm.rs`，试问在 `trial.rs`。
+- 模型：`models.rs`（模型服务、模型配置、用途）、`model_call.rs`（发请求），`model_stream.rs`（边出边收），`model_hints.rs`（选模型时的提示），能力 `llm.ask` 在 `builtin/llm.rs`，试问在 `trial.rs`。使用记录在 `model_usage.rs`（合计、每一次、是哪条记录问的），网页在 `costs.js`。
 - 许愿：`wish/mod.rs`，提示词在 `wish/prompt.rs`。
 - 让模型修：`failure.rs`（推测是不是代码的错）、`wish/fix.rs`（材料、核对、证明），网页在 `fix.js`。
 - 解释应用：`explain/`（提示词在 `explain/prompt.rs`）。
@@ -65,6 +68,7 @@
 
 - 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头，连着哪些设备在 `link/links.rs`；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
 - 配对、什么时候开着网络、这一台的名字和私钥：`linking/`；“我的设备”页是 `devices.js`，从照片里认配对码是 `picture/child.rs` 的 `read_codes`（网页经 `/api/scan` 交照片），命令行是 `crates/cli/src/devices.rs`；两个真的常驻进程配对的测试在 `crates/cli/tests/devices.rs`。
+- 端口转发：`ports/`（每个文件管什么写在 `ports/mod.rs` 开头，能不能连只在 `ports/list.rs` 的 `given` 和 `ports/place.rs` 里判断），应用的能力是 `builtin/port.rs`；网页是 `ports.js`，命令行是 `crates/cli/src/ports.rs`，附带的应用是 `apps/port-forward/`。做法见 [port-forwarding.md](port-forwarding.md)。
 - 网络进程、中转的进程：`crates/link/`，各文件管什么写在 `lib.rs` 开头。启动、看着、重启它们的是 `link/keeper.rs`。
 - 帮忙连接：开关、名单、流量在 `linking/helping.rs`，网页是 `helping.js`；中转的一侧是 `crates/link/src/server.rs`，挡住猛连的是 `gate.rs`。
 - 打开另一台的页面：`web/there.rs`（从那台取、转交、每台一扇门），门怎样把关在 `web/gate.rs`（自己的界面也用它），页面包在 `web/pack.rs`，管安全的头在 `web/http.rs` 的 `Policy`；外层的网页是 `there.js`、`there.css`，从它后退回来由 `return.js` 管。被打开的一侧在 `web/guest.rs`，页面收起做不了的在 `guest.js`。桌面版的放行规则在 `crates/desktop/src/pages.rs`。

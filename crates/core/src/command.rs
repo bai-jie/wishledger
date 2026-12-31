@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     agent::{AgentSpec, AgentStarted},
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
-    approver::{Choice, ListedRule, Rule, RuleSpec},
+    approver::{Choice, ListedRule, Requester, Rule, RuleSpec},
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
@@ -33,13 +33,16 @@ use crate::{
     linking::{DevicesInfo, HelpingNow, PairingNow},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
+    mail::accounts::{MailAccounts, MailInfo, MailSettings},
     manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
+    model_usage::{CallCursor, ModelCalls, ModelUsage},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
     optional::OptionalAnswer,
     picking::PickedFile,
-    progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
+    ports::{PortSpec, PortsInfo},
+    progress::{ChatProgress, ExplainProgress, FileProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -109,6 +112,17 @@ pub enum Command {
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
+    },
+    /// 你在批准时选过：别的应用请求 `app` 时，以后都直接提交。改次数、期限，或收回（以后每次问）。马上生效。
+    /// 这里不能给，要在批准的时候看着内容给
+    SetThrough {
+        app: String,
+        of: PermissionItem,
+        /// 由谁请求出来的，照权限里列的写
+        by: Vec<Requester>,
+        /// 改成怎样，没写的几样照旧；不写就是收回
+        #[serde(default)]
+        to: Option<Always>,
     },
     /// 一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。
     /// 这里不能给，要在用到时看着内容给
@@ -396,8 +410,45 @@ pub enum Command {
         #[serde(default)]
         leave_locked: bool,
     },
+    /// 用户加的邮箱，不含授权码
+    MailAccounts {},
+    /// 加一个邮箱，或改已有的。会真的登录一次，登录得了才存
+    SetMailAccount {
+        account: MailSettings,
+        /// 授权码；已有的邮箱不写就用原来的。记账时去掉
+        #[serde(default)]
+        code: Option<SecretValue>,
+    },
+    /// 用存着的授权码再登录一次；以前登录不了的，登录得了就接着用
+    TryMailAccount {
+        address: String,
+    },
+    /// 这个邮箱里有哪些文件夹，要登录一次
+    MailFolders {
+        address: String,
+    },
+    /// 不再用这个邮箱，授权码一起删掉；邮箱里的邮件不受影响
+    RemoveMailAccount {
+        address: String,
+    },
+    /// 让不让一个应用看像验证码、重置密码的邮件。默认不让，马上生效
+    SetMailSensitive {
+        app: String,
+        on: bool,
+    },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
+    /// 最近几天谁用了模型、花了多少
+    ModelUsage {
+        days: u32,
+    },
+    /// 最近几天每一次问模型，新的在前，一次取一段；没有内容
+    ModelCalls {
+        days: u32,
+        /// 从上一段的 `next` 往更早取
+        #[serde(default)]
+        before: Option<CallCursor>,
+    },
     /// 新建模型服务（不写 `id`），或修改已有的
     SetModelService {
         #[serde(default)]
@@ -632,6 +683,15 @@ pub enum Command {
         app: String,
         request: i64,
     },
+    /// 正在复制、算校验和的运行做到哪里了。`app`：只看这个应用的
+    FileProgress {
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// 停止一次运行里的复制：做到一半的那个不留下，后面的不再做，已经做完的不动
+    StopFiles {
+        run: i64,
+    },
     /// 一次提问正在进行的试问
     TrialProgress {
         request: i64,
@@ -837,6 +897,35 @@ pub enum Command {
     RemoveDevice {
         device: DeviceKey,
     },
+    /// 端口转发：别的设备能连到这一台的哪里，这一台能连到别的设备的哪里，见 ports/
+    Ports {},
+    /// 让几台设备能连到一个地址的一个端口
+    AddPort {
+        port: PortSpec,
+    },
+    /// 改一条；不再许的，正连着的马上断开
+    ChangePort {
+        id: String,
+        port: PortSpec,
+    },
+    RemovePort {
+        id: String,
+    },
+    /// 一条不再给一台设备用，它正连着的马上断开
+    RevokePort {
+        id: String,
+        device: DeviceKey,
+    },
+    /// 在这一台上打开别的设备给的一条，之后连这一台的那个端口就是连它
+    OpenPort {
+        device: DeviceKey,
+        id: String,
+    },
+    /// 关掉，正开着的连接也断开
+    ClosePort {
+        device: DeviceKey,
+        id: String,
+    },
     /// 应用作者和 AI 用的类型声明
     Types {},
 }
@@ -858,6 +947,7 @@ impl Command {
                 | UpdateBundled { .. }
                 | MuteBundled { .. }
                 | SetPermission { .. }
+                | SetThrough { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
@@ -882,7 +972,12 @@ impl Command {
                 | AskInstead { .. }
                 | EndWholeRun { .. }
                 | StopChat { .. }
+                | StopFiles { .. }
                 | SetSecret { .. }
+                | SetMailAccount { .. }
+                | TryMailAccount { .. }
+                | RemoveMailAccount { .. }
+                | SetMailSensitive { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
                 | SetModelPrice { .. }
@@ -927,6 +1022,12 @@ impl Command {
                 | SetIdentity { .. }
                 | JoinDevice { .. }
                 | AcceptPairing { .. }
+                | AddPort { .. }
+                | ChangePort { .. }
+                | RemovePort { .. }
+                | RevokePort { .. }
+                | OpenPort { .. }
+                | ClosePort { .. }
                 | HelpOthers { .. }
                 | StopHelping {}
         )
@@ -1243,6 +1344,8 @@ pub enum Response {
     Approvals(Vec<PendingApproval>),
     Unanswered(Vec<Unanswered>),
     Models(ModelsInfo),
+    ModelUsage(ModelUsage),
+    ModelCalls(ModelCalls),
     ModelService(ServiceInfo),
     ModelConfig {
         id: String,
@@ -1259,12 +1362,16 @@ pub enum Response {
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     SecretStore(SecretStore),
+    MailAccounts(MailAccounts),
+    MailAccount(MailInfo),
+    MailFolders(Vec<String>),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
     ChatProgress(Option<Box<ChatProgress>>),
+    FileProgress(Vec<FileProgress>),
     TrialProgress(Vec<TrialProgress>),
     FixCheck(Box<FixCheck>),
     VersionChanges {
@@ -1315,6 +1422,7 @@ pub enum Response {
     LookNow(Box<LookNow>),
     Devices(Box<DevicesInfo>),
     Pairing(Box<PairingNow>),
+    Ports(Box<PortsInfo>),
     Helping(Box<HelpingNow>),
     Types {
         typescript: String,

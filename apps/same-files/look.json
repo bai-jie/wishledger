@@ -1,0 +1,80 @@
+{
+  "now": "2026-01-15T14:05:00+08:00",
+  "settings": {
+    "folder": "~/照片"
+  },
+  "data": {
+    "found": {
+      "folder": "~/照片",
+      "at": "2026-01-15 14:02",
+      "seen": 8412,
+      "hidden": 2,
+      "unread": 0,
+      "below": null,
+      "folders_left": false,
+      "freed": 0,
+      "groups": [
+        {
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "size": 734003200,
+          "files": [
+            {
+              "path": "2025/婚礼.mp4",
+              "ms": 1746151200000
+            },
+            {
+              "path": "手机备份/婚礼.mp4",
+              "ms": 1749603600000
+            }
+          ]
+        },
+        {
+          "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "size": 48234496,
+          "files": [
+            {
+              "path": "2025/海边日落.mov",
+              "ms": 1755688320000
+            },
+            {
+              "path": "2025/海边日落 (1).mov",
+              "ms": 1755688320000
+            },
+            {
+              "path": "朋友圈/VID_0820.mov",
+              "ms": 1755734400000
+            }
+          ]
+        },
+        {
+          "sha": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+          "size": 6815744,
+          "files": [
+            {
+              "path": "2024/全家福.jpg",
+              "ms": 1707537600000
+            },
+            {
+              "path": "桌面旧文件/全家福 副本.jpg",
+              "ms": 1735906500000
+            }
+          ]
+        },
+        {
+          "sha": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+          "size": 5242880,
+          "files": [
+            {
+              "path": "手机备份/IMG_2031.jpg",
+              "ms": 1759303800000
+            },
+            {
+              "path": "2025/国庆/IMG_2031.jpg",
+              "ms": 1759928400000
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

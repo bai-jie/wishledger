@@ -177,11 +177,11 @@ export function mini({ kind, values }) {
 const text = (s, style) => h("div", { class: `ui-text ${style ?? ""}`, role: style === "title" ? "heading" : undefined, "aria-level": style === "title" ? "3" : undefined },
   s.split("\n").map((l) => h("p", {}, l)));
 
-/** 要读的长文，可以复制。只复制这一段，和看到的一样；应用不知道，也不能读写剪贴板。 */
-const passage = (s) => {
-  const words = text(s, "article");
-  if ([...s].length < COPIED) return words;
-  return h("div", { class: "ui-passage" }, words, el("button", { type: "button", class: "ui-press", onclick: (e) => {
+/** 要读的长文，和要抄到别处的一小段，可以复制。只复制这一段，和看到的一样；应用不知道，也不能读写剪贴板。 */
+const passage = (s, style) => {
+  const words = text(s, style);
+  if (style === "article" && [...s].length < COPIED) return words;
+  return h("div", { class: `ui-passage ${style}` }, words, el("button", { type: "button", class: "ui-press", onclick: (e) => {
     const b = e.currentTarget;
     // 面板盖着页面底部的提示，所以写在按钮上
     copy(s.split("\n").map(escape).join("\n"), b.previousElementSibling, (t) => {
@@ -608,7 +608,7 @@ export function board({ act, enabled = () => !!act, busy = new Map(), picture, s
       case "grid": return v.children.length > 0 && v.children.every((c) => c.type === "image") ? album(v) : h("div", { class: v.children.every((c) => ["stat", "button", "popup", "text", "checkbox"].includes(c.type)) ? "ui-grid" : "ui-grid wide" }, each(v.children, at));
       case "card": return card(v, at);
       case "tabs": return pages(v, at);
-      case "text": return v.style === "article" ? passage(v.text) : text(v.text, v.style);
+      case "text": return ["article", "copy"].includes(v.style) ? passage(v.text, v.style) : text(v.text, v.style);
       case "stat": return stat(v);
       case "list": return items(v, at);
       case "notice": return h("div", { class: "ui-notice", role: "note" }, icon("help"), h("p", {}, v.label && h("strong", {}, u(v.label)), h("span", {}, v.text)));

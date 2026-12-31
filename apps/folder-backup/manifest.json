@@ -1,0 +1,25 @@
+{
+  "id": "folder-backup",
+  "version": 1,
+  "name": "备份文件夹",
+  "description": "每天把一个文件夹里新的和改过的文件复制到另一个地方，如 U 盘；改过的，以前的样子也留着",
+  "icon": "box",
+  "color": "teal",
+  "settings": {
+    "from": { "title": "备份哪个文件夹", "type": "folder", "required": true, "description": "里面的子文件夹也会备份" },
+    "to": { "title": "放到哪里", "type": "folder", "required": true, "description": "最好在另一个磁盘上。会在里面建一个同名的文件夹" }
+  },
+  "triggers": [
+    { "event": "timer", "daily": "12:30", "if_missed": "run_once", "actor": "main" },
+    { "event": "folder-backup.more", "actor": "main" }
+  ],
+  "ui": { "actor": "main" },
+  "permissions": {
+    "fs.list": [{ "setting": "from" }, { "setting": "to" }],
+    "fs.copy": [{ "setting": "from" }, { "setting": "to" }],
+    "fs.move": [{ "setting": "to" }],
+    "event.emit": ["folder-backup.more"],
+    "notify": true,
+    "state": true
+  }
+}

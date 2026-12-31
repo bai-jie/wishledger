@@ -11,6 +11,8 @@
 .row-main > p { color: var(--muted); font-size: var(--text-s); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
 @media (hover: hover) { a.row:hover .row-main > strong { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; } }
 .row-value { color: var(--muted); font-size: var(--text-s); text-align: right; max-width: 55%; overflow-wrap: anywhere; text-wrap: balance; }
+/* 每种花费单位一行 */
+.spent > span { display: block; }
 .row-value.warn:not(:has(.count)) { color: var(--warn); }
 .row > .icon { color: var(--faint); width: 1em; height: 1em; }
 .sign { display: grid; place-items: center; width: 28px; color: var(--muted); }
@@ -126,6 +128,8 @@
 .about-head > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .about-new { display: grid; gap: var(--s2); padding: var(--s4); overflow-wrap: anywhere; }
 .about-package { display: grid; gap: var(--s2); min-width: 0; }
+.ui-progress.about-progress { margin: var(--s2) 0; background: var(--sunken); }
+.ui-progress.about-progress i { background: var(--accent); }
 .about-changes { margin-top: var(--s2); }
 
 /* 从“我的”点进来的几页，上面有返回 */

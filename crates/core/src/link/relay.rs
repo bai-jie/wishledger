@@ -19,7 +19,7 @@ use super::{
     keeper::{Heard, Keep, Keeper, Kept, Role},
     network::{CertificateSum, NetworkKey, Relay},
 };
-use crate::helper::Helper;
+use crate::{helper::Helper, ports::own::Mark};
 
 /// 隐藏子命令的名字。可执行文件的 main 要先检查它。
 pub const HELPER: &str = Relaying::COMMAND;
@@ -104,6 +104,8 @@ pub struct Setup {
     pub keep: Keep,
     pub certificate: CertificateSeed,
     pub sockets: Vec<TcpListener>,
+    /// 这个端口是自己的，别的设备不能经端口转发连进来。拿到进程停了、端口放开为止
+    pub(crate) own: Option<Mark>,
     pub allow: Vec<NetworkKey>,
 }
 
@@ -113,6 +115,7 @@ impl Setup {
             keep: Keep::new(helper),
             certificate,
             sockets,
+            own: None,
             allow: vec![],
         }
     }
@@ -128,6 +131,8 @@ struct Relaying {
     certificate: CertificateSeed,
     port: u16,
     sockets: Vec<TcpListener>,
+    /// 排在后面：先放开端口，再丢掉它
+    _own: Option<Mark>,
 }
 
 #[derive(Default)]
@@ -211,6 +216,7 @@ impl RelayProcess {
             certificate: setup.certificate,
             port,
             sockets: setup.sockets,
+            _own: setup.own,
         };
         let state = State {
             allow: setup.allow,

@@ -10,6 +10,7 @@ import * as about from "/about.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as devices from "/devices.js";
+import * as ports from "/ports.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as give from "/give.js";
@@ -17,6 +18,7 @@ import { may, meet } from "/guest.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
 import * as looks from "/looks.js";
+import * as mail from "/mail.js";
 import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
@@ -53,11 +55,13 @@ const pages = [
   ["auto", "自动同意", auto.show],
   ["me", "我的", me.show],
   ["devices", "我的设备", devices.show],
+  ["ports", "端口转发", ports.show],
   ["look", "外观", looks.show],
   ["phone", "在手机上", phone.show],
   ["help", "帮助", me.help],
   ["about", "关于", about.show],
   ["resources", "模型", resources.show],
+  ["mail", "邮箱", mail.show],
   ["settings", "记录", settings.show],
   ["place", "数据在哪", place.show],
 ];
@@ -68,7 +72,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "devices", "look", "phone", "help", "about"];
+const inMe = ["approvals", "rules", "auto", "resources", "mail", "settings", "place", "devices", "ports", "look", "phone", "help", "about"];
 let current = {};
 let wishes = 0;
 
@@ -112,7 +116,8 @@ async function show(focus = true) {
   main.toggleAttribute("data-again", !!go.nodes);
   const up = () => inMe.includes(name) && h("div", { class: "up" },
     name === "auto" && id ? h("a", { class: "back", href: "#/auto" }, "自动同意")
-    : name === "devices" && id ? h("a", { class: "back", href: "#/devices" }, "我的设备") : h("a", { class: "back", href: "#/me" }, "我的"));
+    : name === "ports" && id ? h("a", { class: "back", href: "#/ports" }, "端口转发")
+    : name === "ports" || name === "devices" && id ? h("a", { class: "back", href: "#/devices" }, "我的设备") : h("a", { class: "back", href: "#/me" }, "我的"));
   /** 放上去，滚到 `y`；第一次放时才动。 */
   const put = async (y, ...content) => {
     await go.out;
@@ -266,7 +271,7 @@ async function poll() {
     const s = await status();
     if (barred || renewed(s)) return location.reload();
     if (meet(s)) show(false);
-    const news = s.last_record !== shared.last_record || !shared.online;
+    const news = s.last_record !== shared.last_record || s.watching !== shared.watching || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);

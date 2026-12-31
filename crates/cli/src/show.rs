@@ -5,18 +5,22 @@ use std::fmt::Write;
 
 use wishledger_core::{
     Response,
-    approver::{ASK_LLM, Answer, Asked, ListedRule, Outcome, Rule},
+    approver::{ASK_LLM, Answer, Asked, ListedRule, Outcome, Rule, requesters},
     asking::PendingApproval,
     builtin::time::local,
     capability::{self, TextEncoding},
     command::*,
-    devices::{Device, DeviceRights, OnDevice},
+    contract_value::AskedField,
+    devices::{Device, DeviceKey, DeviceRights, OnDevice},
     examples::ExampleResult,
     failure::Failure,
+    handed::HandedOver,
     linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, LinkState},
     llm::LlmUse,
+    mail::Place,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
-    progress::{StepKind, WishProgress},
+    ports::{PortEntry, PortsInfo},
+    progress::{FileProgress, StepKind, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, site_in},
     send_items::{ItemName, ItemValue, SendItems},
@@ -30,7 +34,7 @@ use wishledger_core::{
 
 pub use wishledger_core::text::{escape as esc, json_text};
 
-use crate::{contents, data, explain, fix, looks, models, permissions, providers, uninstall};
+use crate::{contents, data, explain, fix, looks, mail, models, permissions, providers, uninstall};
 
 /// 最后一道：除了换行，不输出任何会操纵终端的字符。拼好的文字用它，单个字段用 `esc`。
 pub fn clean(s: &str) -> String {
@@ -464,6 +468,74 @@ fn devices(i: &DevicesInfo) -> String {
     format!("{out}\n{}", lines(&i.devices, device_now, none))
 }
 
+fn size(bytes: u64) -> String {
+    match bytes as f64 {
+        n if n < 1e3 => format!("{n} 字节"),
+        n if n < 1e6 => format!("{:.1} KB", n / 1e3),
+        n if n < 1e9 => format!("{:.1} MB", n / 1e6),
+        n => format!("{:.1} GB", n / 1e9),
+    }
+}
+
+fn ports(i: &PortsInfo) -> String {
+    let names = |e: &PortEntry| {
+        let name = |k: &DeviceKey| {
+            i.devices
+                .iter()
+                .find(|d| d.device == *k)
+                .map(|d| esc(&d.name))
+        };
+        let all: Vec<_> = e.spec.devices.iter().filter_map(name).collect();
+        match all.is_empty() {
+            true => "没有给哪台设备用".into(),
+            false => format!("给 {} 用", all.join("、")),
+        }
+    };
+    let entry = |e: &PortEntry| {
+        let host = e.spec.host.as_deref().unwrap_or("这台电脑");
+        let live = match e.connections {
+            0 => String::new(),
+            n => format!("；现在有 {n} 条连接"),
+        };
+        let (name, port) = (esc(&e.spec.name), e.spec.port);
+        format!("{name}  {} 的端口 {port}，{}{live}", esc(host), names(e))
+    };
+    let none = "没有。加一条：wishledger ports add 名称 端口 --for 设备";
+    let mut out = format!("别的设备能连到这里的\n{}", lines(&i.entries, entry, none));
+    for d in &i.devices {
+        let _ = write!(out, "\n\n“{}”给你用的", esc(&d.name));
+        if let Some(LinkState::Down { why } | LinkState::Refused { why }) = &d.state {
+            let _ = write!(out, "\n现在连不上它：{}", esc(why));
+        } else if let Some(why) = &d.trouble {
+            let _ = write!(out, "\n{}", esc(why));
+        }
+        if d.ports.is_empty() {
+            out += "\n没有。要在那台设备上加：wishledger ports add";
+        }
+        for p in &d.ports {
+            let _ = write!(out, "\n{}  原来的端口 {}", esc(&p.name), p.port);
+            match &p.open {
+                None => out += "，没有打开",
+                Some(o) => {
+                    let (n, sent, got) = (o.connections, size(o.sent), size(o.received));
+                    let _ = write!(
+                        out,
+                        "\n        打开着，填 {}；{n} 条连接，发了 {sent}，收了 {got}",
+                        o.address
+                    );
+                    if let Some(why) = &o.trouble {
+                        let _ = write!(out, "\n        上一次出的问题：{}", esc(why));
+                    }
+                }
+            }
+        }
+    }
+    if !i.checks_user {
+        out += "\n\n注意：打开的端口，这台设备上别的程序也能连；对方该有的密码照样要输";
+    }
+    out
+}
+
 fn device_now(d: &DeviceNow) -> String {
     let state = match &d.state {
         None => "没有在连".into(),
@@ -807,18 +879,8 @@ fn unanswered(x: &Unanswered) -> String {
 /// 请求了什么、为什么问。
 fn asked_for(p: &PendingApproval) -> String {
     let mut out = format!("{:>6}  {} 请求 {}", p.id, esc(&p.app), esc(&p.capability));
-    let text = |s: &str| {
-        let (lines, special) = exact(s);
-        let shown: Vec<_> = lines.iter().map(|l| format!("\n        | {l}")).collect();
-        let note = if special {
-            "（有看不见的字符，已写成 \\u{…} 等；原有的 \\ 写成两个）"
-        } else {
-            ""
-        };
-        format!("共 {} 行{note}：{}", lines.len(), shown.concat())
-    };
     if let Some(c) = &p.command {
-        let _ = write!(out, "\n        命令，{}", text(&c.text));
+        let _ = write!(out, "\n        命令，{}", verbatim(&c.text));
         let _ = write!(out, "\n        执行目录：{}", esc(&c.dir));
         if c.dir != c.workdir {
             let _ = write!(out, "\n        能改的范围：{}", esc(&c.workdir));
@@ -834,44 +896,27 @@ fn asked_for(p: &PendingApproval) -> String {
                 format!("实际位置：{}（完整的网址是密钥）", esc(site_in(s)))
             }
             Resource::Secret(s) => format!("带上密钥：{}", esc(s)),
+            Resource::Mailbox(s) => format!("邮箱：{}", esc(&Place::shown(s))),
             Resource::Picked(s) => format!("你在界面里选的文件：{}", esc(s)),
+            Resource::Port(s) => format!("要用的端口：{}", esc(wishledger_core::ports::shown(s))),
         });
         for r in places {
             let _ = write!(out, "\n        {r}");
         }
-        for f in &p.fields {
-            let name = match &f.title {
-                Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
-                None => format!("{}（约定里没有写这一项）", esc(&f.name)),
-            };
-            let _ = match (&f.binary, &f.text) {
-                (Some(b), _) => write!(
-                    out,
-                    "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
-                    b.bytes,
-                    esc(&b.sha256),
-                    esc(&b.what)
-                ),
-                (_, Some(t)) if f.decoded => {
-                    write!(out, "\n        {name}，解开后是文字，{}", text(t))
-                }
-                (_, t) => write!(
-                    out,
-                    "\n        {name}，{}",
-                    text(t.as_deref().unwrap_or(""))
-                ),
-            };
-            if !f.meaning.is_empty() {
-                let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
-            }
-        }
+        out.extend(p.fields.iter().map(asked_field));
         if p.detail.is_empty() && p.fields.is_empty() {
             for (k, v) in p.args.as_object().into_iter().flatten() {
                 let v = v.as_str().map_or_else(|| v.to_string(), str::to_string);
-                let _ = write!(out, "\n        {}，{}", esc(k), text(&v));
+                let _ = write!(out, "\n        {}，{}", esc(k), verbatim(&v));
             }
         } else if !p.detail.is_empty() {
-            if let Some(x) = &p.items {
+            if let Some(x) = &p.handed {
+                out += &handed_over(x);
+            }
+            // 和交来的一样，就不再列一遍
+            if let Some(x) =
+                (p.items.as_ref()).filter(|_| !p.handed.as_ref().is_some_and(|x| x.same))
+            {
                 out += &send_items(x);
             }
             let detail = p.detail.trim_end_matches('\n');
@@ -879,7 +924,7 @@ fn asked_for(p: &PendingApproval) -> String {
                 out,
                 "\n        {}，{}",
                 detail_title(&p.capability),
-                text(detail)
+                verbatim(detail)
             );
             if p.capability == capability::SEND {
                 out += "\n        批准以后发出的就是这一份，发出去收不回";
@@ -923,6 +968,57 @@ fn asked_for(p: &PendingApproval) -> String {
             permissions::of_app(&p.app)
         );
     }
+    out
+}
+
+/// 一段原文，一行一行写。
+fn verbatim(s: &str) -> String {
+    let (lines, special) = exact(s);
+    let shown: Vec<_> = lines.iter().map(|l| format!("\n        | {l}")).collect();
+    let note = if special {
+        "（有看不见的字符，已写成 \\u{…} 等；原有的 \\ 写成两个）"
+    } else {
+        ""
+    };
+    format!("共 {} 行{note}：{}", lines.len(), shown.concat())
+}
+
+/// 照约定列出的一项。
+fn asked_field(f: &AskedField) -> String {
+    let name = match &f.title {
+        Some(t) => format!("{}（{}）", esc(t), esc(&f.name)),
+        None => format!("{}（约定里没有写这一项）", esc(&f.name)),
+    };
+    let mut out = match (&f.binary, &f.text) {
+        (Some(b), _) => format!(
+            "\n        {name}：{} 字节的二进制内容，校验和 {}。{}",
+            b.bytes,
+            esc(&b.sha256),
+            esc(&b.what)
+        ),
+        (_, Some(t)) if f.decoded => format!("\n        {name}，解开后是文字，{}", verbatim(t)),
+        (_, t) => format!("\n        {name}，{}", verbatim(t.as_deref().unwrap_or(""))),
+    };
+    if !f.meaning.is_empty() {
+        let _ = write!(out, "\n          约定里的意思：{}", esc(&f.meaning));
+    }
+    out
+}
+
+/// 应别的应用的请求提交的：那个应用交来了什么，要发的是不是就是这些。
+fn handed_over(x: &HandedOver) -> String {
+    let mut out = format!("\n        应用 {} 交给它的：", esc(&x.from));
+    if !x.ours {
+        out += "（各项叫什么，是应用自己定的）";
+    }
+    match x.too_long {
+        Some(n) => out += &format!("太长，没有列出来，一共 {n} 字节"),
+        None => out.extend(x.fields.iter().map(asked_field)),
+    }
+    out += match x.same {
+        true => "\n        要发出去的文字就是这些，一字不差",
+        false => "\n        要发出去的以下面的为准，和它交来的不一定一样",
+    };
     out
 }
 
@@ -1067,7 +1163,7 @@ fn app(a: &AppInfo) -> String {
         );
     }
     if let Some(p) = &a.watch_problem {
-        let _ = write!(out, "\n  现在不会因新文件运行：{}", esc(p));
+        let _ = write!(out, "\n  现在{}", esc(p));
     }
     if let Some(r) = &a.paused_reason {
         let _ = write!(
@@ -1487,8 +1583,12 @@ fn listed(r: &ListedRule) -> String {
 pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     if let (Some(of), Some(app)) = (&r.switch, &s.app) {
+        let by = match r.by.is_empty() {
+            true => String::new(),
+            false => format!("  只管应用 {} 请求的", esc(&requesters(&r.by))),
+        };
         return format!(
-            "{:>4}  {}  应用 {}  权限 {}{}（在 wishledger permissions 里改）",
+            "{:>4}  {}  应用 {}  权限 {}{by}{}（在 wishledger permissions 里改）",
             r.id,
             r.choice().title(),
             esc(app),
@@ -1535,6 +1635,9 @@ fn secret(s: &SecretInfo) -> String {
     if !s.used_by.is_empty() {
         let apps: Vec<_> = s.used_by.iter().map(|a| esc(a)).collect();
         let _ = write!(out, "；在用它的应用：{}", apps.join("、"));
+    }
+    if let Some(m) = &s.mail {
+        let _ = write!(out, "；{} 的授权码，在 wishledger mail 里改", esc(m));
     }
     if !s.services.is_empty() {
         let all: Vec<_> = s.services.iter().map(|a| esc(a)).collect();
@@ -1586,7 +1689,21 @@ fn secret_store(s: &SecretStore) -> String {
     out
 }
 
-fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
+fn file_progress(p: &FileProgress) -> String {
+    let percent = p.done.saturating_mul(100).checked_div(p.size);
+    let now = match p.active {
+        true => format!("正在读 {}（{}%）", esc(&p.path), percent.unwrap_or(100)),
+        false => "在做别的".into(),
+    };
+    let done = match p.copies {
+        0 => String::new(),
+        n => format!("，已经复制好 {n} 个，{}", contents::size(p.copied)),
+    };
+    let stopping = if p.stopping { "，正在停止" } else { "" };
+    format!("运行 {}（{}）：{now}{done}{stopping}", p.run, p.app)
+}
+
+pub fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
     if items.is_empty() {
         return empty.into();
     }
@@ -1658,6 +1775,7 @@ pub fn response(r: &Response) -> String {
         Response::ChatProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
             format!("已写约 {} 字", p.answer.chars)
         }),
+        Response::FileProgress(p) => lines(p, file_progress, "没有在复制文件，也没有在算校验和"),
         Response::TrialProgress(p) => format!("{} 次正在进行", p.len()),
         Response::FixCheck(c) => fix::check(c, &[], true),
         Response::VersionChanges { diff } if diff.is_empty() => "清单和代码一样".into(),
@@ -1712,6 +1830,10 @@ pub fn response(r: &Response) -> String {
                         k = s.key
                     );
                 }
+                if s.spec.kind == SettingKind::Mailbox {
+                    out += "\n  填邮箱和文件夹，如 me@example.com/INBOX；邮箱要先加：wishledger mail add <地址>，\
+                            有哪些文件夹：wishledger mail folders <地址>";
+                }
                 if let Some(site) = &s.spec.send_to {
                     let whole = s.spec.send_as.as_ref().is_some_and(|s| s.is_address());
                     let _ = write!(
@@ -1759,6 +1881,8 @@ pub fn response(r: &Response) -> String {
             None => rule(r),
         }),
         Response::Models(m) => clean(&models::all(m)),
+        Response::ModelUsage(u) => clean(&models::used(u)),
+        Response::ModelCalls(c) => clean(&models::calls(c)),
         Response::ModelService(s) => clean(&models::service(s)),
         Response::ModelConfig { id, notice } => clean(&match notice {
             Some(n) => format!("{}\n注意：{}", esc(id), esc(n)),
@@ -1771,6 +1895,9 @@ pub fn response(r: &Response) -> String {
         Response::TrialsCancelled { count } => format!("停了 {count} 个"),
         Response::Secrets(s) => lines(s, secret, "密钥库是空的"),
         Response::Secret(s) => secret(s),
+        Response::MailAccounts(a) => mail::list(a),
+        Response::MailAccount(a) => mail::account(a),
+        Response::MailFolders(f) => mail::folders(f),
         Response::SecretStore(s) => secret_store(s),
         Response::Approvals(a) => lines(a, approval, "没有等你批准的请求"),
         Response::Unanswered(a) => lines(a, unanswered, "没有没等到答复的请求"),
@@ -1862,6 +1989,7 @@ pub fn response(r: &Response) -> String {
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Devices(i) => devices(i),
         Response::Pairing(_) => "好了".into(),
+        Response::Ports(p) => ports(p),
         Response::Helping(h) => helping(h),
         Response::Types { typescript, .. } => typescript.clone(),
     }
