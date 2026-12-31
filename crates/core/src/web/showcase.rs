@@ -110,6 +110,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "devices" | "rename_device" | "set_device_rights" | "remove_device"
         | "name_this_device" | "set_linking" | "set_identity" | "join_device"
         | "accept_pairing" | "accept_introduced" | "decline_introduced" => "devices",
+        "giving" | "give_secrets" | "stop_giving" | "decline_secrets" | "forget_given" => "giving",
+        "take_secrets" => "taken",
         "ports" | "add_port" | "change_port" | "remove_port" | "revoke_port" | "open_port"
         | "close_port" => "ports",
         "help_others" | "stop_helping" | "helping_now" => "helping",
@@ -267,6 +269,13 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         }
         // 有几台介绍来的等用户同意，也是
         "introduced" => return data.as_u64().map(|_| ()).ok_or("写一个数".into()),
+        // 几台要给这一台密钥，几条要换掉，也是
+        "giving_count" => {
+            let ok = ["waiting", "lost"].iter().all(|k| data[k].is_u64());
+            return ok
+                .then_some(())
+                .ok_or("写 {\"waiting\": 1, \"lost\": 0}".into());
+        }
         // 别的自己的设备上等着批准的，`Web::status` 里拼出来的
         "elsewhere" => {
             let r: Vec<crate::linking::Elsewhere> =

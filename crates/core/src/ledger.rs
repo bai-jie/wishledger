@@ -360,6 +360,14 @@ CREATE TABLE IF NOT EXISTS device_introducers(
 CREATE TABLE IF NOT EXISTS devices_gone(
   device TEXT PRIMARY KEY, time INTEGER NOT NULL, how TEXT NOT NULL,
   by TEXT NOT NULL DEFAULT '', by_name TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '');
+-- 给过、可能给过别的自己的设备的密钥，见 linking/giving.rs。`gift` 是哪一次，`name` 是那台叫什么，`title` 是给的时候的名称，
+-- `stored`：那台说存好了；`ask`：没听到答复，连上了要问；`changed`：给过以后这里换过值；`lost`：什么时候移除了那台
+CREATE TABLE IF NOT EXISTS given_secrets(
+  gift TEXT NOT NULL, secret TEXT NOT NULL, device TEXT NOT NULL, name TEXT NOT NULL, title TEXT NOT NULL,
+  site TEXT NOT NULL, time INTEGER NOT NULL, stored INTEGER NOT NULL, ask INTEGER NOT NULL, changed INTEGER NOT NULL,
+  lost INTEGER, PRIMARY KEY(gift, secret)) WITHOUT ROWID;
+-- 收下了别的自己的设备给的哪一份
+CREATE TABLE IF NOT EXISTS taken_gifts(gift TEXT PRIMARY KEY, device TEXT NOT NULL, time INTEGER NOT NULL);
 -- 端口转发，见 ports/。别的设备能连到这一台的哪里（host 为空是这台电脑），给了哪几台、什么时候给的、最近一次连过来
 CREATE TABLE IF NOT EXISTS ports(
   id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT, port INTEGER NOT NULL, time INTEGER NOT NULL);
@@ -1109,6 +1117,7 @@ impl Store {
             )?;
             // 外观是设置，留着；说过的话跟着历史走
             crate::looks::forget_texts(tx, before)?;
+            crate::linking::giving::forget_titles(tx, Some(before))?;
             let all = tx
                 .prepare("SELECT hash FROM contents")?
                 .query_map([], |r| r.get(0))?

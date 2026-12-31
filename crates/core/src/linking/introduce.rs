@@ -155,7 +155,7 @@ pub(super) fn hear(
 }
 
 /// 这一台由介绍认得它，没有当面配对过。
-fn was_introduced(tx: &Transaction, device: &str) -> DbResult<bool> {
+pub(super) fn was_introduced(tx: &Transaction, device: &str) -> DbResult<bool> {
     tx.prepare_cached("SELECT 1 FROM device_introducers WHERE device = ?1")?
         .exists([device])
 }
@@ -257,6 +257,7 @@ pub(crate) fn added(
 pub(crate) fn removed(tx: &Transaction, device: &str) -> DbResult<()> {
     drop_by(tx, device)?;
     tx.execute("DELETE FROM device_introducers WHERE device = ?1", [device])?;
+    tx.execute("DELETE FROM taken_gifts WHERE device = ?1", [device])?;
     tx.execute(
         "DELETE FROM device_words WHERE device = ?1 OR about = ?1",
         [device],
@@ -278,7 +279,7 @@ impl Core {
         Some(one.clone())
     }
 
-    fn my_key(&self) -> Option<DeviceKey> {
+    pub(super) fn my_key(&self) -> Option<DeviceKey> {
         self.linking.state().on.as_ref().map(|on| on.me.key())
     }
 

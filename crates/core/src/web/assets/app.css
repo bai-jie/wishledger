@@ -232,6 +232,9 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .more { display: grid; gap: var(--s3); }
 .check { display: flex; gap: var(--s2); align-items: baseline; }
 .how-long, .terms { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; }
+/* 一样样定收不收的：隔开些，看得出哪几行是一样 */
+.gift { display: grid; gap: var(--s6); }
+.gift legend { font-weight: 600; padding: 0; }
 .how-long legend { font-weight: 600; padding: 0; margin-bottom: var(--s2); }
 /* 几行的输入框对齐 */
 .term { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: var(--s2); align-items: center; }

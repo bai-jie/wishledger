@@ -361,6 +361,13 @@ pub fn need(c: &Command) -> Need {
         | AcceptPairing { .. }
         | AcceptIntroduced { .. }
         | DeclineIntroduced { .. }
+        // 密钥只能由坐在那一台面前的人给、收，也不让别的设备看给过谁
+        | Giving {}
+        | GiveSecrets { .. }
+        | StopGiving { .. }
+        | TakeSecrets { .. }
+        | DeclineSecrets { .. }
+        | ForgetGiven { .. }
         | StopPairing {}
         // 让这一台在公网上开端口，也看得到别的设备什么时候连着
         | HelpOthers { .. }
@@ -524,7 +531,7 @@ pub(crate) fn forget(tx: &Transaction) -> DbResult<()> {
 }
 
 /// 对方自己报的名字里能显示的部分。
-fn tidy(said: &str, max: usize) -> String {
+pub(crate) fn tidy(said: &str, max: usize) -> String {
     let shown: String = said.chars().filter(|c| !is_deceptive(*c)).collect();
     let words: Vec<_> = shown.split_whitespace().collect();
     let cut: String = words.join(" ").chars().take(max).collect();
@@ -756,9 +763,16 @@ impl Core {
         device: &DeviceKey,
         chosen: bool,
     ) -> CommandResult<Vec<Device>> {
+        let mut name = None;
         let left = self.change_device(device, |tx, key, all| {
             drop_in(tx, self.now(), key)?;
             if chosen {
+                name = all
+                    .iter()
+                    .find(|d| d.key == *device)
+                    .map(|d| d.name.clone());
+                let name = name.as_deref().unwrap_or_default();
+                linking::giving::lost(tx, self.now(), key, name)?;
                 let most = self.limits().devices_gone;
                 linking::note_gone(tx, most, self.now(), key, "removed")?;
                 linking::tell_removed(tx, key, all)?;
@@ -766,6 +780,9 @@ impl Core {
             Ok(Ok(()))
         })?;
         self.after_drop(device)?;
+        if let Some(name) = name {
+            self.notify_lost(device, &name)?;
+        }
         Ok(left)
     }
 
