@@ -334,7 +334,7 @@ pub fn call(
     process::run(&mut c, prompt, timeout, max_output, cancelled)
 }
 
-pub fn ask(
+pub(crate) fn ask(
     config: &LlmConfig,
     place: &Place,
     timeout: Duration,
