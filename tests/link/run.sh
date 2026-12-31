@@ -169,6 +169,7 @@ if [[ $kind == real* || $kind == whole* ]]; then
     # 账本里写着是哪一台批准的
     run=$(on computer --json timeline | sed -n 's/.*"run_id": \([0-9]*\).*/\1/p' | head -n 1)
     on computer --json run "$run" | grep -A5 '"answered_on": {' | grep '"name": "phone"' || { on computer --json run "$run"; exit 1; }
+    for _ in $(seq 100); do grep -q '"id":1' "$log/agent" && break; sleep 0.1; done
     grep '"id":1' "$log/agent" || { echo "批准了却没有答复"; cat "$log/agent"; exit 1; }
     until_seen phone '"is": ?"(down|refused)"' --json devices
     exit 0
