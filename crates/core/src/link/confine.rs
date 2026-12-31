@@ -15,10 +15,7 @@ pub fn confine(relayed: bool) -> Result<(), String> {
     let e = |e| format!("关不起来：{e}");
     // 核心退出时跟着结束
     rustix::process::set_parent_process_death_signal(Some(Signal::KILL)).map_err(e)?;
-    // SAFETY: 没有指针参数；还没有别的代码拿着这些 fd
-    if unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0) } < 0 {
-        return Err(format!("关闭文件：{}", std::io::Error::last_os_error()));
-    }
+    crate::os_sandbox::inherited::close()?;
     let pages: u64 = std::fs::read_to_string("/proc/self/statm")
         .ok()
         .and_then(|t| t.split(' ').next()?.parse().ok())
