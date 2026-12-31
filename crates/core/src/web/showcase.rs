@@ -432,3 +432,35 @@ fn showcase_copies_are_current() {
         );
     }
 }
+
+/// 展示页用自己的 `api.js`：少了一样，别的模块就都打不开，每个状态都是空白。
+#[test]
+fn showcase_answers_for_everything_the_page_asks() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let own = root.join("../../tests/ui/showcase/api.js");
+    let own = std::fs::read_to_string(own).unwrap();
+    let mut asked = 0;
+    for f in std::fs::read_dir(root.join("src/web/assets")).unwrap() {
+        let f = f.unwrap().path();
+        if f.extension().is_none_or(|e| e != "js") || f.ends_with("api.js") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&f).unwrap();
+        let Some((before, _)) = text.split_once("} from \"/api.js\"") else {
+            continue;
+        };
+        let (_, names) = before.rsplit_once("import {").unwrap();
+        for n in names.split(',') {
+            let n = n.split(" as ").next().unwrap().trim();
+            let there = ["const", "class", "function", "async function"].iter();
+            let mut there = there.map(|k| format!("export {k} {n}"));
+            let has = |e: String| {
+                own.match_indices(&e)
+                    .any(|(at, _)| own[at + e.len()..].starts_with([' ', '(']))
+            };
+            assert!(there.any(has), "{} 要的 {n}，展示页没有", f.display());
+            asked += 1;
+        }
+    }
+    assert!(asked > 10);
+}

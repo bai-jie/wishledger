@@ -80,6 +80,8 @@ export const onDesktop = () => "desktop_window" in answers;
 /** 准备了 `guest` 的状态，就是从别的设备打开的。 */
 export const away = () => "guest" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
+/** 展示页里不真的换过去。 */
+export const openDevice = () => {};
 /** 现画的一张照片，当作拍的、选的。 */
 const drawnPhoto = async (name) => {
   const { data } = await photo(name, true);
