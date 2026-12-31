@@ -227,6 +227,9 @@ CREATE TABLE IF NOT EXISTS wish_talks(wish INTEGER PRIMARY KEY, talk INTEGER NOT
 CREATE INDEX IF NOT EXISTS wish_talk ON wish_talks(talk);
 CREATE TABLE IF NOT EXISTS wish_waiting(
   id INTEGER PRIMARY KEY, talk INTEGER NOT NULL, wish INTEGER NOT NULL, time INTEGER NOT NULL, text TEXT NOT NULL);
+-- 没有做成的许愿写到一半的，见 wish/draft.rs；`time` 是“计时”。花到上限后用户又给过几份、现在的上限（美元）
+CREATE TABLE IF NOT EXISTS wish_drafts(wish INTEGER PRIMARY KEY, time INTEGER NOT NULL, body TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS wish_more(wish INTEGER PRIMARY KEY, times INTEGER NOT NULL, most REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS explanations(
   id INTEGER PRIMARY KEY, app TEXT NOT NULL, version INTEGER NOT NULL, body TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS looks(id INTEGER PRIMARY KEY, body TEXT NOT NULL);
@@ -1099,6 +1102,11 @@ impl Store {
                 [before],
             )?;
             crate::wish::talk::forget_before(tx, before)?;
+            crate::wish::draft::forget_gone(tx)?;
+            tx.execute(
+                "DELETE FROM wish_more WHERE NOT EXISTS(SELECT 1 FROM wishes WHERE id = wish_more.wish)",
+                [],
+            )?;
             tx.execute(
                 // 账本里还留着它的回答时也留着，否则界面上看不到、也删不到
                 "DELETE FROM explanations WHERE json_extract(body, '$.ended') < ?1

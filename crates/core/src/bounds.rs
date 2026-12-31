@@ -7,6 +7,10 @@ use serde_json::Value;
 pub const MAX_DEPTH: usize = 64;
 /// 一条消息里最多有几个值。
 pub const MAX_VALUES: usize = 200_000;
+/// 许愿的草稿：一个文件（共三个）最多多少字节；应用包的检查另有更严的。
+pub const MAX_DRAFT_FILE: usize = 256 << 10;
+/// 没有做成的许愿最多留几份草稿，多了先去掉旧的。
+pub const MAX_DRAFTS: usize = 20;
 
 fn too_deep() -> String {
     format!("数据嵌套超过 {MAX_DEPTH} 层")

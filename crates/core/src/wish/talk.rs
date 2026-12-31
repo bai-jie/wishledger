@@ -174,7 +174,7 @@ impl Core {
         }
         wishes.drain(..wishes.len().saturating_sub(MAX_SHOWN));
         for w in &mut wishes {
-            w.stuck = self.stuck(w);
+            self.look_again(w);
         }
         out.wishes = wishes;
         Ok(out)
@@ -253,7 +253,7 @@ impl Core {
                 [id, talk],
             )
         })?;
-        if let Err(e) = self.go_on(running, w, text) {
+        if let Err(e) = self.go_on(running, w, text, None) {
             self.store
                 .tx(|tx| tx.execute("DELETE FROM wish_talks WHERE wish = ?1", [id]))?;
             return Err(e);

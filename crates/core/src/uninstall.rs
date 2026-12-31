@@ -307,6 +307,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
          WHERE json_extract(body, '$.base.app') = ?1 OR json_extract(body, '$.result.app') = ?1",
         [app],
     )?;
+    crate::wish::draft::forget_gone(tx)?;
     tx.execute(
         "INSERT OR REPLACE INTO removed(app, name, time, uninstalled, cleared)
          VALUES(?1, ?2, ?3, ?4, ?4)",
@@ -647,7 +648,6 @@ impl Core {
         if by.is_some() {
             self.fault_point("uninstalled");
             self.pictures.forget(&c.app);
-            self.forget_drafts();
         }
         r
     }

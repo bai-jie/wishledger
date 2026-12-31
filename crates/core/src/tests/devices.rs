@@ -51,7 +51,7 @@ const OPERATE: &str = "
     apps app_view app_picture app_canvas glance app_act trigger chat_progress stop_chat file_progress stop_files home opened problems
     permissions contract providers settings versions version_changes package bundled_app app_data app_data_list app_data_value
     timeline run undo_run undo_request uninstalled_apps approvals unanswered
-    wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
+    wish_notice wish reply_wish more_for_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
     say_next unsay_next wish_talk look_changes
     explanations explain explain_progress explanation_call
     look preview_look wish_look cancel_look_wish use_look keep_look back_look reset_look pin_apps set_app_look

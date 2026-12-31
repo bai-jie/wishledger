@@ -185,7 +185,7 @@ async function one(root, { id }) {
     // 正看着时做好了、有界面可看的，换到旁边接着改的那一页；以后再来看这一页的留在这里
     if (watched && w.status === "installed" && made?.ui) return replace(`#/bench/${wish}`);
     // 做好以后启用、停用、换了版本，这一页也跟着变
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, review,
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, w.over, review,
       made && [made.name, made.status, made.active?.version, made.pending?.version]]);
     if (stopped || turn.late() || drawn === seen) return;
     seen = drawn;
@@ -205,7 +205,7 @@ async function one(root, { id }) {
         await draw();
       })],
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
-        told ? afresh : !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
+        told ? afresh : !w.stuck && !w.over && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
       w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
       w.kept && h("p", { class: "hint" }, `${w.kept}。`),
       again(w),
@@ -220,11 +220,12 @@ async function one(root, { id }) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
       impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
     if (!text || w.erased || w.uninstalled || w.stuck) return null;
-    return h("form", { onsubmit: (e) => e.preventDefault() }, field(text[0], reply),
-      h("div", { class: "buttons" }, action(text[1], async () => {
+    return h("form", { onsubmit: (e) => e.preventDefault() }, spent(w), field(text[0], reply),
+      h("div", { class: "buttons" }, action(w.over ? giveMore(w.over) : text[1], async () => {
         if (!(await agree())) return;
         const clear = handIn(reply);
-        await run("reply_wish", { wish, text: reply.value });
+        if (w.over) await run("more_for_wish", { wish, times: w.over.times, text: reply.value });
+        else await run("reply_wish", { wish, text: reply.value });
         clear();
         await draw();
       }, { class: "primary", type: "submit" })));
@@ -233,6 +234,10 @@ async function one(root, { id }) {
   await draw();
   return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); busy(false); } };
 }
+
+/** 花到了上限：已经花了多少，点了才会接着花；没有做成的原因里说过就不再说。旁边接着改的那一页也用。 */
+export const spent = (w) => w.over && !w.error?.includes("美元，到了上限") && h("p", {}, `已经花了约 ${w.over.spent.toFixed(2)} 美元，到了上限，已经停下。再给一份才会接着花；到了又会停下来问你。`);
+export const giveMore = (over) => `再给 ${over.add} 美元，接着做`;
 
 /** 做出来的那个版本现在怎样，和接下来去哪里。没有要看过才能启用的，就不再叫用户去看权限。 */
 function standing({ app, version }, made, together) {

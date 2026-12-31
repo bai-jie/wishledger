@@ -379,6 +379,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AcceptWishNotice { .. }
         | Wish { .. }
         | ReplyWish { .. }
+        | MoreForWish { .. }
         | CancelWish { .. }
         | SayNext { .. }
         | UnsayNext { .. }

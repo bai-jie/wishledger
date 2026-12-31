@@ -526,6 +526,8 @@ fn from_25(before: &Dump) -> Dump {
         "devices_gone",
         "wish_talks",
         "wish_waiting",
+        "wish_drafts",
+        "wish_more",
     ]) {
         after.insert(t.into(), vec![]);
     }
