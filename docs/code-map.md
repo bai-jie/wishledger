@@ -21,7 +21,7 @@
 - 卸载、清除应用保存的数据：`uninstall.rs`。
 - 系统时间不对时怎么办：`clock.rs`。
 - 能同时打开多少文件：`open_files.rs`。
-- 进度：`progress.rs`，只在内存里，网页在 `progress.js`。
+- 进度：`progress.rs`，只在内存里，网页在 `progress.js`；写到一半的代码也在这里（`code_progress`、`codeNow`）。
 
 ## 权限、审批、约定、密钥
 

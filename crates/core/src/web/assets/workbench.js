@@ -3,6 +3,7 @@
 // 说一句就是对现在的版本再许一次愿（核心的 wish/talk.rs）。右边只读地画，用的是用户存着的数据。
 // 直接“启用”只在核心给了 `enable` 时才有，走的仍是 `agree_and_enable`；别的一律把原来的启用页（apps.js 的 `one`）
 // 整个放在右边，一样也不少。改了什么由系统比出来，模型怎么说另写。
+// 正在写的代码也放在右边（progress.js 的 `codeNow`），点了才取，只当文字，写好就换成应用。
 
 import { run } from "/api.js";
 import { armed, one as appPage, opening } from "/apps.js";
@@ -11,13 +12,14 @@ import { ERASED } from "/contents.js";
 import { fixResult, linesBetween } from "/fix.js";
 import { may } from "/guest.js";
 import { icon, tile } from "/icons.js";
-import { follow, wishNow } from "/progress.js";
+import { codeNow, follow, wishNow } from "/progress.js";
 import { glide, pull, small } from "/touch.js";
 import { still } from "/view.js";
 import { agree } from "/wish.js";
 import { permission, tag, time, total } from "/words.js";
 
 const ended = { question: ["等你回答", "warn"], impossible: ["做不到", "bad"], failed: ["没有成功", "bad"], cancelled: ["你取消了", "off"] };
+const quoted = (all) => all.map((x) => `“${x}”`).join("");
 const how = { new: "多了", gone: "少了", changed: "变了：" };
 
 /** 按核心给的位置在界面里找到那个部件；表单的一栏、分页的一页自己不是部件，标在装着它的上面。 */
@@ -35,7 +37,7 @@ function marksOn(view, places) {
   return marks;
 }
 
-export async function show(root, { id }) {
+export async function show(root, { id, query }) {
   const from = Number(id);
   const say = h("textarea", { rows: "1", maxlength: "10000", name: "say", "aria-label": "还想改什么" });
   say.addEventListener("input", () => {
@@ -55,8 +57,8 @@ export async function show(root, { id }) {
 
   let talk;
   let apps = [];
-  /** 右边看哪一样：new、now、lines */
-  let pick = "new";
+  /** 右边看哪一样：new、now、lines，正在写时还有 code */
+  let pick = query.get("look") === "code" ? "code" : "new";
   /** 右边现在放着什么，没变就不重画 */
   let shown;
   /** 放在右边的启用页 */
@@ -73,7 +75,7 @@ export async function show(root, { id }) {
     fill(fold, down ? "接着说" : "收起");
     fold.setAttribute("aria-expanded", String(!down));
   }
-  folded(false);
+  folded(pick === "code" && small());
   pull(side, () => (side.hasAttribute("data-down") ? null : side), (box) => {
     folded(true);
     glide(box, "none");
@@ -99,12 +101,14 @@ export async function show(root, { id }) {
     working?.stop();
     working = null;
     if (w.status !== "working") return;
-    const now = wishNow();
-    const stop = follow(() => run("wish_progress", { wish: w.id, thinking: now.thinking() }), async (p) => {
-      if (p) now.update(p);
-      else await draw();
+    const now = wishNow(button("看它写的代码", () => look("code"), { class: "link see-code" }));
+    const code = codeNow();
+    const stop = follow(() => run("wish_progress", { wish: w.id, thinking: now.thinking(), code: pick === "code" ? code.ask() : null }), async (p) => {
+      if (!p) return draw();
+      now.update(p);
+      if (pick === "code") code.update(p);
     });
-    working = { id: w.id, node: now.node, stop };
+    working = { id: w.id, node: now.node, code: code.node, stop };
   }
 
   async function draw(must = false) {
@@ -152,6 +156,7 @@ export async function show(root, { id }) {
         await draw(true);
       })],
       w.result && (newest ? card(w) : h("p", { class: "hint" }, `做出了版本 ${w.result.version}`)),
+      w.result && newest && asking(w),
       ended[w.status] && (w === last() ? stuck(w) : h("p", { class: "hint" }, ended[w.status][0])),
     ];
   }
@@ -160,7 +165,7 @@ export async function show(root, { id }) {
   function stuck(w) {
     const said = w.messages.at(-1);
     return h("div", { class: "bench-box" },
-      h("div", { class: "bench-line" }, h("strong", {}, w.status === "question" ? "先问你一句" : "这次没有做成"), tag(ended[w.status])),
+      h("div", { class: "bench-line" }, h("strong", {}, { question: "先问你一句", cancelled: "停下了" }[w.status] ?? "这次没有做成"), tag(ended[w.status])),
       said?.by === "llm" && h("div", { class: "bench-said" }, h("small", {}, "模型说"), inlineOrBlock(said.text)),
       w.error && inlineOrBlock(w.error),
       w.stuck && h("p", { class: "hint" }, u(w.stuck)),
@@ -185,6 +190,28 @@ export async function show(root, { id }) {
       !busy() && h("div", { class: "buttons" },
         w.base && button("换回以前的…", () => choose(r.app), { needs: "rollback" }),
         w.base && button("看改了哪几行", () => look("lines"))));
+  }
+
+  /** 多要了权限的：替用户写好一句话，由他改了再发。 */
+  function asking(w) {
+    if (!less() || talk.pending !== w.result.version) return null;
+    const names = quoted(talk.asks_more);
+    return h("div", { class: "bench-box" },
+      h("strong", {}, "不想多给权限？"),
+      h("p", {}, "它比正在用的版本多要了", u(names), "。可以让它换个做法，或换回以前的。"),
+      h("div", { class: "buttons" }, less()));
+  }
+
+  function less() {
+    const more = talk.asks_more ?? [];
+    if (more.length === 0 || busy()) return null;
+    return button(more.length > 1 ? "改成不用这些权限的做法" : "改成不用这项权限的做法", () => {
+      const words = `不要用${quoted(more)}的权限，换一种做法；做不到的部分先不做。`;
+      if (!say.value.includes(words)) say.value = [say.value.trimEnd(), words].filter(Boolean).join("\n");
+      folded(false);
+      say.dispatchEvent(new Event("input", { bubbles: true }));
+      say.focus();
+    });
   }
 
   function differences(c, w) {
@@ -255,6 +282,7 @@ export async function show(root, { id }) {
     pick = what;
     right(apps.find((a) => a.app === talk.app)).catch((e) => fill(body, h("p", { class: "error-text" }, message(e))));
     if (small()) folded(true);
+    if (what === "code") working?.stop.now();
   }
 
   /** 右边：新的、正在用的、改了哪几行；要确认的是原来的启用页。 */
@@ -264,14 +292,20 @@ export async function show(root, { id }) {
     // 不能在旁边启用的，整个换成启用页
     const asks = fresh && !talk.enable;
     const lines = !!m?.base && m.result.app === app?.app;
+    if (pick === "code" && !busy()) {
+      // 写好了，或停下了：换成应用，手机上把说话的一块放出来
+      pick = "new";
+      if (small()) folded(false);
+    }
     if (pick === "lines" && !lines || pick === "now" && !(fresh && talk.active !== null)) pick = "new";
-    const mode = [app?.app, app?.ui, pick, asks, talk.pending, talk.active, talk.enable, m?.result.version, compared.key].join(" ");
+    const mode = [app?.app, app?.ui, pick, asks, talk.pending, talk.active, talk.enable, m?.result.version, compared.key, pick === "code" && last().id].join(" ");
     drawTop(app, { fresh, asks, lines });
     drawFoot(app, asks);
     if (mode === shown) return page?.changed();
     shown = mode;
     page?.stop?.();
     page = null;
+    if (pick === "code") return fill(body, working.code);
     if (!app) return fill(body, h("p", { class: "bench-none" }, last().uninstalled ? "应用已经卸载。" : "做好了，在这里先给你看。"));
     if (pick === "lines") {
       return fill(body, h("p", { class: "hint" }, `版本 ${m.result.version} 和版本 ${m.base.version} 比。由系统比出来的。`),
@@ -301,20 +335,31 @@ export async function show(root, { id }) {
   }
 
   function drawTop(app, { fresh, asks, lines }) {
-    const ways = [
+    const code = busy() && ["code", "写的代码"];
+    if (!app && !code) return fill(top);
+    const ways = !app ? [["new", "样子"], code] : [
       ["new", asks ? "启用它" : fresh ? `版本 ${talk.pending}，新的` : "正在用的"],
       fresh && talk.active !== null && ["now", `版本 ${talk.active}，正在用`],
       lines && ["lines", "改了哪几行"],
+      code,
     ].filter(Boolean);
-    fill(top, app && [h("div", { class: "bench-line" }, tile(app), h("div", {}, h("strong", {}, name()),
-      h("p", { class: "hint" }, pick === "lines" ? "只看，不会改" : fresh && !asks && pick === "new" ? "用的是你存着的数据，这里点不了" : asks && pick === "new" ? "看过、同意了才启用" : "只看；要用就打开它"))),
+    // 手机上四样放不下长的
+    const brief = ways.length > 3 && small();
+    if (brief) [ways[0][1], ways[1][1]] = [asks ? "启用它" : "新的", "正在用的"];
+    fill(top, [h("div", { class: "bench-line" }, app && tile(app), h("div", {}, h("strong", {}, app ? name() : "新应用"),
+      h("p", { class: "hint" }, pick === "code" ? "写到一半的代码，只当文字" : !app ? "还在写" : pick === "lines" ? "只看，不会改" : fresh && !asks && pick === "new" ? "用的是你存着的数据，这里点不了" : asks && pick === "new" ? "看过、同意了才启用" : "只看；要用就打开它"))),
     ways.length > 1 && h("div", { class: "segments", role: "radiogroup", "aria-label": "看哪一样" }, ways.map(([v, text]) => h("label", {},
       h("input", { type: "radio", name: "bench-look", value: v, checked: v === pick, onchange: () => look(v) }), h("span", {}, text))))]);
   }
 
   function drawFoot(app, asks) {
+    if (pick === "code") return fill(foot, h("p", {}, "还没有检查，也没有运行。通过检查才换成应用给你看。"));
     if (!app || asks && pick !== "new") return fill(foot, asks && talk.look_first && h("p", {}, u(talk.look_first), "。"));
-    if (asks) return fill(foot);
+    // 手机上说话的一块收着，在露出来的一条上也放一个
+    if (asks) {
+      const b = less();
+      return fill(foot, b && h("div", { class: "bench-down" }, b));
+    }
     if (talk.pending === null) {
       return fill(foot, talk.active !== null && [h("p", {}, `正在用版本 ${talk.active}`), app.ui && app.status === "enabled" && h("a", { class: "button", href: opening(app.app) }, "打开")]);
     }

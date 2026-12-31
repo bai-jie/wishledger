@@ -176,6 +176,7 @@ fn only_a_version_with_nothing_new_to_agree_to_is_enabled_beside() {
     f.says(1, plain(""));
     let id = f.wish("记几条", None).id;
     assert!(why(&f, id).contains("第一次启用"));
+    assert!(f.see_talk(id).asks_more.is_empty());
     f.e.finish_pending("notes");
     // 多要权限
     let more = json!({"state": true, "notify": true});
@@ -193,10 +194,12 @@ fn only_a_version_with_nothing_new_to_agree_to_is_enabled_beside() {
             .iter()
             .any(|x| x.contains("新增 notify"))
     );
+    assert_eq!(f.see_talk(id).asks_more, ["发通知"]);
     f.e.finish_pending("notes");
     // 少了权限也要看
     f.says(4, plain(""));
     f.then(id, "不要提醒了");
+    assert!(f.see_talk(id).asks_more.is_empty());
     assert!(why(&f, id).contains("权限和正在用的版本不一样"));
     f.e.finish_pending("notes");
     // 改了旧例子；再改一次时最近那次许愿没有动它，也要说

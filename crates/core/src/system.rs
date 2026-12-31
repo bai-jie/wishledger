@@ -924,8 +924,13 @@ impl System {
                 diff: c.version_changes(&app, from, to)?,
             },
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
-            Command::WishProgress { wish, thinking } => {
-                Response::WishProgress(c.wish_progress(wish, thinking).map(Box::new))
+            Command::WishProgress {
+                wish,
+                thinking,
+                code,
+            } => {
+                let p = c.wish_progress(wish, thinking, code.as_ref());
+                Response::WishProgress(p.map(Box::new))
             }
             Command::ExplainProgress { app } => {
                 Response::ExplainProgress(c.explain_progress(&app).map(Box::new))

@@ -661,7 +661,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
-                lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
+                odd = {1: "<b>line1</b>();\\n", 2: "\\u202eline2();\\n"}
+                lines = (("content", odd.get(i, f"line{i}();\\n"), 0.2) for i in range(300))
                 # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度。要看清的几处停下等放行：机器忙时，只停几秒会错过
                 more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", None if i in (29, 59) else 0.1) for i in range(60)]
                 long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), None if n == 2000 else 2) for n in range(0, 8000, 2000)]

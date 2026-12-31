@@ -42,7 +42,9 @@ use crate::{
     optional::OptionalAnswer,
     picking::PickedFile,
     ports::{PortSpec, PortsInfo},
-    progress::{ChatProgress, ExplainProgress, FileProgress, TrialProgress, WishProgress},
+    progress::{
+        ChatProgress, CodeSeen, ExplainProgress, FileProgress, TrialProgress, WishProgress,
+    },
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -688,6 +690,9 @@ pub enum Command {
         wish: i64,
         #[serde(default)]
         thinking: bool,
+        /// 也要写到一半的代码，从这里接着
+        #[serde(default)]
+        code: Option<CodeSeen>,
     },
     /// 正在进行的解释说到哪里了；没有在进行则为空
     ExplainProgress {

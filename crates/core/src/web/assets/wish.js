@@ -159,7 +159,7 @@ async function one(root, { id }) {
   function watch() {
     if (unfollow) return;
     busy(true);
-    now = wishNow();
+    now = wishNow(h("a", { class: "see-code", href: `#/bench/${wish}?look=code` }, "看它写的代码"));
     unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking() }), async (p) => {
       if (p) now.update(p);
       else await draw();

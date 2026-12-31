@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::{
+    builtin::changes::diff,
     core::Core,
     explain::{self, Said},
     ledger::DbResult,
@@ -29,9 +30,18 @@ use crate::{
 
 /// 看前几次的用时。
 const RECENT: i64 = 5;
+/// 回答里写代码的字段，和它在应用包里的名字。
+const SOURCE: &str = "source";
+const MAIN: &str = "main";
 /// 写出的词元数比这少的，多半是问了个问题或说做不到，不能当写应用的参考；0 是对方没有报告。
 const SHORT: i64 = 1000;
 const MAX_MESSAGE: usize = 4000;
+/// 写到一半的代码：一次最多给多少字节，一共最多给多少。应用的代码最长也就这么多，再长的反正通不过检查。
+const CODE_PIECE: usize = 64 << 10;
+const MAX_CODE: usize = 256 << 10;
+/// 上一次为什么没通过：最多给几条，每条多少字。
+const MAX_WHY: usize = 20;
+const MAX_WHY_TEXT: usize = 1000;
 
 /// 许愿写一次分成的几步，按发生的先后。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -95,6 +105,53 @@ pub struct WishProgress {
     pub message: Option<String>,
     /// 思考的最后一段；要了才给
     pub thinking: Option<String>,
+    /// 写到一半的代码；要了才给，用外部命令写的没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeProgress>,
+}
+
+/// 上次看代码看到哪里，接着要后面的。
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodeSeen {
+    /// 上次的 `CodeProgress::mark`；第一次写空的
+    #[serde(default)]
+    pub mark: String,
+    /// 上次的 `CodeProgress::next`
+    #[serde(default)]
+    pub from: usize,
+    /// 代码写完了的话，也要和以前的比出改了哪几行
+    #[serde(default)]
+    pub changes: bool,
+}
+
+/// 模型写到一半的代码。没有检查过，也没有运行过，只当文字显示。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodeProgress {
+    /// 是哪一遍写的；和上次的不同就是从头写了，前面的要换掉
+    pub mark: String,
+    /// `text` 从第几个字节开始
+    pub from: usize,
+    pub text: String,
+    /// 下次从这里接着要
+    pub next: usize,
+    /// 代码写完了，在写别的或在检查
+    pub whole: bool,
+    /// 太长，后面的不给了
+    pub cut: bool,
+    /// 上一次为什么没有通过检查
+    pub why: Vec<String>,
+    /// 改了哪几行；写完了、要了、有可比的才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<CodeChanges>,
+}
+
+/// 刚写完的代码和以前的比，由系统比出来。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodeChanges {
+    /// 和应用的哪个版本比；空的是和这次许愿里上一次写的比
+    pub version: Option<u32>,
+    /// 空的是一个字也没变
+    pub diff: String,
 }
 
 /// 一次解释正做到哪里。
@@ -231,8 +288,15 @@ impl Chat {
 struct Tracker {
     began: Instant,
     before: Vec<Attempt>,
+    /// 上一次写的代码，和为什么没通过
+    last: Option<Arc<Last>>,
     /// 现在写的这一次
     round: Round,
+}
+
+struct Last {
+    source: Option<String>,
+    why: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -287,6 +351,7 @@ impl Board {
         let t = all.entry(w.id).or_insert_with(|| Tracker {
             began: now,
             before: vec![],
+            last: None,
             round: Round::new(),
         });
         match w.stage {
@@ -301,6 +366,13 @@ impl Board {
                     // 别的都没有问题才会走到证明这一步
                     unproven: t.round.prove.is_some(),
                 });
+                let why = w.calls.last().map_or(&[][..], |c| &c.problems);
+                t.last = Some(Arc::new(Last {
+                    source: t.round.live.as_deref().and_then(source_of),
+                    why: (why.iter().take(MAX_WHY))
+                        .map(|p| clip(p, MAX_WHY_TEXT))
+                        .collect(),
+                }));
                 t.round = Round::new();
             }
             _ => {}
@@ -443,8 +515,13 @@ impl Core {
         Ok(range(&all))
     }
 
-    /// 没有在进行则为空。`thinking`：也要思考的内容。
-    pub fn wish_progress(&self, id: i64, thinking: bool) -> Option<WishProgress> {
+    /// 没有在进行则为空。`thinking`：也要思考的内容；`code`：也要写到一半的代码，从这里接着。
+    pub fn wish_progress(
+        &self,
+        id: i64,
+        thinking: bool,
+        code: Option<&CodeSeen>,
+    ) -> Option<WishProgress> {
         let t = lock(&self.progress.wishes).get(&id).cloned()?;
         let now = Instant::now();
         let live = t.round.live.as_deref();
@@ -454,6 +531,7 @@ impl Core {
             (!m.is_empty()).then(|| clip(m, MAX_MESSAGE))
         });
         let steps = steps(&t.round, now);
+        let code = code.and_then(|seen| self.code_progress(id, &t, seen));
         Some(WishProgress {
             ms: ms(t.began, now),
             before: t.before,
@@ -465,7 +543,56 @@ impl Core {
                 .filter(|_| thinking)
                 .map(Live::thinking)
                 .filter(|t| !t.is_empty()),
+            code,
         })
+    }
+
+    fn code_progress(&self, id: i64, t: &Tracker, seen: &CodeSeen) -> Option<CodeProgress> {
+        let live = t.round.live.as_deref()?;
+        let now = live.seen();
+        let source = source_of(live).unwrap_or_default();
+        let mark = format!("{}.{}", t.before.len(), now.times);
+        // 后面又写了别的字段，或已经在检查，代码就是写完了
+        let whole = t.round.types.is_some()
+            || (now.fields.iter().position(|(f, _)| f.name == SOURCE))
+                .is_some_and(|i| i + 1 < now.fields.len());
+        let all = upto(&source, MAX_CODE);
+        let from = match seen.mark == mark && all.is_char_boundary(seen.from) {
+            true => seen.from,
+            false => 0,
+        };
+        let text = upto(&all[from..], CODE_PIECE);
+        let cut = all.len() < source.len();
+        let changes = (seen.changes && whole && !cut)
+            .then(|| self.code_changes(id, t, &source))
+            .flatten();
+        Some(CodeProgress {
+            mark,
+            from,
+            text: text.into(),
+            next: from + text.len(),
+            whole,
+            cut,
+            why: t.last.as_ref().map_or(vec![], |l| l.why.clone()),
+            changes,
+        })
+    }
+
+    /// 写过一次的和上一次比，看它怎样改问题；第一次写的和要改的版本比。
+    fn code_changes(&self, id: i64, t: &Tracker, source: &str) -> Option<CodeChanges> {
+        let (version, old) = match t.last.as_ref().and_then(|l| l.source.as_ref()) {
+            Some(s) => (None, s.clone()),
+            None => {
+                let base = self.wish(id).ok()?.base?;
+                let (mut p, _) = self.package(&base.app, base.version).ok()??;
+                (Some(base.version), p.sources.remove(MAIN)?)
+            }
+        };
+        let diff = match old == source {
+            true => String::new(),
+            false => diff("main.ts", Some(old.as_bytes()), Some(source.as_bytes())).0,
+        };
+        Some(CodeChanges { version, diff })
     }
 
     /// 这个应用正在进行的对话；没有则为空。`request`、`from`：上次看到哪个请求的哪里。
@@ -556,6 +683,19 @@ impl Core {
     }
 }
 
+/// 写到现在的代码。
+fn source_of(live: &Live) -> Option<String> {
+    match complete(&live.text())?[SOURCE].take() {
+        Value::String(s) if !s.is_empty() => Some(s),
+        _ => None,
+    }
+}
+
+/// 开头最多这么多字节，不切开一个字。
+fn upto(s: &str, max: usize) -> &str {
+    &s[..s.floor_char_boundary(max)]
+}
+
 /// 最快和最慢的。只说发生过的，不推测这次要多久：同一个模型，简单的和难的需求能差几倍。
 /// 不到 3 次就不说。
 fn range(all: &[u64]) -> Option<(u64, u64)> {
@@ -590,7 +730,7 @@ fn steps(r: &Round, now: Instant) -> Vec<Step> {
             for (f, t) in s.fields {
                 let kind = match f.name.as_str() {
                     "manifest" => StepKind::Manifest,
-                    "source" => StepKind::Code,
+                    SOURCE => StepKind::Code,
                     "examples" => StepKind::Examples,
                     _ => StepKind::Message,
                 };

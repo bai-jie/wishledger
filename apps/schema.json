@@ -9172,6 +9172,102 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "say_next"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "text": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "command",
+          "wish"
+        ],
+        "description": "接着 `wish` 再说一句：正在写就先排着，做好了就对应用现在的版本再许一次愿。\n做好后同样只是待启用版本。`text` 为空：把停住的、排着的接着做"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "unsay_next"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "said": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "wish",
+          "said"
+        ],
+        "description": "撤回还排着的一句；`said` 是它的 `id`"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "wish_talk"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "command",
+          "wish"
+        ],
+        "description": "和这次许愿一串的全部，以及做出来的应用现在怎样"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "look_changes"
+          },
+          "app": {
+            "type": "string"
+          },
+          "from": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "to": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "from",
+          "to"
+        ],
+        "description": "两个版本看起来差在哪里：用同样的数据、同一时刻各画一次来比，另有权限、设置和例子。\n只读，也不能看还没有确认过权限、不能一步启用的版本的界面"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "check_fix"
           },
           "run": {
@@ -9296,6 +9392,33 @@
           "thinking": {
             "type": "boolean",
             "default": false
+          },
+          "code": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "mark": {
+                "type": "string",
+                "description": "上次的 `CodeProgress::mark`；第一次写空的",
+                "default": ""
+              },
+              "from": {
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0,
+                "description": "上次的 `CodeProgress::next`",
+                "default": 0
+              },
+              "changes": {
+                "type": "boolean",
+                "description": "代码写完了的话，也要和以前的比出改了哪几行",
+                "default": false
+              }
+            },
+            "description": "也要写到一半的代码，从这里接着",
+            "default": null
           }
         },
         "required": [
@@ -9667,6 +9790,30 @@
           "version"
         ],
         "description": "换回旧版本。权限和正在用的相同则立即生效，否则要重新确认和预演"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "check_rollback"
+          },
+          "app": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "command",
+          "app",
+          "version"
+        ],
+        "description": "换回这个版本会怎样：会不会马上生效，数据会不会变。什么也不改"
       },
       {
         "type": "object",
@@ -32390,6 +32537,1609 @@
         "properties": {
           "result": {
             "type": "string",
+            "const": "wish_talk"
+          },
+          "data": {
+            "description": "一次接一次说下来的许愿。",
+            "type": "object",
+            "properties": {
+              "app": {
+                "description": "做的是哪个应用；还没有做出来则为空",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "wishes": {
+                "description": "旧的在前，最多最近 30 次",
+                "type": "array",
+                "items": {
+                  "description": "一次许愿。`id` 是那条用户命令在账本里的编号。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "status": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "cancelled"
+                          ]
+                        },
+                        {
+                          "description": "正在进行，看 `stage`",
+                          "type": "string",
+                          "const": "working"
+                        },
+                        {
+                          "description": "模型有问题要问用户，用 `ReplyWish` 回答",
+                          "type": "string",
+                          "const": "question"
+                        },
+                        {
+                          "description": "模型说做不到，原因在最后一条 `messages`",
+                          "type": "string",
+                          "const": "impossible"
+                        },
+                        {
+                          "description": "出错，或一直没有通过检查；原因在 `error`",
+                          "type": "string",
+                          "const": "failed"
+                        },
+                        {
+                          "description": "已安装为待启用版本，见 `result`",
+                          "type": "string",
+                          "const": "installed"
+                        }
+                      ]
+                    },
+                    "stage": {
+                      "description": "只在进行中有",
+                      "anyOf": [
+                        {
+                          "oneOf": [
+                            {
+                              "description": "等模型写",
+                              "type": "string",
+                              "const": "writing"
+                            },
+                            {
+                              "description": "检查类型、跑例子",
+                              "type": "string",
+                              "const": "checking"
+                            }
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "base": {
+                      "description": "要修改的应用和它原来的版本；没有表示新做一个",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "app": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "app",
+                        "version"
+                      ]
+                    },
+                    "fix": {
+                      "description": "修的是哪次运行；没有表示不是在修",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "run": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "to": {
+                          "description": "材料发给谁；和许愿的说明里的相同",
+                          "type": "string"
+                        },
+                        "with": {
+                          "description": "带上了哪些材料",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "digest": {
+                          "description": "发出去的材料的标识：接着做之前核对，变了就不再发",
+                          "type": "string"
+                        },
+                        "model": {
+                          "description": "用户看的时候是哪个模型（模型服务、地址、参数都算）的标识；变了也不再发",
+                          "type": "string"
+                        },
+                        "tried": {
+                          "description": "模型写过了，算修过一次；中途退出、模型服务不回答等不算",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "run",
+                        "to",
+                        "with",
+                        "digest",
+                        "model",
+                        "tried"
+                      ]
+                    },
+                    "messages": {
+                      "description": "用户和模型说过的话。模型的话只供参考，不是事实",
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "by": {
+                            "type": "string",
+                            "enum": [
+                              "user",
+                              "llm"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          },
+                          "time": {
+                            "type": "integer",
+                            "format": "int64"
+                          }
+                        },
+                        "required": [
+                          "by",
+                          "text",
+                          "time"
+                        ]
+                      }
+                    },
+                    "calls": {
+                      "type": "array",
+                      "items": {
+                        "description": "模型写了一次，和检查结果。",
+                        "type": "object",
+                        "properties": {
+                          "time": {
+                            "type": "integer",
+                            "format": "int64"
+                          },
+                          "model": {
+                            "description": "用的模型；对方没有说则为空",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "cost": {
+                            "description": "花费；不知道时为空",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "amount": {
+                                "type": "number",
+                                "format": "double"
+                              },
+                              "unit": {
+                                "description": "单位，如 `美元`",
+                                "type": "string"
+                              },
+                              "estimated": {
+                                "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                                "type": "boolean"
+                              },
+                              "partial": {
+                                "description": "只知道一部分，实际不止这些",
+                                "type": "boolean"
+                              }
+                            },
+                            "additionalProperties": false,
+                            "required": [
+                              "amount",
+                              "unit",
+                              "estimated"
+                            ]
+                          },
+                          "conversation": {
+                            "description": "对方的对话编号",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "problems": {
+                            "description": "检查出的问题；为空表示没有问题",
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "time",
+                          "problems"
+                        ]
+                      }
+                    },
+                    "costs": {
+                      "description": "总花费，每种单位一项。外部命令不知道花了多少时（超时、取消、没有报告）按命令里写的单次上限算",
+                      "type": "array",
+                      "items": {
+                        "description": "花了多少。不同单位的不能相加，也不换算。",
+                        "type": "object",
+                        "properties": {
+                          "amount": {
+                            "type": "number",
+                            "format": "double"
+                          },
+                          "unit": {
+                            "description": "单位，如 `美元`",
+                            "type": "string"
+                          },
+                          "estimated": {
+                            "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                            "type": "boolean"
+                          },
+                          "partial": {
+                            "description": "只知道一部分，实际不止这些",
+                            "type": "boolean"
+                          }
+                        },
+                        "additionalProperties": false,
+                        "required": [
+                          "amount",
+                          "unit",
+                          "estimated"
+                        ]
+                      }
+                    },
+                    "result": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "app": {
+                          "type": "string"
+                        },
+                        "version": {
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        },
+                        "examples": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "problems": {
+                                "description": "为空表示通过",
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "name",
+                              "problems"
+                            ]
+                          }
+                        },
+                        "example_changes": {
+                          "description": "改了或去掉了旧例子的排在前面，要单独给用户看",
+                          "type": "array",
+                          "items": {
+                            "description": "修改应用时，新版本和旧版本的例子的差别。",
+                            "type": "object",
+                            "properties": {
+                              "name": {
+                                "type": "string"
+                              },
+                              "before": {
+                                "description": "没有表示是新增的",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "settings": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    },
+                                    "default": {}
+                                  },
+                                  "message": {
+                                    "description": "交给 actor 的消息；默认是手动触发事件"
+                                  },
+                                  "requests": {
+                                    "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "capability": {
+                                          "type": "string"
+                                        },
+                                        "args": true,
+                                        "reply": {
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "ok": true
+                                              },
+                                              "required": [
+                                                "ok"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "error": {
+                                                  "description": "失败的回复：错误类型和说明。",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "code": {
+                                                      "description": "失败回复的错误类型。",
+                                                      "oneOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "not_found",
+                                                            "already_exists",
+                                                            "unsupported",
+                                                            "deadlock",
+                                                            "limit_exceeded",
+                                                            "network",
+                                                            "timeout",
+                                                            "failed"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "description": "没有得到允许",
+                                                          "type": "string",
+                                                          "const": "denied"
+                                                        },
+                                                        {
+                                                          "description": "参数不符合能力的格式",
+                                                          "type": "string",
+                                                          "const": "invalid_args"
+                                                        },
+                                                        {
+                                                          "description": "执行前发现现状和预演时不同",
+                                                          "type": "string",
+                                                          "const": "changed"
+                                                        },
+                                                        {
+                                                          "description": "跨文件系统移动",
+                                                          "type": "string",
+                                                          "const": "cross_device"
+                                                        },
+                                                        {
+                                                          "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                                          "type": "string",
+                                                          "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "message": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "code",
+                                                    "message"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "error"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "capability",
+                                        "args"
+                                      ]
+                                    },
+                                    "default": []
+                                  },
+                                  "fails_with": {
+                                    "description": "预期这次运行以失败结束，错误信息里要包含这段文字",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "now": {
+                                    "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "data": {
+                                    "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "ports": {
+                                    "description": "用了 `port` 权限的：别的设备和它们给的端口，`port.list` 照它回答，格式一样，可以只写 name 和 ports 里的\nport、name、kind、number。打开、关掉也自动模拟，地址是 127.0.0.1 加上（10000 + number）",
+                                    "type": "array",
+                                    "items": true
+                                  },
+                                  "steps": {
+                                    "description": "在界面上做的事",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "界面上的一步。读写数据、时间、随机数自动模拟，不用写。",
+                                      "type": "object",
+                                      "properties": {
+                                        "act": {
+                                          "description": "点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面",
+                                          "type": [
+                                            "object",
+                                            "null"
+                                          ],
+                                          "properties": {
+                                            "name": {
+                                              "description": "操作名，由你自己起，如 \"add\"",
+                                              "type": "string"
+                                            },
+                                            "data": {
+                                              "description": "带给 `act` 的数据，如这一条的编号"
+                                            }
+                                          },
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "name"
+                                          ]
+                                        },
+                                        "search": {
+                                          "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "canvas": {
+                                          "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                          "type": "array",
+                                          "items": {
+                                            "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
+                                            "type": "object",
+                                            "properties": {
+                                              "name": {
+                                                "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "tap": {
+                                                "description": "点哪个图形",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "drag": {
+                                                "description": "拖哪个图形",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "to": {
+                                                "description": "拖到哪个图形的中间",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "key": {
+                                                "description": "按一下哪个键",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "input": {
+                                                "description": "在输入框里填好这些字，按回车",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "on": {
+                                                "description": "按键、填字时，在哪个图形上",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "wait": {
+                                                "description": "等多少毫秒",
+                                                "type": [
+                                                  "integer",
+                                                  "null"
+                                                ],
+                                                "format": "uint32",
+                                                "minimum": 0
+                                              },
+                                              "leave": {
+                                                "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                                "type": [
+                                                  "boolean",
+                                                  "null"
+                                                ]
+                                              }
+                                            },
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "values": {
+                                          "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
+                                          "type": "object",
+                                          "additionalProperties": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "requests": {
+                                          "description": "这一步发出的其他请求（不含读写数据、时间和随机数）和给它的回复",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "capability": {
+                                                "type": "string"
+                                              },
+                                              "args": true,
+                                              "reply": {
+                                                "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "ok": true
+                                                    },
+                                                    "required": [
+                                                      "ok"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "error": {
+                                                        "description": "失败的回复：错误类型和说明。",
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "code": {
+                                                            "description": "失败回复的错误类型。",
+                                                            "oneOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                  "not_found",
+                                                                  "already_exists",
+                                                                  "unsupported",
+                                                                  "deadlock",
+                                                                  "limit_exceeded",
+                                                                  "network",
+                                                                  "timeout",
+                                                                  "failed"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "description": "没有得到允许",
+                                                                "type": "string",
+                                                                "const": "denied"
+                                                              },
+                                                              {
+                                                                "description": "参数不符合能力的格式",
+                                                                "type": "string",
+                                                                "const": "invalid_args"
+                                                              },
+                                                              {
+                                                                "description": "执行前发现现状和预演时不同",
+                                                                "type": "string",
+                                                                "const": "changed"
+                                                              },
+                                                              {
+                                                                "description": "跨文件系统移动",
+                                                                "type": "string",
+                                                                "const": "cross_device"
+                                                              },
+                                                              {
+                                                                "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                                                "type": "string",
+                                                                "const": "unavailable"
+                                                              },
+                                                              {
+                                                                "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                                "type": "string",
+                                                                "const": "uncertain"
+                                                              }
+                                                            ]
+                                                          },
+                                                          "message": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "code",
+                                                          "message"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "error"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ],
+                                                "default": {
+                                                  "ok": {}
+                                                }
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "capability",
+                                              "args"
+                                            ]
+                                          }
+                                        },
+                                        "shows": {
+                                          "description": "做完之后界面上有这些文字",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "hides": {
+                                          "description": "做完之后界面上没有这些文字",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "input_error": {
+                                          "description": "预期应用说填得不对（`InputError`），说明里要包含这段文字",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "name"
+                                ]
+                              },
+                              "after": {
+                                "description": "没有表示去掉了",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "settings": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "type": "string"
+                                    },
+                                    "default": {}
+                                  },
+                                  "message": {
+                                    "description": "交给 actor 的消息；默认是手动触发事件"
+                                  },
+                                  "requests": {
+                                    "description": "预期发出的请求（不计顺序）和给它的回复。读数据、看时间、取随机数按 `data` 和 `now` 自动回答，\n不用写。写了 `steps` 时写在每一步里",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "capability": {
+                                          "type": "string"
+                                        },
+                                        "args": true,
+                                        "reply": {
+                                          "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
+                                          "oneOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "ok": true
+                                              },
+                                              "required": [
+                                                "ok"
+                                              ],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "error": {
+                                                  "description": "失败的回复：错误类型和说明。",
+                                                  "type": "object",
+                                                  "properties": {
+                                                    "code": {
+                                                      "description": "失败回复的错误类型。",
+                                                      "oneOf": [
+                                                        {
+                                                          "type": "string",
+                                                          "enum": [
+                                                            "not_found",
+                                                            "already_exists",
+                                                            "unsupported",
+                                                            "deadlock",
+                                                            "limit_exceeded",
+                                                            "network",
+                                                            "timeout",
+                                                            "failed"
+                                                          ]
+                                                        },
+                                                        {
+                                                          "description": "没有得到允许",
+                                                          "type": "string",
+                                                          "const": "denied"
+                                                        },
+                                                        {
+                                                          "description": "参数不符合能力的格式",
+                                                          "type": "string",
+                                                          "const": "invalid_args"
+                                                        },
+                                                        {
+                                                          "description": "执行前发现现状和预演时不同",
+                                                          "type": "string",
+                                                          "const": "changed"
+                                                        },
+                                                        {
+                                                          "description": "跨文件系统移动",
+                                                          "type": "string",
+                                                          "const": "cross_device"
+                                                        },
+                                                        {
+                                                          "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                                          "type": "string",
+                                                          "const": "unavailable"
+                                                        },
+                                                        {
+                                                          "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                          "type": "string",
+                                                          "const": "uncertain"
+                                                        }
+                                                      ]
+                                                    },
+                                                    "message": {
+                                                      "type": "string"
+                                                    }
+                                                  },
+                                                  "required": [
+                                                    "code",
+                                                    "message"
+                                                  ]
+                                                }
+                                              },
+                                              "required": [
+                                                "error"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          ],
+                                          "default": {
+                                            "ok": {}
+                                          }
+                                        }
+                                      },
+                                      "additionalProperties": false,
+                                      "required": [
+                                        "capability",
+                                        "args"
+                                      ]
+                                    },
+                                    "default": []
+                                  },
+                                  "fails_with": {
+                                    "description": "预期这次运行以失败结束，错误信息里要包含这段文字",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "now": {
+                                    "description": "现在几点，如 \"2026-01-15T10:00:00+08:00\"",
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "data": {
+                                    "description": "一开始保存着的数据，键 → 值；不写就是什么都没有保存",
+                                    "type": "object",
+                                    "additionalProperties": true
+                                  },
+                                  "ports": {
+                                    "description": "用了 `port` 权限的：别的设备和它们给的端口，`port.list` 照它回答，格式一样，可以只写 name 和 ports 里的\nport、name、kind、number。打开、关掉也自动模拟，地址是 127.0.0.1 加上（10000 + number）",
+                                    "type": "array",
+                                    "items": true
+                                  },
+                                  "steps": {
+                                    "description": "在界面上做的事",
+                                    "type": "array",
+                                    "items": {
+                                      "description": "界面上的一步。读写数据、时间、随机数自动模拟，不用写。",
+                                      "type": "object",
+                                      "properties": {
+                                        "act": {
+                                          "description": "点哪个按钮、勾选框或提交哪个表单：和界面里写的 `action` 相同。不写就只看界面",
+                                          "type": [
+                                            "object",
+                                            "null"
+                                          ],
+                                          "properties": {
+                                            "name": {
+                                              "description": "操作名，由你自己起，如 \"add\"",
+                                              "type": "string"
+                                            },
+                                            "data": {
+                                              "description": "带给 `act` 的数据，如这一条的编号"
+                                            }
+                                          },
+                                          "additionalProperties": false,
+                                          "required": [
+                                            "name"
+                                          ]
+                                        },
+                                        "search": {
+                                          "description": "在写了 `search_all` 的地方搜这些字；之后几步也一直搜着，写 \"\" 就是不搜了",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        },
+                                        "canvas": {
+                                          "description": "在画布上做的，按顺序；它因此发出的操作会交给 `act`。同时写了上面的 `act`，发出的就要和它完全一样",
+                                          "type": "array",
+                                          "items": {
+                                            "description": "在画布上做的一下，写一样，如 {\"tap\": \"card/1\"}、{\"drag\": \"card/1\", \"to\": \"column/done\"}、{\"key\": \"ArrowLeft\"}、\n{\"input\": \"买菜\"}、{\"wait\": 500}、{\"leave\": true}。",
+                                            "type": "object",
+                                            "properties": {
+                                              "name": {
+                                                "description": "界面里有几块画布时，写是哪一块的 `name`",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "tap": {
+                                                "description": "点哪个图形",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "drag": {
+                                                "description": "拖哪个图形",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "to": {
+                                                "description": "拖到哪个图形的中间",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "key": {
+                                                "description": "按一下哪个键",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "input": {
+                                                "description": "在输入框里填好这些字，按回车",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "on": {
+                                                "description": "按键、填字时，在哪个图形上",
+                                                "type": [
+                                                  "string",
+                                                  "null"
+                                                ]
+                                              },
+                                              "wait": {
+                                                "description": "等多少毫秒",
+                                                "type": [
+                                                  "integer",
+                                                  "null"
+                                                ],
+                                                "format": "uint32",
+                                                "minimum": 0
+                                              },
+                                              "leave": {
+                                                "description": "写 true：离开这一页或切到后台（收到 leave）；后面还有别的，就是又回来了",
+                                                "type": [
+                                                  "boolean",
+                                                  "null"
+                                                ]
+                                              }
+                                            },
+                                            "additionalProperties": false
+                                          }
+                                        },
+                                        "values": {
+                                          "description": "表单里填的；没写的字段用原来的值。勾选框不用写",
+                                          "type": "object",
+                                          "additionalProperties": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "requests": {
+                                          "description": "这一步发出的其他请求（不含读写数据、时间和随机数）和给它的回复",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "object",
+                                            "properties": {
+                                              "capability": {
+                                                "type": "string"
+                                              },
+                                              "args": true,
+                                              "reply": {
+                                                "description": "不写就是做成了。回复里只写代码会用到的几项，其余的自动补上平常的值",
+                                                "oneOf": [
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "ok": true
+                                                    },
+                                                    "required": [
+                                                      "ok"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  },
+                                                  {
+                                                    "type": "object",
+                                                    "properties": {
+                                                      "error": {
+                                                        "description": "失败的回复：错误类型和说明。",
+                                                        "type": "object",
+                                                        "properties": {
+                                                          "code": {
+                                                            "description": "失败回复的错误类型。",
+                                                            "oneOf": [
+                                                              {
+                                                                "type": "string",
+                                                                "enum": [
+                                                                  "not_found",
+                                                                  "already_exists",
+                                                                  "unsupported",
+                                                                  "deadlock",
+                                                                  "limit_exceeded",
+                                                                  "network",
+                                                                  "timeout",
+                                                                  "failed"
+                                                                ]
+                                                              },
+                                                              {
+                                                                "description": "没有得到允许",
+                                                                "type": "string",
+                                                                "const": "denied"
+                                                              },
+                                                              {
+                                                                "description": "参数不符合能力的格式",
+                                                                "type": "string",
+                                                                "const": "invalid_args"
+                                                              },
+                                                              {
+                                                                "description": "执行前发现现状和预演时不同",
+                                                                "type": "string",
+                                                                "const": "changed"
+                                                              },
+                                                              {
+                                                                "description": "跨文件系统移动",
+                                                                "type": "string",
+                                                                "const": "cross_device"
+                                                              },
+                                                              {
+                                                                "description": "没有应用实现这种能力，或实现它的应用已停用",
+                                                                "type": "string",
+                                                                "const": "unavailable"
+                                                              },
+                                                              {
+                                                                "description": "往网站提交时，发出去了却没有等到回复：不知道有没有成功，不要自己再试",
+                                                                "type": "string",
+                                                                "const": "uncertain"
+                                                              }
+                                                            ]
+                                                          },
+                                                          "message": {
+                                                            "type": "string"
+                                                          }
+                                                        },
+                                                        "required": [
+                                                          "code",
+                                                          "message"
+                                                        ]
+                                                      }
+                                                    },
+                                                    "required": [
+                                                      "error"
+                                                    ],
+                                                    "additionalProperties": false
+                                                  }
+                                                ],
+                                                "default": {
+                                                  "ok": {}
+                                                }
+                                              }
+                                            },
+                                            "additionalProperties": false,
+                                            "required": [
+                                              "capability",
+                                              "args"
+                                            ]
+                                          }
+                                        },
+                                        "shows": {
+                                          "description": "做完之后界面上有这些文字",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "hides": {
+                                          "description": "做完之后界面上没有这些文字",
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "input_error": {
+                                          "description": "预期应用说填得不对（`InputError`），说明里要包含这段文字",
+                                          "type": [
+                                            "string",
+                                            "null"
+                                          ]
+                                        }
+                                      },
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "additionalProperties": false,
+                                "required": [
+                                  "name"
+                                ]
+                              },
+                              "old_result": {
+                                "description": "用新代码跑旧例子的结果：不通过说明应用对同样的输入做法变了",
+                                "type": [
+                                  "object",
+                                  "null"
+                                ],
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "problems": {
+                                    "description": "为空表示通过",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "problems"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "name"
+                            ]
+                          }
+                        },
+                        "fix": {
+                          "description": "修一次失败的运行时：怎样证明修好了，权限有没有变大",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "failed": {
+                              "description": "那次运行失败了；没有失败的是结果不对",
+                              "type": "boolean"
+                            },
+                            "proof": {
+                              "description": "能证明的新例子，和旧代码跑它时不对的地方。失败了的：旧代码以同样的错误失败；\n结果不对的：旧代码通不过。新代码都通过。为空表示没能证明",
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "problems": {
+                                    "description": "为空表示通过",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "problems"
+                                ]
+                              }
+                            },
+                            "explained": {
+                              "description": "新代码遇到这些例子仍会失败，只是会说明原因：不算修好",
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "problems": {
+                                    "description": "为空表示通过",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "problems"
+                                ]
+                              }
+                            },
+                            "refused": {
+                              "description": "旧代码在界面操作里出错，新代码说是填得不对：没有处理，也不算修好",
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "problems": {
+                                    "description": "为空表示通过",
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "problems"
+                                ]
+                              }
+                            },
+                            "no_example_reason": {
+                              "description": "模型说为什么没法写成例子",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "wider": {
+                              "description": "比正在用的版本多要的：权限、供别人请求的能力、把内容送出去的路",
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "wider_than": {
+                              "description": "和哪个版本比的；空表示还没有启用过，`wider` 是全部",
+                              "type": [
+                                "integer",
+                                "null"
+                              ],
+                              "format": "uint32",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "failed",
+                            "proof",
+                            "explained",
+                            "refused",
+                            "wider"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "app",
+                        "version",
+                        "examples",
+                        "example_changes"
+                      ]
+                    },
+                    "error": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "started": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "updated": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "erased": {
+                      "description": "说过的话、检查结果等内容已由用户删除",
+                      "type": "boolean"
+                    },
+                    "uninstalled": {
+                      "description": "它修改或做出来的应用后来卸载了；现在就算有同名的，也不是那一个",
+                      "type": "boolean"
+                    },
+                    "stuck": {
+                      "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "status",
+                    "messages",
+                    "calls",
+                    "costs",
+                    "started",
+                    "updated",
+                    "erased"
+                  ]
+                }
+              },
+              "waiting": {
+                "description": "排着的话，先说的在前",
+                "type": "array",
+                "items": {
+                  "description": "写的时候说的、还排着的一句。",
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "description": "那条用户命令的编号；开始做时就是那次许愿的编号",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "text": {
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "text",
+                    "time"
+                  ]
+                }
+              },
+              "costs": {
+                "description": "一共花了多少，每种单位一项",
+                "type": "array",
+                "items": {
+                  "description": "花了多少。不同单位的不能相加，也不换算。",
+                  "type": "object",
+                  "properties": {
+                    "amount": {
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "unit": {
+                      "description": "单位，如 `美元`",
+                      "type": "string"
+                    },
+                    "estimated": {
+                      "description": "对方没有报告，按单价估算的；几次的总数里只要有一次是估算的就算",
+                      "type": "boolean"
+                    },
+                    "partial": {
+                      "description": "只知道一部分，实际不止这些",
+                      "type": "boolean"
+                    }
+                  },
+                  "additionalProperties": false,
+                  "required": [
+                    "amount",
+                    "unit",
+                    "estimated"
+                  ]
+                }
+              },
+              "active": {
+                "description": "正在用的版本",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "pending": {
+                "description": "待启用的版本",
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "format": "uint32",
+                "minimum": 0
+              },
+              "enable": {
+                "description": "可以在旁边直接启用待启用的版本：启用时交给 `AgreeAndEnable` 的 `seen`",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "look_first": {
+                "description": "有待启用的版本，但要到启用页去看，为什么",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "asks_more": {
+                "description": "待启用的版本比正在用的多要了哪些权限，短名字；第一次启用的不算多要",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "wishes",
+              "waiting",
+              "costs"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "look_changes"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "to": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "places": {
+                "description": "界面上不同的地方；画不出来时为空，见 `not_drawn`",
+                "type": "array",
+                "items": {
+                  "description": "界面上的一处不同。",
+                  "type": "object",
+                  "properties": {
+                    "how": {
+                      "type": "string",
+                      "enum": [
+                        "new",
+                        "gone",
+                        "changed"
+                      ]
+                    },
+                    "what": {
+                      "description": "是什么部件，如“按钮”",
+                      "type": "string"
+                    },
+                    "name": {
+                      "description": "应用给它写的名字或文字；没有则为空",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "at": {
+                      "description": "在新的界面里的位置（JSON Pointer）；去掉的没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "how",
+                    "what"
+                  ]
+                }
+              },
+              "more": {
+                "description": "还有几处没有列出来",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0,
+                "default": 0
+              },
+              "same": {
+                "description": "两次画出来完全一样",
+                "type": "boolean"
+              },
+              "canvas": {
+                "description": "界面里有画布，画布里面画了什么比不出来",
+                "type": "boolean"
+              },
+              "not_drawn": {
+                "description": "没法比界面，为什么",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "others": {
+                "description": "权限、什么时候运行、设置等的变化",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "old_examples": {
+                "description": "改了或去掉了的旧例子",
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "places",
+              "same",
+              "others",
+              "old_examples"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "rollback_check"
+          },
+          "data": {
+            "description": "换回一个版本会怎样。",
+            "type": "object",
+            "properties": {
+              "version": {
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "at_once": {
+                "description": "换回后马上就在用；否则成为待启用的版本，要照新版本那样确认",
+                "type": "boolean"
+              },
+              "why": {
+                "description": "为什么不能马上用",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "data": {
+                "description": "应用存着几条数据：换回不会动它们",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              },
+              "newer": {
+                "description": "其中几条是现在的版本装上以后存的或改的，旧版本可能不认得",
+                "type": "integer",
+                "format": "uint32",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "version",
+              "at_once",
+              "data",
+              "newer"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
             "const": "wish_progress"
           },
           "data": {
@@ -32558,6 +34308,83 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "code": {
+                "description": "写到一半的代码；要了才给，用外部命令写的没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "mark": {
+                    "description": "是哪一遍写的；和上次的不同就是从头写了，前面的要换掉",
+                    "type": "string"
+                  },
+                  "from": {
+                    "description": "`text` 从第几个字节开始",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "text": {
+                    "type": "string"
+                  },
+                  "next": {
+                    "description": "下次从这里接着要",
+                    "type": "integer",
+                    "format": "uint",
+                    "minimum": 0
+                  },
+                  "whole": {
+                    "description": "代码写完了，在写别的或在检查",
+                    "type": "boolean"
+                  },
+                  "cut": {
+                    "description": "太长，后面的不给了",
+                    "type": "boolean"
+                  },
+                  "why": {
+                    "description": "上一次为什么没有通过检查",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "changes": {
+                    "description": "改了哪几行；写完了、要了、有可比的才有",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "version": {
+                        "description": "和应用的哪个版本比；空的是和这次许愿里上一次写的比",
+                        "type": [
+                          "integer",
+                          "null"
+                        ],
+                        "format": "uint32",
+                        "minimum": 0
+                      },
+                      "diff": {
+                        "description": "空的是一个字也没变",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "diff"
+                    ]
+                  }
+                },
+                "required": [
+                  "mark",
+                  "from",
+                  "text",
+                  "next",
+                  "whole",
+                  "cut",
+                  "why"
                 ]
               }
             },

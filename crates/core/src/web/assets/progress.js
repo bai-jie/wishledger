@@ -1,10 +1,11 @@
 // 进度：许愿、解释、试问正做到哪一步。每秒问一次，只改变了的地方，不重画整页。
 // 模型写到一半的话和别处一样转义。
 
-import { append, escape, fill, h, inlineOrBlock, verbatim, withSpaces } from "/dom.js";
+import { colors } from "/code-colors.js";
+import { append, block, colored, escape, fill, h, inlineOrBlock, verbatim, withSpaces } from "/dom.js";
 
 /**
- * 每秒取一次；页面看不见时不取，回来马上取。返回停下的函数。
+ * 每秒取一次；页面看不见时不取，回来马上取。返回停下的函数，它的 `now()` 是不等到下一秒，马上取。
  * `draw` 返回 false 就不再取。
  */
 export function follow(get, draw) {
@@ -33,7 +34,7 @@ export function follow(get, draw) {
   }
   document.addEventListener("visibilitychange", back);
   step();
-  return stop;
+  return Object.assign(stop, { now: () => again(0) });
 }
 
 /** 用了多久，如“45 秒”“2 分 5 秒”。 */
@@ -123,8 +124,9 @@ function cutStart(e, length) {
 /**
  * 越写越长的多行文字：只往后加，不重画，选中的字和焦点都还在；原来就在底部才跟着滚。
  * 常驻进程只留最后一段，去掉了的这里也去掉，不管有没有换行。
+ * `code`：是代码，写完一行就给那一行上色；代码从来不去掉开头。
  */
-function growing(root) {
+function growing(root, code = false) {
   let box;
   let have = "";
   /** 没写完的最后一行：元素（空行还没有）和到现在的字。 */
@@ -134,7 +136,7 @@ function growing(root) {
   /** 没写完时，末尾的空格先不画：后面接着写的话，它就不在行末了。 */
   const drawn = (s, whole) => (whole ? s : withoutEnd(s));
 
-  function add(piece, whole) {
+  function add(piece, whole, marks) {
     const was = drawn(line, false);
     line += piece;
     const now = drawn(line, whole);
@@ -150,7 +152,9 @@ function growing(root) {
       const [start, ...rest] = withSpaces(`.${escape(more)}`);
       append(li.firstChild, [start.slice(1), ...rest]);
     }
-    if (whole) [li, line] = [undefined, ""];
+    if (!whole) return;
+    if (marks) fill(li.firstChild, colored(line, marks[box.children.length - 1], withSpaces(escape(line))));
+    [li, line] = [undefined, ""];
   }
 
   return (text) => {
@@ -183,15 +187,76 @@ function growing(root) {
       }
     }
     const all = text.slice(have.length).split("\n");
-    all.forEach((x, i) => add(x, i < all.length - 1));
+    const marks = code && all.length > 1 ? colors(text) : undefined;
+    all.forEach((x, i) => add(x, i < all.length - 1, marks));
     have = text;
     box.setAttribute("aria-label", `内容，共 ${box.children.length} 行`);
     if (bottom) box.scrollTop = box.scrollHeight;
   };
 }
 
-/** 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。 */
-export function wishNow() {
+/**
+ * 它正在写的代码。只当文字：没有检查过，也没有运行过，这里没有能让它运行的东西。
+ * 看着的时候才去取，每次只取新写的。
+ */
+export function codeNow() {
+  const note = h("p", { class: "hint", role: "status" }, "正在取…");
+  const why = h("div", {});
+  const text = h("div", { class: "now-code" });
+  const changes = h("div", {});
+  const write = growing((box) => fill(text, box), true);
+  let have = "";
+  let mark = "";
+  let next = 0;
+  let compare = true;
+  let blamed = "";
+  return {
+    node: h("div", { class: "code-now" }, note, why, text, changes),
+    /** 接着要哪里的。 */
+    ask: () => ({ mark, from: next, changes: compare }),
+    update(p) {
+      // 接不上的是晚到的，不要
+      const c = p.code && (p.code.mark !== mark || p.code.from === next || p.code.from === 0) ? p.code : p.code && { ...p.code, text: "", next };
+      const nth = p.before.length + 1;
+      if (c && (c.mark !== mark || c.from === 0)) {
+        if (c.mark !== mark) {
+          compare = true;
+          fill(changes);
+        }
+        [mark, have] = [c.mark, ""];
+      }
+      if (c) {
+        have += c.text;
+        next = c.next;
+      }
+      set(note, !c ? (p.steps.some((s) => s.kind === "external") ? "这次用外部命令写，写完才看得到代码。" : "还没有开始写。")
+        : have === "" ? "还没有写到代码。"
+        : `${nth > 1 ? `第 ${nth} 次写，` : ""}${c.whole ? "代码写完了，还没有检查完。" : "正在写。"}${c.cut ? "太长了，后面的不显示。" : ""}`);
+      const blame = JSON.stringify(c?.why ?? []);
+      if (blame !== blamed) {
+        blamed = blame;
+        fill(why, c?.why.length > 0 && h("details", { class: "code-why" }, h("summary", {}, `上一次为什么没通过：${c.why.length} 个问题`), block(c.why.join("\n"), { max: 40 })));
+      }
+      if (have) write(have);
+      else if (text.firstChild) {
+        fill(text);
+        write("");
+      }
+      if (compare && c?.whole) {
+        compare = false;
+        const x = c.changes;
+        fill(changes, x && [h("h2", {}, x.version === null ? "和它上一次写的比，改了哪几行" : `和版本 ${x.version} 比，改了哪几行`),
+          x.diff ? block(x.diff, { diff: true, max: 200 }) : h("p", {}, "代码没有变。")]);
+      }
+    },
+  };
+}
+
+/**
+ * 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。
+ * `see`：去看它写的代码的链接或按钮；用外部命令写的中途没有代码，就不显示。
+ */
+export function wishNow(see) {
   const list = h("ol", { class: "now-steps" });
   const status = h("p", { class: "now-doing", role: "status" });
   const total = h("p", { class: "hint" });
@@ -217,7 +282,7 @@ export function wishNow() {
   }
 
   return {
-    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, list, total, said, thinking),
+    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, list, total, said, thinking, see),
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {
@@ -242,6 +307,7 @@ export function wishNow() {
         fill(said, p.message && [h("p", { class: "hint" }, "模型说（还没有做完，也没有检查）："), inlineOrBlock(p.message)]);
       }
       thinking.hidden = !p.steps.some((s) => s.kind === "thinking");
+      if (see) see.hidden = p.steps.some((s) => s.kind === "external");
       if (p.thinking) think(p.thinking);
     },
   };

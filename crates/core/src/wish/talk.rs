@@ -54,6 +54,9 @@ pub struct Talk {
     /// 有待启用的版本，但要到启用页去看，为什么
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_first: Option<String>,
+    /// 待启用的版本比正在用的多要了哪些权限，短名字；第一次启用的不算多要
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub asks_more: Vec<String>,
 }
 
 /// 这次许愿属于哪一串：第一次的编号。
@@ -151,6 +154,7 @@ impl Core {
             pending: None,
             enable: None,
             look_first: None,
+            asks_more: vec![],
         };
         let there = wishes.last().is_some_and(|w| !w.uninstalled);
         if let Some(app) = out.app.as_deref().filter(|_| there)
@@ -161,7 +165,10 @@ impl Core {
             if out.pending.is_some() {
                 match self.enable_beside(app, &wishes)? {
                     Ok(seen) => out.enable = Some(seen),
-                    Err(why) => out.look_first = Some(why),
+                    Err(why) => {
+                        out.look_first = Some(why);
+                        out.asks_more = self.asks_more(app)?;
+                    }
                 }
             }
         }
@@ -295,6 +302,19 @@ impl Core {
         }
         drop(_running);
         self.wish_talk(wish)
+    }
+
+    /// 多要的权限，按启用页上列出来的；一项变大几处的只说一次。
+    fn asks_more(&self, app: &str) -> CommandResult<Vec<String>> {
+        let (review, _) = self.permissions(app)?;
+        let more = review.grown.map_or(vec![], |g| g.items);
+        let mut out: Vec<String> = vec![];
+        for i in &review.items {
+            if more.iter().any(|g| g.key == i.key) && !out.contains(&i.title) {
+                out.push(i.title.clone());
+            }
+        }
+        Ok(out)
     }
 
     /// 能不能在旁边直接启用待启用的版本。能的话是启用时要带上的标识，不能就说为什么。

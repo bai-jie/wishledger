@@ -178,6 +178,7 @@ fn wait(c: &Client, mut w: Wish, quiet: bool, stop: &AtomicBool) -> Result<Wish,
         let progress = Command::WishProgress {
             wish: id,
             thinking: false,
+            code: None,
         };
         if let (false, Response::WishProgress(Some(p))) = (quiet, c.run(progress)?) {
             for l in shown.lines(&p) {

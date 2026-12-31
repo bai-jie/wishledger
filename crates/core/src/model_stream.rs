@@ -234,6 +234,8 @@ pub struct Live(Mutex<LiveState>);
 pub struct Seen {
     /// 什么时候发出去的；还在排队则为空
     pub began: Option<Instant>,
+    /// 从头出过几遍；对方不认某种写法时会重发
+    pub times: u32,
     /// 格式不对，正在让它改
     pub again: bool,
     pub thinking_from: Option<Instant>,
@@ -261,9 +263,12 @@ impl Live {
 
     /// 要发一遍了，从头记起。
     pub fn begin(&self, again: bool) {
-        *self.lock() = LiveState {
+        let mut l = self.lock();
+        let times = l.seen.times + 1;
+        *l = LiveState {
             seen: Seen {
                 began: Some(Instant::now()),
+                times,
                 again,
                 ..Default::default()
             },

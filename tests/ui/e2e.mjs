@@ -231,7 +231,11 @@ async function beside() {
     await page.click(".bench-say button[type=submit]");
   };
   // 上一个对话框还在退下去时点不到，再试
-  const back = (n) => until(`换回版本 ${n}`, () => page.click(`dialog[open]:not([inert]) button[aria-label="换回版本 ${n}"]`).then(() => true, () => false));
+  const top = () => page.$eval("dialog[open]:not([inert])", (e) => e.getBoundingClientRect().top).catch(() => null);
+  // 手机上从底下滑出来，停下了再点，不然会点空
+  const still = async () => { const was = await top(); await sleep(120); return was !== null && was === (await top()); };
+  const answer = async (t) => { await until("对话框停下了", still); await click(t, "dialog"); };
+  const back = (n) => until(`换回版本 ${n}`, async () => (await still()) && page.click(`dialog[open]:not([inert]) button[aria-label="换回版本 ${n}"]`).then(() => true, () => false));
   const told = (t) => until(`对话框里“${t}”`, () => page.$eval("dialog[open]:not([inert])", (e, t) => e.innerText.includes(t), t));
   const using = async () => JSON.parse(await cli("--json", "apps")).data.find((a) => a.app === "tally");
   await go("#/wish");
@@ -287,6 +291,13 @@ async function beside() {
   await see("同意并启用");
   assert.equal(await page.$$eval("button", (all) => all.filter((b) => b.textContent.includes("启用版本")).length), 0);
   await shot("接着改-要确认", { only: ["", "-手机"] });
+  // 替用户写好一句，不自动发
+  const count = async () => JSON.parse(await cli("--json", "wishes")).data.length;
+  const wishes = await count();
+  await click("改成不用这项权限的做法");
+  await until("写好了一句", () => page.$eval("textarea[name=say]", (e) => e.value.startsWith("不要用“") && document.activeElement === e));
+  assert.equal(await count(), wishes, "没有自动发");
+  await page.$eval("textarea[name=say]", (e) => { e.value = ""; });
 
   step("接着改：换回，数据不变");
   await click("换回以前的…");
@@ -305,6 +316,54 @@ async function beside() {
   await see("数到 1");
   const now = await using();
   assert.deepEqual([now.active.version, now.pending], [1, null]);
+
+  step("接着改：手机宽度走一遍");
+  await page.setViewport({ width: 375, height: 780, deviceScaleFactor: 2 });
+  /** 不用滚动就看得到、点得着：在这一屏里，上面没有盖着别的。 */
+  const inReach = (t) => until(`“${t}”不用滚动就点得着`, () => page.evaluate((t) => {
+    const b = [...document.querySelectorAll("button")].find((e) => e.textContent === t && e.checkVisibility());
+    if (!b) return false;
+    const r = b.getBoundingClientRect();
+    return r.top >= 0 && r.bottom <= innerHeight && b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  }, t));
+  const folded = () => page.$eval(".bench-side", (e) => e.hasAttribute("data-down"));
+  await go(here);
+  await see("正在用版本 1");
+  await bench("慢一点改");
+  await see("模型正在写");
+  await bench("再加归零");
+  await see("写完接着做");
+  await see("版本 7 改好了", 60000);
+  await unseen("写完接着做");
+  await inReach("启用版本 7");
+  await click("收起", ".bench-side");
+  assert.equal(await folded(), true);
+  // 收起以后也看得到
+  await inReach("启用版本 7");
+  await click("启用版本 7");
+  await see("正在用版本 7");
+  assert.equal((await using()).active.version, 7);
+  await click("接着说", ".bench-side");
+  await click("换回以前的…");
+  await back(1);
+  await told("你存的 1 条数据都留着");
+  await answer("换回版本 1");
+  await see("正在用版本 1");
+  await see("数到 1");
+  await bench("过百告诉我");
+  await see("同意并启用", 40000);
+  assert.equal(await folded(), true, "要看清的，说话的一块让开");
+  assert.equal(await page.$$eval("button", (all) => all.filter((b) => b.textContent.includes("启用版本")).length), 0);
+  await inReach("改成不用这项权限的做法");
+  await click("改成不用这项权限的做法", ".bench-foot");
+  await until("写好了一句", () => page.$eval("textarea[name=say]", (e) => e.value.startsWith("不要用“")));
+  assert.equal(await folded(), false);
+  await page.$eval("textarea[name=say]", (e) => { e.value = ""; });
+  await click("换回以前的…");
+  await back(1);
+  await answer("继续用它");
+  await see("正在用版本 1");
+  await page.setViewport({ width: 1200, height: 860 });
 }
 
 async function fixing() {
@@ -4984,13 +5043,42 @@ async function watching() {
   await page.reload();
   await see("写代码");
   assert.ok((await line()) > before, "刷新后接着显示");
+  await liveCode();
   await click("取消");
   await see("你取消了");
   await unseen("没有做成");
-  assert.equal(await page.$(".wish-now"), null);
+  assert.equal(await page.$(".wish-now, .code-now"), null);
   assert.ok(await host.model_hung_up(), "和模型服务的连接断开了");
   await oddThinking();
   await howLong();
+}
+
+/** 边写边看代码：点了才取，只往后加，只当文字；写到一半的没有能运行、启用的按钮。 */
+async function liveCode() {
+  await page.evaluate(() => {
+    const real = window.fetch;
+    window.askedCode = 0;
+    window.fetch = (path, o) => {
+      if (o?.body?.includes('"wish_progress"') && JSON.parse(o.body).code) window.askedCode += 1;
+      return real(path, o);
+    };
+  });
+  await sleep(2500);
+  assert.equal(await page.evaluate(() => window.askedCode), 0, "没点开就不取");
+  await click("看它写的代码");
+  const rows = () => page.$$eval(".now-code li", (all) => all.length);
+  await until("看到了代码", async () => (await rows()) > 3);
+  await see("还没有检查，也没有运行");
+  assert.ok(await page.evaluate(() => window.askedCode) > 0);
+  const first = await rows();
+  await page.$eval(".now-code li:first-child", (e) => { e.dataset.kept = "yes"; });
+  await until("代码在涨", async () => (await rows()) > first + 5);
+  assert.equal(await page.$eval(".now-code li:first-child", (e) => e.dataset.kept), "yes", "没有重画");
+  // 每次只取新写的，接得上：一行不多，一行不少
+  const lines = await page.$$eval(".now-code li", (all) => all.slice(0, -1).map((e) => e.textContent));
+  assert.deepEqual(lines, lines.map((_, i) => (i === 1 ? "<b>line1</b>();" : i === 2 ? "\\u{202e}line2();" : `line${i}();`)));
+  assert.deepEqual(await page.$$eval(".bench-stage button", (all) => all.map((b) => b.textContent)), []);
+  await shot("接着改-正在写的代码", { only: ["", "-手机", "-深色"] });
 }
 
 /** 只说前几次用了多久，不说这次要多久；已经更久了就不再给那个范围。 */
