@@ -4,7 +4,7 @@
 
 use std::{
     collections::{HashMap, VecDeque},
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     os::{fd::AsFd, unix::net::UnixStream},
     sync::mpsc,
     time::{Duration, Instant},
@@ -13,7 +13,7 @@ use std::{
 use super::{
     control::{FromNetwork, Known, NetworkSeed, Start, ToNetwork},
     keeper::{Heard, Keep, Keeper, Kept, Role},
-    network::{Address, Helping, Incoming, Network, NetworkKey, Relay, Route},
+    network::{Address, CertificateSum, Helping, Incoming, Network, NetworkKey, Relay, Route},
 };
 use crate::{helper::Helper, text::clip};
 
@@ -56,12 +56,12 @@ pub struct Process(Keeper<Net>);
 /// 每次启动都一样的。
 struct Net {
     key: NetworkSeed,
-    relays: Vec<Helping>,
     outside: Vec<SocketAddr>,
 }
 
 #[derive(Default)]
 struct State {
+    relays: Vec<Helping>,
     /// 准备好了才有
     address: Option<Address>,
     asked: HashMap<u64, Asked>,
@@ -93,7 +93,7 @@ impl Role for Net {
         ToNetwork::Start(Start {
             key: self.key,
             port: state.port,
-            relays: self.relays.clone(),
+            relays: state.relays.clone(),
             known: state.known.clone(),
             outside: self.outside.clone(),
         })
@@ -198,13 +198,10 @@ impl Process {
         let state = State {
             port,
             known,
+            relays,
             ..State::default()
         };
-        let net = Net {
-            key,
-            relays,
-            outside,
-        };
+        let net = Net { key, outside };
         Self(Keeper::start(keep, net, state))
     }
 
@@ -221,7 +218,7 @@ impl Network for Process {
         // 自己帮忙连接时，自己连的是本机的中转；别的设备要从外面连。还没有连上它也照样写：
         // 刚打开就显示的配对码里，没有它的话，只放行了 TCP 的配对不了
         let own = |h: &&Helping| h.relay.at.ip().is_loopback();
-        if let Some(own) = self.0.role.relays.iter().find(own)
+        if let Some(own) = self.0.now().state.relays.iter().find(own)
             && let Some(outside) = self.0.role.outside.first()
         {
             at.relay = Some(Relay {
@@ -298,5 +295,14 @@ impl Network for Process {
         self.0.now().state.known = known.clone();
         // 它没有在跑的话，下次启动时会给它
         let _ = self.0.say(&[], |_| ToNetwork::Known(known));
+    }
+
+    fn near(&self, certificate: CertificateSum, ips: Vec<IpAddr>) {
+        for h in &mut self.0.now().state.relays {
+            if h.relay.certificate == certificate {
+                h.near.clone_from(&ips);
+            }
+        }
+        let _ = (self.0).say(&[], |_| ToNetwork::Near { certificate, ips });
     }
 }

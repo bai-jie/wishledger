@@ -665,6 +665,7 @@ fn offer(address: &str, port: u16, certificate: u8) -> Offer {
         address: address.into(),
         port,
         certificate: CertificateSum([certificate; 32]),
+        near: vec![],
     }
 }
 
@@ -752,6 +753,18 @@ fn a_helper_that_moves_is_found_again_and_a_removed_one_is_not_used() {
         };
         assert_eq!((r.len(), &r[0].relay), (1, &new));
     }
+    // 只换了局域网地址的，不断开；不是局域网里的不收
+    let mut o = offer("8.8.8.8", 8443, 2);
+    let ips =
+        |s: &str| -> Vec<std::net::IpAddr> { s.split(' ').map(|a| a.parse().unwrap()).collect() };
+    o.near = ips("192.168.1.5 8.8.4.4 127.0.0.1");
+    says(Some(o.clone()));
+    assert!(!one.reopens());
+    assert_eq!(one.relays()[0].near, ips("192.168.1.5"));
+    // 不能借它让这一台去连局域网里别的服务
+    o.port = 80;
+    says(Some(o));
+    assert!(one.reopens() && one.relays()[0].near.is_empty());
     // 地址写得不对的当作没有说
     says(Some(offer("https://x/", 7443, 1)));
     assert!(one.relays().is_empty());

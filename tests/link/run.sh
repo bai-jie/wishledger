@@ -7,7 +7,7 @@ apart=(unshare --user --map-root-user --net --mount --pid --fork --mount-proc)
 if [ "$1" != --inside ]; then
   program=$(realpath "$1")
   shift
-  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard realtcp
+  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real realhard realtcp realhome
   for tool in ip iptables nsenter unshare; do
     command -v $tool >/dev/null || { echo "跳过：没有 $tool"; exit 0; }
   done
@@ -67,7 +67,15 @@ if [[ ! " ${home[*]} " == *" $kind "* ]]; then
     read -r device router <<<"$pair"
     machine "$device"; machine "$router"
     plug "$router" wan internet "44.0.113.2$n"
-    ip link add lan netns "${pid[$router]}" type veth peer name eth0 netns "${pid[$device]}"
+    if [[ $kind == realhome && $router == router-b ]]; then
+      # 帮忙的那台也在这个家里，所以要一个交换机
+      switch home
+      ip link add home-r type veth peer name lan netns "${pid[$router]}"
+      ip link add home-c type veth peer name eth0 netns "${pid[$device]}"
+      ip link set home-r master home up; ip link set home-c master home up
+    else
+      ip link add lan netns "${pid[$router]}" type veth peer name eth0 netns "${pid[$device]}"
+    fi
     at "$router" ip addr add "192.168.1$n.1/24" dev lan; at "$router" ip link set lan up
     at "$device" ip addr add "192.168.1$n.2/24" dev eth0; at "$device" ip link set eth0 up
     at "$device" ip route add default via "192.168.1$n.1"
@@ -76,6 +84,14 @@ if [[ ! " ${home[*]} " == *" $kind "* ]]; then
     each=
     [[ $router == router-b && $kind =~ ^(hard|removed|flood|realhard)$ ]] && each=--random-fully
     at "$router" iptables -t nat -A POSTROUTING -o wan -j MASQUERADE $each
+    if [[ $kind == realhome && $router == router-b ]]; then
+      # 外面来的转给它；从家里连自己的公网地址，没有回音
+      for p in tcp udp; do
+        at "$router" iptables -t nat -A PREROUTING -i wan -p $p --dport 7443 -j DNAT --to 192.168.12.10
+        at "$router" iptables -A FORWARD -i wan -p $p -d 192.168.12.10 --dport 7443 -j ACCEPT
+      done
+      at "$router" iptables -A INPUT -i lan -d 44.0.113.22 -j DROP
+    fi
     for chain in INPUT FORWARD; do
       at "$router" iptables -A $chain -i wan -m conntrack --ctstate NEW,INVALID -j DROP
     done
@@ -90,7 +106,11 @@ fi
 
 # 公网上帮忙连接的一台，前面有云服务商那种防火墙
 wait=() to=()
-if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
+if [ "$kind" = realhome ]; then
+  machine vps
+  plug vps eth0 home 192.168.12.10
+  at vps ip route add default via 192.168.12.1
+elif [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   machine vps
   plug vps wan internet 44.0.113.10 30ms
   protocols="tcp udp"
@@ -100,7 +120,7 @@ if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   at vps iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   for p in $protocols; do at vps iptables -A INPUT -p "$p" --dport 7443 -j ACCEPT; done
 fi
-if [[ ! " ${home[*]} apart real realhard realtcp " == *" $kind "* ]]; then
+if [[ ! " ${home[*]} apart real realhard realtcp realhome " == *" $kind "* ]]; then
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
@@ -148,12 +168,26 @@ if [[ $kind == real* ]]; then
     [[ $said =~ $want ]] || { echo "没有看到：$want"; tail "$log"/*.log; exit 1; }
   }
   seen "$(on vps relay on --address 10.0.0.5 2>&1)" 不是公网地址
+  up='"relayed": ?false'
+  if [ "$kind" = realhome ]; then
+    seen "$(on vps relay on --address 44.0.113.22 2>&1)" 还没有从外面试过
+    python3 -I "$here/pair.py" "$log/computer" "$log/vps" computer || exit 1
+    # 在家里的这一台经局域网地址用中转；它试不出外面连不连得到
+    until_seen vps '连着 1 台' relay status
+    until_seen vps '同一个局域网里' relay on --address 44.0.113.22
+    python3 -I "$here/pair.py" "$log/phone" "$log/vps" phone || exit 1
+    until_seen vps '连着 2 台' relay status
+    until_seen vps '“phone”从外面连得到 TCP 7443' relay on --address 44.0.113.22
+    python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone || exit 1
+    until_seen phone '"is": ?"up".*"is": ?"up"' --json devices
+    until_seen computer '"is": ?"up".*"is": ?"up"' --json devices
+    exit 0
+  fi
   seen "$(on vps relay on --address 44.0.113.10 2>&1)" 还没有从外面试过
   python3 -I "$here/pair.py" "$log/phone" "$log/vps" phone || exit 1
   python3 -I "$here/pair.py" "$log/computer" "$log/vps" computer || exit 1
   until_seen vps '连着 2 台' relay status
   python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone || exit 1
-  up='"relayed": ?false'
   if [ "$kind" = realtcp ]; then
     # 忘了放行 UDP：配对也经中转，之后一直中转
     until_seen phone '"relayed": ?true.*"relayed": ?true' --json devices
