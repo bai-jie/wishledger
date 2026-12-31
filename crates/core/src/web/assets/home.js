@@ -207,6 +207,7 @@ export async function show(root, { shared }) {
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
     out.push(...elsewhere.needs(shared.elsewhere));
+    if (shared.introduced > 0) out.push({ sign: "devices", name: "我的设备", title: shared.introduced > 1 ? `，有 ${shared.introduced} 台等你同意` : "，有一台等你同意", text: "别的设备介绍来的，核对数字以后再同意", href: "#/devices", go: "看看" });
     for (const p of problems) {
       if (!p.app) {
         out.push({ bad: true, name: "帮忙连接", text: short(p.text), href: "#/devices/help", go: "看看" });
@@ -298,7 +299,7 @@ export async function show(root, { shared }) {
     await turn.free();
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;
-    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest), shared.elsewhere]);
+    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest), shared.elsewhere, shared.introduced]);
     if (!turn.must() && now === seen) return;
     turn.drawn();
     seen = now;

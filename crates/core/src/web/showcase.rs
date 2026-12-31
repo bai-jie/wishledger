@@ -106,7 +106,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "set_app_look" | "pin_apps" => "look_now",
         "devices" | "rename_device" | "set_device_rights" | "remove_device"
         | "name_this_device" | "set_linking" | "set_identity" | "join_device"
-        | "accept_pairing" => "devices",
+        | "accept_pairing" | "accept_introduced" | "decline_introduced" => "devices",
         "ports" | "add_port" | "change_port" | "remove_port" | "revoke_port" | "open_port"
         | "close_port" => "ports",
         "help_others" | "stop_helping" | "helping_now" => "helping",
@@ -262,6 +262,8 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 .then_some(())
                 .ok_or("写 {\"rights\": \"operate\" 或 \"approve\", \"pages\": \"0\"}".into());
         }
+        // 有几台介绍来的等用户同意，也是
+        "introduced" => return data.as_u64().map(|_| ()).ok_or("写一个数".into()),
         // 别的自己的设备上等着批准的，`Web::status` 里拼出来的
         "elsewhere" => {
             let r: Vec<crate::linking::Elsewhere> =

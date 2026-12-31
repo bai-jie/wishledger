@@ -21,7 +21,7 @@ use crate::{
     core::Core,
     ledger::{DbResult, Record, RecordType, field},
     link::pair::Card,
-    ports,
+    linking, ports,
     text::{is_deceptive, same_name},
 };
 
@@ -354,6 +354,8 @@ pub fn need(c: &Command) -> Need {
         | JoinDevice { .. }
         | Pairing {}
         | AcceptPairing { .. }
+        | AcceptIntroduced { .. }
+        | DeclineIntroduced { .. }
         | StopPairing {}
         // 让这一台在公网上开端口，也看得到别的设备什么时候连着
         | HelpOthers { .. }
@@ -593,7 +595,17 @@ impl Core {
     /// 配对好了，用户也确认了。由确认配对的那条用户命令调用，它会记账。已经认得的换成新的；
     /// 以前移除过的，旧的记录又对得上它。
     pub fn add_device(&self, d: NewDevice) -> CommandResult<Device> {
+        self.add(d, false)
+    }
+
+    /// 同意了别的设备介绍来的一台；介绍已经不在了就不行。
+    pub(crate) fn add_introduced(&self, d: NewDevice) -> CommandResult<Device> {
+        self.add(d, true)
+    }
+
+    fn add(&self, d: NewDevice, through: bool) -> CommandResult<Device> {
         let (most, mut less) = (self.limits().devices, false);
+        let helps = self.relay_port()?.is_some();
         let added = self.store.tx(|tx| {
             let all = devices_in(tx)?;
             if all.iter().filter(|x| x.key != d.key).count() >= most {
@@ -604,11 +616,14 @@ impl Core {
                 Ok(n) => n,
                 Err(e) => return Ok(Err(e)),
             };
+            let now = self.now();
+            if let Err(e) = linking::added(tx, self.limits(), now, &d, through, helps, &all)? {
+                return Ok(Err(e));
+            }
             less = all.iter().any(|x| x.key == d.key && x.rights > d.rights);
             if less && d.rights == DeviceRights::None {
                 ports::list::take_back(tx, &d.key.to_string())?;
             }
-            let now = self.now();
             let device = Device {
                 key: d.key,
                 name,
@@ -634,6 +649,7 @@ impl Core {
             )?;
             Ok(Ok(device))
         })??;
+        self.words_changed();
         if less {
             self.streams.cut_from(&added.key);
             self.recheck_ports();
@@ -712,8 +728,18 @@ impl Core {
         Ok(left)
     }
 
-    /// 马上不再认得，和它之间的流也断开。有记录提到它的，留下名字给那些记录用。
+    /// 用户移除了一台。
     pub(crate) fn remove_device(&self, device: &DeviceKey) -> CommandResult<Vec<Device>> {
+        self.drop_device(device, true)
+    }
+
+    /// 马上不再认得，和它之间的流也断开。有记录提到它的，留下名字给那些记录用。
+    /// `chosen`：用户不要它了；否则是这一台换了身份，都要重新配对。
+    pub(crate) fn drop_device(
+        &self,
+        device: &DeviceKey,
+        chosen: bool,
+    ) -> CommandResult<Vec<Device>> {
         let left = self.change_device(device, |tx, key, _| {
             tx.execute(
                 "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
@@ -721,6 +747,11 @@ impl Core {
             )?;
             ports::list::forget_device(tx, key)?;
             forget_removed(tx)?;
+            linking::removed(tx, key)?;
+            if chosen {
+                let most = self.limits().devices_gone;
+                linking::note_gone(tx, most, self.now(), key, "removed")?;
+            }
             Ok(Ok(()))
         })?;
         self.streams.cut(device);

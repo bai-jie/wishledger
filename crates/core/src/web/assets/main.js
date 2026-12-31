@@ -276,7 +276,7 @@ async function poll() {
     const news = s.last_record !== shared.last_record || s.watching !== shared.watching || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest))
-      || elsewhere.mark(s.elsewhere ?? []) !== elsewhere.mark(shared.elsewhere);
+      || elsewhere.mark(s.elsewhere ?? []) !== elsewhere.mark(shared.elsewhere) || s.introduced !== shared.introduced;
     Object.assign(shared, s);
     hear(s, before);
     behind ||= putOff() || news || other;

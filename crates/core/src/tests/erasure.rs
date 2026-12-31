@@ -979,6 +979,11 @@ impl World {
             ..new(device, "手机", DeviceRights::Operate)
         };
         e.sys().core().add_device(pair).unwrap();
+        // 它介绍来的一台自己报的名字，移除它时一起没有
+        let sql = "INSERT INTO device_introductions(device, by, name, kind, address, time) VALUES('x', ?1, ?2, '\"phone\"', '{}', 0)";
+        (e.sys().core().store)
+            .tx(|tx| tx.execute(sql, [device.to_string(), mark("cmd-device-introduced")]))
+            .unwrap();
         let rename = |name: String| Command::RenameDevice { device, name };
         e.run(rename(mark("cmd-device-name")));
         e.fail(rename(big("cmd-device-long")));

@@ -15,7 +15,7 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     handed::HandedOver,
-    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, LinkState},
+    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, Introduced, LinkState},
     llm::LlmUse,
     mail::Place,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
@@ -448,6 +448,24 @@ fn helping(h: &HelpingNow) -> String {
     out
 }
 
+/// 别的设备介绍来的一台，要不要认得。
+pub fn introduced(x: &Introduced) -> String {
+    let by: Vec<_> = x.by.iter().map(|n| format!("“{}”", esc(n))).collect();
+    let mut out = format!(
+        "{}介绍了一台{}，它说自己叫“{}”（名字是它自己起的）",
+        by.join("、"),
+        x.kind.title(),
+        esc(&x.said)
+    );
+    if x.same_name {
+        out += "\n  注意：已经有一台叫这个名字，这一台可能是冒充的";
+    }
+    if let Some(t) = x.removed {
+        let _ = write!(out, "\n  注意：你移除过它，{}", time(t));
+    }
+    out
+}
+
 fn devices(i: &DevicesInfo) -> String {
     let mut out = format!("这一台：{}，{}", esc(&i.name), i.kind.title());
     match i.identity {
@@ -465,6 +483,14 @@ fn devices(i: &DevicesInfo) -> String {
         }
     }
     let none = "没有配对过别的设备。加一台：wishledger devices pair，或 wishledger devices join";
+    for x in &i.introduced {
+        let _ = write!(
+            out,
+            "\n等你同意：{}\n  看过再同意：wishledger devices accept {}",
+            introduced(x),
+            &x.key.to_string()[..12]
+        );
+    }
     format!("{out}\n{}", lines(&i.devices, device_now, none))
 }
 

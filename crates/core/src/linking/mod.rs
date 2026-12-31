@@ -6,15 +6,18 @@
 //! - own.rs：这一台的私钥、名字；数据目录复制到了另一台机器上怎么办。
 //! - pairing.rs：配对。hello.rs：两台连上后互相说一遍自己。
 //! - helping.rs：这一台有公网地址时，帮别的设备找到对方、中转。
+//! - words.rs：自己的几台之间签了名的话；introduce.rs：介绍一台新的。
 //! - waiting.rs：自己的几台一起知道有什么等着批准。
 
 mod hello;
 mod helping;
+mod introduce;
 mod own;
 mod pairing;
 #[cfg(test)]
 pub(crate) mod tests;
 mod waiting;
+mod words;
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -48,6 +51,8 @@ use hello::Front;
 use helping::Helping;
 pub(crate) use helping::{HELPING, Offer};
 pub use helping::{HelpingAt, HelpingNow};
+pub use introduce::{Introduced, IntroducedBy};
+pub(crate) use introduce::{added, note_gone, removed};
 pub(crate) use own::NAME;
 use own::NoKeys;
 pub use own::machine;
@@ -55,6 +60,7 @@ use pairing::Pairing;
 pub use pairing::{Guest, PairingNow};
 use waiting::Everywhere;
 pub use waiting::{Elsewhere, WaitingThere};
+use words::Words;
 
 const OFF_SAYS: &str = "“和我的其他设备连接”关着，先在“我的设备”里打开";
 /// 总开关关着时才有这一项设置。
@@ -87,6 +93,9 @@ pub struct DevicesInfo {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trouble: Option<String>,
     pub devices: Vec<DeviceNow>,
+    /// 别的自己的设备介绍来、等用户同意的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub introduced: Vec<Introduced>,
 }
 
 /// 这一台的私钥怎样了。有事时不连别的设备，等用户决定。
@@ -110,6 +119,9 @@ pub struct DeviceNow {
     pub gives: Option<DeviceRights>,
     /// 互联没有开着时没有
     pub state: Option<LinkState>,
+    /// 由介绍来的才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub through: Option<IntroducedBy>,
 }
 
 /// 和一台设备连着没有。
@@ -164,6 +176,7 @@ pub(crate) struct Linking {
     switching: Mutex<()>,
     helping: Helping,
     everywhere: Everywhere,
+    words: Words,
 }
 
 #[derive(Default)]
@@ -489,6 +502,7 @@ impl Core {
             self.set_config(PORT, Some(json!(p)))?;
         }
         self.greet_all()?;
+        self.tell_words()?;
         self.tell_waiting()
     }
 
@@ -550,6 +564,8 @@ impl Core {
         let (all, known) = (self.devices()?, self.store.tx(known_links)?);
         let own = self.own_card()?;
         let on = self.links_switched_on()?;
+        let introduced = self.introduced(&all, &own.name)?;
+        let mut through = self.introducers()?;
         let (running, trouble, identity) = {
             let s = self.linking.state();
             let network = s.on.as_ref().and_then(|on| on.network.trouble());
@@ -564,6 +580,7 @@ impl Core {
             });
             let gives = known.get(&device.key.to_string()).and_then(|(_, g)| *g);
             DeviceNow {
+                through: through.remove(&device.key),
                 device,
                 gives,
                 state,
@@ -576,6 +593,7 @@ impl Core {
             identity,
             trouble,
             devices: devices.collect(),
+            introduced,
         })
     }
 
@@ -592,6 +610,7 @@ impl Core {
             self.linking.state().removed = Some(Instant::now());
         }
         self.linking.everywhere.forget(device);
+        self.linking.words.forget(device);
         self.forget_offer(device)?;
         self.settle_links();
         Ok(())
@@ -607,8 +626,9 @@ impl Core {
         if new {
             // 它们认的是原来的那一把，留着也连不上
             for d in self.devices()? {
-                self.remove_device(&d.key)?;
+                self.drop_device(&d.key, false)?;
             }
+            self.store.tx(words::clear)?;
             self.renew_keys()?;
         } else {
             self.keep_keys().map_err(|e| match e {

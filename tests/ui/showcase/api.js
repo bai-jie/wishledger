@@ -106,7 +106,7 @@ export const scan = tracked(() => answer("scan"));
 export const runWithFiles = run;
 export const status = async () => ({
   ...("guest" in answers && { guest: await answer("guest") }),
-  approvals: await answer("approvals"), elsewhere: "elsewhere" in answers ? await answer("elsewhere") : [], last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
+  approvals: await answer("approvals"), elsewhere: "elsewhere" in answers ? await answer("elsewhere") : [], introduced: "introduced" in answers ? await answer("introduced") : 0, last_record: await answer("last_record"), samples: await answer("samples"), home: await answer("home"),
   look: (await answer("look")).now, home_folder: "/home/me",
 });
 /** 打开别的设备：外面那一页问的。框里放 `there_open` 写的那个状态。 */

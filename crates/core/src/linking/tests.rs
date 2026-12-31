@@ -21,6 +21,7 @@ use crate::{
     server::answer_devices,
 };
 
+mod together;
 mod waiting;
 
 const SOON: Duration = Duration::from_secs(30);

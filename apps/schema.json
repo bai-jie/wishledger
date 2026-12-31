@@ -11776,6 +11776,48 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "accept_introduced"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "name"
+        ],
+        "description": "同意认得别的自己的设备介绍来的一台，用户核对过数字。什么权限都不给"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "decline_introduced"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        "required": [
+          "command",
+          "device"
+        ],
+        "description": "不要介绍来的这一台，以后也不再问"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "stop_pairing"
           }
         },
@@ -52470,6 +52512,34 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "through": {
+                      "description": "由介绍来的才有",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "by": {
+                          "description": "谁介绍的，那时叫它什么",
+                          "type": "string"
+                        },
+                        "time": {
+                          "description": "用户什么时候同意的",
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "number": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "by",
+                        "time"
+                      ]
                     }
                   },
                   "required": [
@@ -52481,6 +52551,77 @@
                     "rights",
                     "paired",
                     "seen"
+                  ]
+                }
+              },
+              "introduced": {
+                "description": "别的自己的设备介绍来、等用户同意的",
+                "type": "array",
+                "items": {
+                  "description": "别的自己的设备介绍来的一台，等用户同意。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "先填上的名字，用户可以改",
+                      "type": "string"
+                    },
+                    "said": {
+                      "description": "它自己报的名字，不可信；去掉了看不见的字",
+                      "type": "string"
+                    },
+                    "kind": {
+                      "description": "是什么设备。只用来显示。",
+                      "type": "string",
+                      "enum": [
+                        "phone",
+                        "computer",
+                        "server"
+                      ]
+                    },
+                    "by": {
+                      "description": "哪几台介绍的，写的是在这一台上叫它们什么",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "time": {
+                      "description": "这一台什么时候听到的",
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "number": {
+                      "description": "核对数字，那台上显示的应当一样；互联没有开着时没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "same_name": {
+                      "description": "已经有一台叫这个名字，或就叫这一台的名字",
+                      "type": "boolean"
+                    },
+                    "removed": {
+                      "description": "用户什么时候移除过它",
+                      "type": [
+                        "integer",
+                        "null"
+                      ],
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "said",
+                    "kind",
+                    "by",
+                    "time",
+                    "same_name"
                   ]
                 }
               }

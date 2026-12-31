@@ -435,6 +435,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | JoinDevice { .. }
         | Pairing {}
         | AcceptPairing { .. }
+        | AcceptIntroduced { .. }
+        | DeclineIntroduced { .. }
         | StopPairing {}
         | Ports {}
         | AddPort { .. }
@@ -763,6 +765,7 @@ impl Web {
         // 别的自己的设备上等着批准的。从别的设备来看时没有：不能经这一台再去第三台
         if from.is_none() {
             now["elsewhere"] = json!(self.system.waiting_elsewhere());
+            now["introduced"] = json!(self.system.introduced_count());
         }
         Ok(now)
     }

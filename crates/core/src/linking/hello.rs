@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     On,
     helping::{Offer, TRY},
-    known_links, waiting,
+    known_links, waiting, words,
 };
 use crate::{
     core::Core,
@@ -68,6 +68,7 @@ impl Answers for Front {
         match path {
             PATH | TRY => MOST,
             waiting::PATH => waiting::MOST,
+            words::PATH => words::MOST,
             wire::PATH => wire::MOST,
             _ => self.inner.accepts(who, path),
         }
@@ -86,6 +87,12 @@ impl Answers for Front {
         if path == waiting::PATH {
             return match self.core.upgrade() {
                 Some(core) => core.hear_waiting(who, &body),
+                None => Answer::text(503, "正在退出"),
+            };
+        }
+        if path == words::PATH {
+            return match self.core.upgrade() {
+                Some(core) => core.hear_word(who, &body),
                 None => Answer::text(503, "正在退出"),
             };
         }
@@ -162,6 +169,7 @@ impl Core {
         }
         // 刚连上的：它那里还没有这一台的名单，或已经过期了
         self.linking.everywhere.again(who);
+        self.linking.words.again(who);
     }
 
     /// 在后台跟那台说一遍，也就知道它在不在线。

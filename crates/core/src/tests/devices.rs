@@ -72,7 +72,7 @@ const APPROVE: &str = "
 const NEVER: &str = "
     install check find_contracts types start_agent agent_request end_agent agent_workdirs
     rename_device set_device_rights remove_device name_this_device set_linking set_identity
-    start_pairing join_device pairing accept_pairing stop_pairing help_others stop_helping helping_now
+    start_pairing join_device pairing accept_pairing stop_pairing accept_introduced decline_introduced help_others stop_helping helping_now
     delete_history unlock_secrets move_secrets";
 
 /// 照格式编一个最小的例子：只看能不能做，内容不要紧。
@@ -411,6 +411,11 @@ const COVERED: &[(&str, &str, &str)] = &[
         "devices.js",
         "join_device pairing accept_pairing stop_pairing",
         "加一台那一页整页看 start_pairing",
+    ),
+    (
+        "devices.js",
+        "decline_introduced",
+        "和同意在同一块，那里写的是 accept_introduced",
     ),
     (
         "inputs.js",
