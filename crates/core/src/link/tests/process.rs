@@ -13,7 +13,7 @@ use std::{
 use crate::link::{
     confine::{For, confine},
     control::NetworkSeed,
-    network::Network,
+    network::{CertificateSum, Helping, Network, Relay},
     process::{Process, Setup},
 };
 
@@ -89,6 +89,29 @@ read -r _
     let said = starts(dir.path());
     assert!(said[0].contains(r#""port":0"#), "{said:?}");
     assert!(said[1].contains(r#""port":4444"#), "{said:?}");
+}
+
+/// 还没有连上中转的那一刻也写着它：不然这时显示的配对码只能在局域网里用。临时借用的不写。
+#[test]
+fn the_address_names_the_relay_before_it_is_connected() {
+    let relay = |n: u8| Relay {
+        at: ([44, 0, 113, n], 7443).into(),
+        certificate: CertificateSum([n; 32]),
+    };
+    let borrowed = Helping {
+        pass: Some("口令".into()),
+        ..relay(1).into()
+    };
+    for (relays, want) in [
+        (vec![], None),
+        (vec![borrowed.clone()], None),
+        (vec![borrowed, relay(2).into()], Some(relay(2))),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = setup(dir.path(), "ready; read -r _");
+        s.relays = relays;
+        assert_eq!(Process::start(s).address().unwrap().relay, want);
+    }
 }
 
 /// 它说的都不可信：看不懂、说个没完、一直不说，都是杀掉重来。

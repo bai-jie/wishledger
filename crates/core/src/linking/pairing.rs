@@ -572,10 +572,10 @@ impl Core {
         loop {
             going.go(|_| ())?;
             let stream = on.network.connect(&code.at, CONNECT).map_err(Failed::Lost);
-            let tried = stream.and_then(|s| pair::knock(s, &on.me, code.device, &knock));
+            let tried =
+                stream.and_then(|s| pair::knock(s, &on.me, code.device, &knock, &mut found));
             let answered = match tried {
                 Ok((mut s, card)) => {
-                    found = true;
                     let met = Some((card.clone(), s.number()));
                     let cut = Some(s.cut());
                     going.go(|p| p.stage = Stage::Joining { met, cut })?;
