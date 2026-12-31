@@ -64,6 +64,7 @@
               ./crates/core/src/core_dump.rs
               ./crates/core/src/version.rs
               ./crates/cli/src/places.rs
+              ./crates/core/src/web/assets/icon.svg
             ];
           };
           cargoRoot = "crates/desktop";

@@ -187,6 +187,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/devices.js" => js(file!("devices.js")),
         "/elsewhere.js" => js(file!("elsewhere.js")),
         "/ports.js" => js(file!("ports.js")),
+        "/giving.js" => js(file!("giving.js")),
         "/helping.js" => js(file!("helping.js")),
         "/there.js" => js(file!("there.js")),
         "/dom.js" => js(file!("dom.js")),
@@ -444,6 +445,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | AcceptPairing { .. }
         | AcceptIntroduced { .. }
         | DeclineIntroduced { .. }
+        | Giving {}
+        | GiveSecrets { .. }
+        | StopGiving { .. }
+        | TakeSecrets { .. }
+        | DeclineSecrets { .. }
+        | ForgetGiven { .. }
         | StopPairing {}
         | Ports {}
         | AddPort { .. }
@@ -773,6 +780,8 @@ impl Web {
         if from.is_none() {
             now["elsewhere"] = json!(self.system.waiting_elsewhere());
             now["introduced"] = json!(self.system.introduced_count());
+            let (waiting, lost) = self.system.giving_count();
+            now["giving"] = json!({"waiting": waiting, "lost": lost});
         }
         Ok(now)
     }

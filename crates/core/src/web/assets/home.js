@@ -208,6 +208,8 @@ export async function show(root, { shared }) {
     }
     out.push(...elsewhere.needs(shared.elsewhere));
     if (shared.introduced > 0) out.push({ sign: "devices", name: "我的设备", title: shared.introduced > 1 ? `，有 ${shared.introduced} 台等你同意` : "，有一台等你同意", text: "别的设备介绍来的，核对数字以后再同意", href: "#/devices", go: "看看" });
+    if (shared.giving?.waiting > 0) out.push({ sign: "devices", name: "我的设备", title: "，要给这一台密钥", text: "看过再同意，十分钟内有效", href: "#/devices", go: "看看" });
+    if (shared.giving?.lost > 0) out.push({ bad: true, name: "我的设备", title: `，有 ${shared.giving.lost} 条密钥要换掉`, text: "移除了的设备手里还有，到网站上换成新的", href: "#/devices", go: "看看" });
     for (const p of problems) {
       if (!p.app) {
         out.push({ bad: true, name: "帮忙连接", text: short(p.text), href: "#/devices/help", go: "看看" });
@@ -299,7 +301,7 @@ export async function show(root, { shared }) {
     await turn.free();
     // 正在整理时不挪动
     if (turn.late() || !turn.must() && arranging) return;
-    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest), shared.elsewhere, shared.introduced]);
+    const now = JSON.stringify([next, [...last], shared.approvals.map((p) => p.digest), shared.elsewhere, shared.introduced, shared.giving]);
     if (!turn.must() && now === seen) return;
     turn.drawn();
     seen = now;

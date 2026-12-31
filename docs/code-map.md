@@ -13,7 +13,7 @@
 - 读邮件、有新邮件时运行：`mail/`（`accounts.rs` 加邮箱、什么时候再试登录，`servers.rs` 各家的服务器，`conn.rs` 连接，`imap.rs` 协议，`letter.rs` 可信的一侧、`child.rs` 子进程里拆信，`private.rs` 认验证码那类，`watch.rs` 看新邮件），能力在 `builtin/mail.rs`，网页在 `mail.js`。假的邮箱：`mail/fake.rs`，界面测试用 `tests/ui/fake_mail.py`。
 - 导出备份、分享、看和装应用文件：`app_file.rs`，看和删它保存的数据：`uninstall.rs`，网页在 `saved.js`、`share.js`（分享、收到的）。
 - 内容的记录开关、保留时间、删除：`contents.rs`。
-- 升级旧格式的数据：`migrate/`（怎么加一步写在 `mod.rs` 开头，升级前的备份在 `backup.rs`，核对在 `check.rs`），测试数据在 `tests/migrate/`。
+- 升级旧格式的数据：`migrate/`（怎么加一步写在 `mod.rs` 开头，到哪一步了由 `told.rs` 告诉外壳，升级前的备份在 `backup.rs`，核对在 `check.rs`），测试数据在 `tests/migrate/`。
 - 数据在哪、占多大：`data_place.rs`，网页在 `place.js`。
 - 现成的应用：`bundled.rs`（分成哪几类、谁在前、装之前的介绍），小样由 `tests/sample_looks.rs` 照 `apps/<应用>/look.json` 画进 `sample-looks.json`，网页在 `samples.js`；首页搜索在 `home.js`。
 - 附带的应用有新版：`bundled_updates.rs`（怎么认、装哪一版），网页在 `samples.js` 的 `update`、`apps.js` 的 `newer`、首页的一行。
@@ -70,6 +70,7 @@
 - 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头，连着哪些设备在 `link/links.rs`；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
 - 配对、什么时候开着网络、这一台的名字和私钥：`linking/`；“我的设备”页是 `devices.js`，从照片里认配对码是 `picture/child.rs` 的 `read_codes`（网页经 `/api/scan` 交照片），命令行是 `crates/cli/src/devices.rs`；两个真的常驻进程配对的测试在 `crates/cli/tests/devices.rs`。
 - 自己的设备之间签了名的话：签名、核对在 `link/word.rs`，什么时候说、听了算不算数在 `linking/words.rs`；介绍新的一台在 `linking/introduce.rs`，移除了一台告诉别的在 `linking/removal.rs`。
+- 把密钥给自己的另一台：`linking/giving.rs`（单子、同意、发值、给过的记录），存进密钥库是 `secrets.rs` 的 `save_given`；网页是 `giving.js`。
 - 各台一起知道有什么等着批准：`linking/waiting.rs`，网页是 `elsewhere.js`；弹哪些通知在 `crates/desktop/src/notices.rs`。
 - 端口转发：`ports/`（每个文件管什么写在 `ports/mod.rs` 开头，能不能连只在 `ports/list.rs` 的 `given` 和 `ports/place.rs` 里判断），应用的能力是 `builtin/port.rs`；网页是 `ports.js`，命令行是 `crates/cli/src/ports.rs`，附带的应用是 `apps/port-forward/`。做法见 [port-forwarding.md](port-forwarding.md)。
 - 网络进程、中转的进程：`crates/link/`，各文件管什么写在 `lib.rs` 开头。启动、看着、重启它们的是 `link/keeper.rs`。
@@ -79,6 +80,6 @@
 
 ## 桌面版、安卓版
 
-- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来。
+- 桌面版：`crates/desktop/src/`（`shell.rs` 总管，`server.rs` 启动 `wishledger`，`pages.rs` 窗口能去哪里，和界面不在时的说明页，样子在 `own.css`，`notices.rs` 弹哪些通知，`linux.rs` 和 `mac.rs` 各管一个系统的托盘、通知、退出等，函数要一样；`once.rs` 只开一个（Mac 用），`received.rs` 读用户打开的应用文件，`autostart.rs` 登录后自动启动（和命令行共用核心的 `autostart.rs`），`packaging/`、`mac/` 打包），它要的消息从核心的 `news.rs` 来。
 - 图标：`packaging/icon.py`。
-- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；打开着另一台设备的窗口是 `Far.kt`，核心给它的在 `web/there.rs` 的 `Windows`；分享出去和别的 app 交来的在 `Files.kt`，拍照和相册在 `Photos.kt`，等页面来取的图片由 `Page.kt` 给；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。
+- 安卓版：外壳 `android/`，核心那一头 `crates/cli/src/android.rs`，网页里只有手机才有的在 `phone.js`；网页还用不了时盖着的说明是 `Cover.kt`，打开着另一台设备的窗口是 `Far.kt`，核心给它的在 `web/there.rs` 的 `Windows`；分享出去和别的 app 交来的在 `Files.kt`，拍照和相册在 `Photos.kt`，等页面来取的图片由 `Page.kt` 给；通知弹哪些和桌面版共用 `crates/desktop/src/notices.rs`。

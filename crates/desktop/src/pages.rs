@@ -6,6 +6,7 @@ use tauri::Url;
 
 use crate::{
     notices::markup,
+    server::{Look, Stage, Upgrading},
     version::{Package, is_release, our_kinds},
 };
 
@@ -192,7 +193,13 @@ pub fn save_to(default: &Path, downloads: Option<&Path>, home: Option<&Path>) ->
 pub enum State<'a> {
     Starting,
     /// 数据是旧格式的，正在换成新的
-    Upgrading,
+    Upgrading(&'a Upgrading),
+    /// 升级没有做完。`told`：它自己说了没有成功，不是中途停了
+    NotUpgraded {
+        told: bool,
+        reason: &'a str,
+        look: Look,
+    },
     Stopped {
         own: bool,
         reason: &'a str,
@@ -215,21 +222,59 @@ pub fn page(s: &State) -> String {
             "<p class=buttons><a class=main href=\"{OWN}retry\">{text}</a> <a href=\"{OWN}quit\">退出</a></p>"
         )
     };
-    let said = |reason: &str| match reason {
+    let words = |what: &str, reason: &str| match reason {
         "" => String::new(),
         r => {
             let clean: String = (r.chars())
                 .filter(|c| *c == '\n' || !c.is_control())
                 .collect();
-            format!("<p>它最后说：</p><pre><bdi>{}</bdi></pre>", markup(&clean))
+            format!(
+                "<p class=said>{what}</p><pre tabindex=0><bdi>{}</bdi></pre>",
+                markup(&clean)
+            )
         }
     };
+    let said = |reason: &str| words("它最后说：", reason);
     let body = match s {
         State::Starting => "<h1>正在启动…</h1>".into(),
-        State::Upgrading => {
-            "<h1>正在升级数据…</h1><p>数据要换成新的格式，可能要一会儿，请不要关掉。\
-             换之前会先备份；中途停了也不要紧，下次打开会从头再来。</p>"
-                .into()
+        State::Upgrading(u) => {
+            let again = match u.again {
+                true => "上次没有做完，这次从头再来，数据没有坏。",
+                false => "更新后要换成新的数据格式，会先备份。",
+            };
+            let rows: String = STAGES
+                .iter()
+                .map(|(s, name)| format!("<li class={s}><i></i>{name}</li>"))
+                .collect();
+            // 到哪一步了、过了一会儿才说的那句，都由样式来显示：这一页没有脚本
+            format!(
+                "<h1>正在升级数据</h1><p>{again}</p><ol aria-live=polite>{rows}</ol>\
+                 <p class=long>历史记录多，可能要几分钟，可以先去做别的。</p>"
+            )
+        }
+        State::NotUpgraded { told, reason, .. } => {
+            let (title, body) = match told {
+                true => (
+                    "数据升级没有成功",
+                    "数据没有动，还是升级前的样子。可以再试一次；还是不行，可以先用回原来的版本。",
+                ),
+                false => (
+                    "升级数据时中途停了",
+                    "数据没有坏：没有做完的不算，再试一次会从头再来。",
+                ),
+            };
+            format!(
+                "<h1>{title}</h1><p>{body}</p>{}{}",
+                words(
+                    if *told {
+                        "原因："
+                    } else {
+                        "它最后说："
+                    },
+                    reason
+                ),
+                retry("再试一次")
+            )
         }
         State::Quitting => "<h1>正在退出…</h1><p>等正在进行的运行做完。</p>".into(),
         State::Stopped { own: true, reason } => format!(
@@ -252,20 +297,57 @@ pub fn page(s: &State) -> String {
             retry("重新启动")
         ),
     };
+    let (look, stage) = match s {
+        State::Upgrading(u) => (u.look, stage(u.stage)),
+        State::NotUpgraded { look, .. } => (*look, ""),
+        _ => (Look::default(), ""),
+    };
+    let scheme = match look.dark {
+        Some(true) => "dark",
+        Some(false) => "light",
+        None => "light dark",
+    };
+    let plain = if look.plain { " data-plain" } else { "" };
+    let soon = if matches!(s, State::Starting) {
+        " class=soon"
+    } else {
+        ""
+    };
     format!(
-        "<!doctype html><html lang=zh-CN><meta charset=utf-8><title>wishledger</title>\
-         <meta name=color-scheme content=\"light dark\"><style>{STYLE}</style><main>{body}</main></html>"
+        "<!doctype html><html lang=zh-CN data-stage=\"{stage}\"{plain} style=\"color-scheme:{scheme}\">\
+         <meta charset=utf-8><title>wishledger</title>\
+         <style>{STYLE}</style><main{soon}>{ICON}{body}</main></html>"
     )
 }
+
+const STAGES: [(&str, &str); 3] = [
+    ("backup", "备份"),
+    ("convert", "换成新的格式"),
+    ("check", "核对有没有少"),
+];
+
+fn stage(s: Stage) -> &'static str {
+    match s {
+        Stage::Backup => "backup",
+        Stage::Convert => "convert",
+        Stage::Check => "check",
+        Stage::Open | Stage::Failed => "open",
+    }
+}
+
+/// 升级那一页开着时到了下一步：只改一个属性，不重新加载，在转的接着转。
+pub fn go_on(s: Stage) -> String {
+    format!("document.documentElement.dataset.stage = '{}'", stage(s))
+}
+/// 要换成界面了：卡片先淡出。
+pub const LEAVE: &str = "document.documentElement.dataset.leaving = ''";
 
 /// 只有样式，不许别的。
 pub const CSP: &str = "default-src 'none'; style-src 'unsafe-inline'";
 
-const STYLE: &str = "body{font:16px/1.7 system-ui,sans-serif;margin:0;background:light-dark(#f5f7f6,#151918);\
-color:light-dark(#111,#eee)}main{max-width:36em;margin:18vh auto 0;padding:0 24px}h1{font-size:24px}\
-pre{white-space:pre-wrap;overflow-wrap:anywhere;border-left:3px solid #888;padding-left:12px;max-height:30vh;\
-overflow:auto}a{display:inline-block;padding:6px 16px;border:1px solid #888;border-radius:6px;color:inherit;\
-text-decoration:none}a.main{background:#4f3fc4;border-color:#4f3fc4;color:#fff}";
+/// 颜色、光和卡片照界面的（`app.css`、`effects.css`），不读它们：界面这时还用不了。
+const STYLE: &str = include_str!("own.css");
+const ICON: &str = include_str!("../../core/src/web/assets/icon.svg");
 
 #[cfg(test)]
 mod tests {
@@ -457,6 +539,76 @@ mod tests {
         let next = Some(home.join("a (1).jsonl"));
         assert_eq!(to(default.to_str().unwrap(), Some(&gone)), next);
         assert_eq!(save_to(Path::new("/x/a"), None, None), None);
+    }
+
+    /// `WISHLEDGER_PAGES=目录 cargo test every_page -- --ignored`：写出来，好用浏览器截图。
+    #[test]
+    #[ignore = "写到目录里看样子"]
+    fn every_page() {
+        let to = PathBuf::from(std::env::var("WISHLEDGER_PAGES").unwrap());
+        std::fs::create_dir_all(&to).unwrap();
+        let long = "looks 里有读不出来的：missing field `id` at line 1 column 2\n".repeat(30);
+        for dark in [false, true] {
+            let look = Look {
+                dark: Some(dark),
+                plain: false,
+            };
+            let u = |stage, again| Upgrading {
+                stage,
+                why: String::new(),
+                again,
+                look,
+            };
+            let no = |told, reason| State::NotUpgraded { told, reason, look };
+            for (name, s) in [
+                ("backup", State::Upgrading(&u(Stage::Backup, false))),
+                ("check", State::Upgrading(&u(Stage::Check, true))),
+                ("failed", no(true, "空间不够：要空出 18 MB，现在只有 3 MB")),
+                ("long", no(true, &long)),
+                ("cut", no(false, "")),
+            ] {
+                let name = format!("{name}-{}.html", if dark { "dark" } else { "light" });
+                std::fs::write(to.join(name), page(&s)).unwrap();
+            }
+        }
+        let reason = "x";
+        for (name, s) in [
+            ("starting", State::Starting),
+            ("stopped", State::Stopped { own: true, reason }),
+        ] {
+            std::fs::write(to.join(format!("{name}.html")), page(&s)).unwrap();
+        }
+    }
+
+    #[test]
+    fn says_how_the_upgrade_goes() {
+        let mut u = Upgrading {
+            stage: Stage::Convert,
+            why: String::new(),
+            again: false,
+            look: Look::default(),
+        };
+        let p = page(&State::Upgrading(&u));
+        assert!(p.contains("data-stage=\"convert\"") && !p.contains("从头再来"));
+        assert!(!p.contains("<script") && !p.contains(" data-plain"));
+        u.again = true;
+        u.look = Look {
+            dark: Some(true),
+            plain: true,
+        };
+        let p = page(&State::Upgrading(&u));
+        assert!(
+            p.contains("从头再来") && p.contains("color-scheme:dark") && p.contains(" data-plain")
+        );
+        for (told, says) in [(true, "数据没有动"), (false, "中途停了")] {
+            let (reason, look) = ("<b>满了", Look::default());
+            let p = page(&State::NotUpgraded { told, reason, look });
+            assert!(
+                p.contains(says)
+                    && p.contains("&lt;b&gt;满了")
+                    && p.contains("desktop://localhost/retry")
+            );
+        }
     }
 
     #[test]

@@ -52,6 +52,7 @@ use wishledger_core::{
     keyring, link,
     llm::{Place, find_program},
     manifest::Package,
+    migrate::told::Stage,
     open_files, os_sandbox,
     review::PermissionReview,
     sandbox,
@@ -452,10 +453,17 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
     o.usual = usual;
     o.keyring_first = usual;
     o.notifier = Arc::new(print_notification);
-    o.upgrading = Arc::new(|| {
-        eprintln!(
-            "正在把数据升级到新的格式，可能要一会儿，请不要中断（中断了也不会坏，下次从头再来）…"
-        );
+    o.upgrading = Arc::new(|u| {
+        if u.stage == Stage::Backup {
+            let again = if u.again {
+                "上次没有做完，这次从头再来。"
+            } else {
+                ""
+            };
+            eprintln!(
+                "正在把数据升级到新的格式。{again}可能要一会儿，请不要中断（中断了也不会坏，下次从头再来）…"
+            );
+        }
     });
     o.can_answer = std::io::stdin().is_terminal();
     o.machine = wishledger_core::linking::machine();

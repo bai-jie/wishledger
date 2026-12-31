@@ -10,7 +10,7 @@ use std::{
 use wishledger_core::{
     Command, Response,
     devices::DeviceRights,
-    linking::{DeviceNow, DevicesInfo, Guest, LinkState, PairingNow},
+    linking::{DeviceNow, DevicesInfo, Guest, LinkState, PairingNow, TakeSecret},
     secrets::SecretValue,
     server,
 };
@@ -149,9 +149,67 @@ fn two_real_daemons_pair_and_part() {
     until("又在线", || laptop.is_up().then_some(()));
     until("又在线", || desk.is_up().then_some(()));
 
+    // 给它一条密钥：只能在终端里点；那边同意了才有，哪里都看不到值
+    let value = "sk-FAKE-cli-0123456789";
+    let c = Command::SetSecret {
+        id: None,
+        title: "试验".into(),
+        send_to: "api.example.com".into(),
+        value: Some(SecretValue(value.into())),
+        address: false,
+    };
+    let Response::Secret(secret) = desk.send(&c).unwrap() else {
+        panic!()
+    };
+    let give = ["devices", "give", "笔记本", "--secret", &secret.id];
+    for (one, args) in [(&desk, &give[..]), (&laptop, &["devices", "take"])] {
+        let (ok, said) = one.cli(args);
+        assert!(!ok && said.contains("终端"), "{said}");
+    }
+    desk.send(&Command::GiveSecrets {
+        device: guest.key,
+        secrets: vec![secret.id.clone()],
+        services: vec![],
+        configs: vec![],
+        exposed: false,
+    })
+    .unwrap();
+    let Response::Giving(g) = laptop.send(&Command::Giving {}).unwrap() else {
+        panic!()
+    };
+    laptop
+        .send(&Command::TakeSecrets {
+            device: g.offered[0].device,
+            checksum: g.offered[0].checksum.clone(),
+            secrets: vec![TakeSecret {
+                item: 0,
+                replace: None,
+                title: "试验".into(),
+            }],
+            services: vec![],
+            configs: vec![],
+            default: None,
+        })
+        .unwrap();
+    let (ok, said) = laptop.cli(&["secrets"]);
+    assert!(
+        ok && said.contains("试验") && !said.contains(value),
+        "{said}"
+    );
+    until("记下存好了", || {
+        let (ok, said) = desk.cli(&["devices", "given"]);
+        assert!(ok && !said.contains(value), "{said}");
+        said.contains("说存好了").then_some(())
+    });
+
     // 移除：马上断开，那边看到不认得了
     let (ok, said) = desk.cli(&["devices", "remove", "笔记本"]);
     assert!(ok, "{said}");
+    // 手里还有的写着去哪里换，换过了才不写
+    let (_, said) = desk.cli(&["devices", "given"]);
+    assert!(said.contains("到 api.example.com 换掉它"), "{said}");
+    let (ok, said) = desk.cli(&["devices", "changed", "笔记本", &secret.id]);
+    assert!(ok && said.contains("没有给过"), "{said}");
     assert!(desk.info().devices.is_empty());
     until("发现断了", || (!laptop.is_up()).then_some(()));
     // 用过的码不能再用

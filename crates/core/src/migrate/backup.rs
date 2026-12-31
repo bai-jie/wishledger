@@ -131,6 +131,11 @@ fn write_copy(conn: &Connection, dir: &Path, from: u32) -> DbResult<()> {
     Ok(())
 }
 
+/// 上一次从这个格式升级时中途停了：没有成功的会删掉备份，升好了的留着的是更旧的格式。
+pub(super) fn is_unfinished(dir: &Path, from: u32) -> bool {
+    dir.join("new.db").exists() || dir.join(format!("ledger-{from}.db")).exists()
+}
+
 /// 删掉备份，连同做到一半的；没有就什么都不做。
 pub(crate) fn remove(dir: &Path) -> DbResult<()> {
     match fs::remove_dir_all(dir) {

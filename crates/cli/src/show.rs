@@ -15,7 +15,10 @@ use wishledger_core::{
     examples::ExampleResult,
     failure::Failure,
     handed::HandedOver,
-    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, Introduced, LinkState},
+    linking::{
+        DeviceNow, DevicesInfo, Given, GivingInfo, GivingNow, HelpingNow, IdentityNow, Introduced,
+        LinkState, Offered,
+    },
     llm::LlmUse,
     mail::Place,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
@@ -468,6 +471,88 @@ pub fn introduced(x: &Introduced) -> String {
         let _ = write!(out, "\n  注意：{who}移除过它，{}", time(t.time));
     }
     out
+}
+
+/// 别的设备要给这一台的，一项项问以前先写清楚。
+pub fn offered(x: &Offered, store: &SecretStore) -> String {
+    let mut out = format!(
+        "“{}”要给这一台 {} 样，{}。不是你在那台上点的，就不要收",
+        esc(&x.name),
+        x.secrets.len() + x.services.len() + x.configs.len(),
+        time(x.time)
+    );
+    for s in x.services.iter().filter(|s| !s.usual) {
+        let _ = write!(
+            out,
+            "\n注意：用“{}”时，你的内容会发到 {}。它不是常见的几家，不认得就不要收",
+            esc(&s.title),
+            esc(&s.base_url)
+        );
+    }
+    if store.place == Some(SecretPlace::File) {
+        out += "\n这一台把密钥存成明文，只有你的账号能读";
+    }
+    out + "\n收下的密钥，哪个应用都还不能用；要用时再到那个应用里选"
+}
+
+fn giving(g: &GivingInfo) -> String {
+    let mut out = String::new();
+    for x in &g.offered {
+        let _ = writeln!(
+            out,
+            "“{}”要给这一台密钥：wishledger devices take",
+            esc(&x.name)
+        );
+    }
+    for x in &g.giving {
+        let name = esc(&x.name);
+        let _ = match &x.now {
+            GivingNow::Telling => writeln!(out, "正在告诉“{name}”"),
+            GivingNow::Waiting { seconds } => writeln!(
+                out,
+                "等“{name}”那边同意，还有 {} 分钟。在那台上打开“我的设备”，或运行 wishledger devices take",
+                seconds.div_ceil(60)
+            ),
+            GivingNow::Sending => writeln!(out, "正在给“{name}”"),
+            GivingNow::Given => writeln!(out, "“{name}”说存好了"),
+            GivingNow::Unknown => {
+                writeln!(
+                    out,
+                    "可能已经给到“{name}”：没有听到答复，不再发，连上以后会问它"
+                )
+            }
+            GivingNow::NotStored => writeln!(out, "“{name}”说没有存下；密钥已经发到过那台"),
+            GivingNow::Void { why } => writeln!(out, "没有给“{name}”：{}", esc(why)),
+        };
+    }
+    let line = |x: &Given| {
+        let mut s = format!(
+            "{}（{}）{}给“{}”，{}",
+            esc(&x.secret),
+            esc(&x.site),
+            if x.stored {
+                "给过，"
+            } else {
+                "可能给过，"
+            },
+            esc(&x.name),
+            time(x.time)
+        );
+        if x.changed {
+            s += "，后来在这一台上换过或删了";
+        }
+        if x.lost {
+            let _ = write!(
+                s,
+                "\n  那台移除了：到 {} 换掉它，再运行 wishledger devices changed {} {}",
+                esc(&x.site),
+                &x.device.to_string()[..12],
+                esc(&x.secret)
+            );
+        }
+        s
+    };
+    out + &lines(&g.given, line, "没有给过别的设备密钥")
 }
 
 fn devices(i: &DevicesInfo) -> String {
@@ -2054,6 +2139,11 @@ pub fn response(r: &Response) -> String {
         Response::LookWish(w) => looks::wished(w),
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
         Response::Devices(i) => devices(i),
+        Response::Giving(g) => giving(g),
+        Response::Taken { notice } => match notice {
+            Some(n) => format!("收下了。{n}"),
+            None => "收下了".into(),
+        },
         Response::Pairing(_) => "好了".into(),
         Response::Ports(p) => ports(p),
         Response::Helping(h) => helping(h),

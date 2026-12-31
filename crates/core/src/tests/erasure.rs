@@ -997,6 +997,11 @@ impl World {
         (e.sys().core().store)
             .tx(|tx| tx.execute(sql, [device.to_string(), mark("cmd-device-introduced")]))
             .unwrap();
+        // 给过别的设备的密钥叫什么，用户写的；去哪个网站换要留着
+        let sql = "INSERT INTO given_secrets VALUES('g', 's', 'd', '手机', ?1, 'api.example.com', 0, 1, 0, 0, NULL)";
+        (e.sys().core().store)
+            .tx(|tx| tx.execute(sql, [mark("cmd-given-title")]))
+            .unwrap();
         let rename = |name: String| Command::RenameDevice { device, name };
         e.run(rename(mark("cmd-device-name")));
         e.fail(rename(big("cmd-device-long")));
