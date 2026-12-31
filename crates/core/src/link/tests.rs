@@ -686,7 +686,8 @@ fn stops_writing_to_one_who_no_longer_reads() {
     match writing.write_all(&vec![0; 8 << 20]) {
         Err(e) => assert_ne!(e.kind(), std::io::ErrorKind::TimedOut),
         // Mac 不告诉写的一头，写的都丢掉
-        Ok(()) => assert!(cfg!(target_vendor = "apple")),
+        Ok(()) if cfg!(target_vendor = "apple") => {}
+        Ok(()) => panic!("对方不收了，却都写完了"),
     }
     let (mut reading, mut all) = (near.reading, vec![]);
     reading.read_to_end(&mut all).unwrap();
