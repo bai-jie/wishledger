@@ -166,14 +166,10 @@ const EXTRA_MEMORY: usize = 160 << 20;
 /// 之后只能收发 0 号 fd、用有限的内存和 CPU。做不到就不执行。
 #[cfg(any(target_os = "linux", target_os = "android"))]
 fn lock_down(s: &Job) -> Result<(), String> {
+    // 系统退出时跟着结束，不留下来占 CPU
     // SAFETY: 没有指针参数
-    unsafe {
-        // 系统退出时跟着结束，不留下来占 CPU
-        libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-        if libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0) < 0 {
-            return Err(format!("关闭文件：{}", std::io::Error::last_os_error()));
-        }
-    }
+    unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) };
+    crate::os_sandbox::inherited::close()?;
     let used: u64 = std::fs::read_to_string("/proc/self/statm")
         .ok()
         .and_then(|t| t.split(' ').next()?.parse().ok())

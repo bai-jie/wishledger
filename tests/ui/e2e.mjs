@@ -2817,7 +2817,8 @@ async function phoneBack() {
     await until("光停下了", async () => was === (was = (await beside()).still) || void await sleep(500));
     const y = await p.evaluate(() => scrollY);
     await says({ back: "start", left: true });
-    for (const [progress, main, behind] of [[0.15, [1, 0.985], [0, 1.085]], [0.3, [0.5, 0.97], [0.5, 1.07]], [0.35, [1 / 3, 0.965], [2 / 3, 1.065]], [0.45, [0, 0.955], [1, 1.055]], [0.675, [0, 0.9325], [1, 1.0325]]]) {
+    // 先淡出，再淡入：两页都看得清的时候没有，全空的时候也没有
+    for (const [progress, main, behind] of [[0.15, [1, 0.985], [0, 1.085]], [0.235, [0.5, 0.9765], [0, 1.0765]], [0.3, [2 / 17, 0.97], [1 / 6, 1.07]], [0.36, [0, 0.964], [0.5, 1.064]], [0.45, [0, 0.955], [1, 1.055]], [0.675, [0, 0.9325], [1, 1.0325]]]) {
       await says({ back: "move", progress, left: true });
       const now = await until("跟着手指", async () => { const s = await beside(); return s.behind && Math.abs(s.main[1] - main[1]) < 0.001 && s; });
       near(now.main, main, `${name} 拖到 ${progress}`);
@@ -2832,8 +2833,8 @@ async function phoneBack() {
     await p.evaluate(() => {
       window.passed = new Set();
       (function frame() {
-        const e = document.querySelector("#behind");
-        if (e) window.passed.add(getComputedStyle(e).opacity);
+        const behind = document.querySelector("#behind");
+        if (behind) for (const e of [behind, document.querySelector("#main")]) window.passed.add(getComputedStyle(e).opacity);
         window.passing = requestAnimationFrame(frame);
       })();
     });
@@ -2842,7 +2843,7 @@ async function phoneBack() {
     await says({ back: "go" });
     await on(APPS);
     const passed = await p.evaluate(() => { cancelAnimationFrame(window.passing); return [...window.passed].map(Number); });
-    assert.ok(passed.some((x) => x > 0.05 && x < 0.95), `甩过去时淡入：${passed}`);
+    assert.ok(passed.some((x) => x > 0.05 && x < 0.95), `甩过去时淡出、淡入：${passed}`);
     assert.equal(JSON.parse((await beside()).still)[6], APPS);
   }
   await tap("me");
@@ -2961,6 +2962,10 @@ async function phoneWork() {
   const row = "#main > .page-me a.row";
   await p.waitForSelector(row);
   await still();
+  // 背景的光不一团占一层，默认的底栏不模糊后面的
+  const style = (sel, k) => p.$$eval(sel, (all, k) => all.map((e) => getComputedStyle(e)[k]), k);
+  assert.deepEqual(await style("#light, #light i", "willChange"), ["transform", "auto", "auto", "auto"]);
+  assert.deepEqual(await style("#nav > .nav-main", "backdropFilter"), ["none"]);
   const seen = [];
   // 正好有别的变化、页面自己重画的那一次不算
   await until("按下一行再滚动，只重算几个元素，不重新排版", async () => {
@@ -3349,6 +3354,7 @@ async function appUi() {
     await page.mouse.move(b.x + 30, b.y + b.height / 2);
     await page.mouse.down();
     await page.mouse.move(b.x + 30 + by, b.y + b.height / 2, { steps: 6 });
+    await sleep(200); // 停一下再松手，不然是甩出去，近也收走
     await page.mouse.up();
   };
   await slide(30);
@@ -3775,7 +3781,13 @@ async function album() {
   // 弹出的里面再看大图，Esc 一次只关一层
   await click("一张竖的", ".app-ui");
   await until("弹出的图", () => page.$eval(".ui-sheet .ui-image .ui-pic", (e) => e.dataset.state === "ready"));
-  await page.click(".ui-sheet .ui-image .ui-look");
+  // 按在边上、慢慢松手也算：它按下时会缩小一点
+  await sleep(300);
+  const wide = await (await page.$(".ui-sheet .ui-image .ui-look")).boundingBox();
+  await page.mouse.move(wide.x + 2, wide.y + wide.height / 2);
+  await page.mouse.down();
+  await sleep(200);
+  await page.mouse.up();
   await until("大图", () => page.$(".ui-viewer"));
   await page.keyboard.press("Escape");
   await until("关了大图，弹出的还在", () => page.evaluate(() => !document.querySelector(".ui-viewer") && !!document.querySelector(".ui-sheet")));

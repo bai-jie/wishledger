@@ -4,6 +4,8 @@
 //! 并盯着它；linux.rs 在帮手进程里建好沙箱再执行程序。两边用一对 socket 通信：
 //! 先传一行 `Spec`，再传回一行行状态。任何一步失败都不执行，没有“退回无沙箱”。
 
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) mod inherited;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(target_os = "linux", target_os = "android"))]
