@@ -23,6 +23,9 @@ pub struct WishArgs {
     /// 回答一次许愿里的提问，或补充说明再试
     #[arg(long, value_name = "编号")]
     reply: Option<i64>,
+    /// 这次许愿花到了上限：再给一份（多少见许愿的页面），接着做
+    #[arg(long, requires = "reply")]
+    more: bool,
     /// 取消一次许愿
     #[arg(long, value_name = "编号", conflicts_with_all = ["text", "reply"])]
     cancel: Option<i64>,
@@ -104,6 +107,15 @@ pub fn run(c: &Client, args: WishArgs, json: bool) -> Result<(), String> {
         },
     };
     let command = match args.reply {
+        Some(id) if args.more => {
+            let now = wish(c.run(Command::WishStatus { wish: id })?)?;
+            let over = now.over.ok_or("没有花到上限，不用再给")?;
+            Command::MoreForWish {
+                wish: id,
+                times: over.times,
+                text,
+            }
+        }
         Some(wish) => Command::ReplyWish { wish, text },
         None => Command::Wish {
             text,

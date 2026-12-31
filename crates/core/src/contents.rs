@@ -158,6 +158,7 @@ impl Core {
         self.purge_unanswered()?;
         self.purge_sends()?;
         let r = self.retention()?;
+        self.purge_drafts(r.days)?;
         // 删不掉不耽误别的，下次再试
         if let Err(e) = self.store.expire_backup(self.steady_now()?, r.days) {
             eprintln!("{e}");
@@ -314,9 +315,7 @@ impl Core {
             .filter(|c| Some(*c) != by)
             .collect();
         let now = self.now();
-        let r = self.store.tx(|tx| erase_in(tx, what, by, now, running))?;
-        self.forget_drafts();
-        r
+        self.store.tx(|tx| erase_in(tx, what, by, now, running))?
     }
 }
 
@@ -1285,6 +1284,9 @@ pub(crate) const KEEP: &[(&str, &[&str])] = &[
             "/version",
             "/run",
             "/with",
+            "/added",
+            "/spent",
+            "/most",
         ],
     ),
     (
@@ -1596,6 +1598,9 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
             )?;
             wish::talk::erase(tx, *id)?;
         }
+    }
+    if by.is_some() {
+        wish::draft::forget_gone(tx)?;
     }
     for id in &p.looks {
         if let Some(bytes) = looks::erase(tx, *id, by.is_some())? {

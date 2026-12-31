@@ -9154,6 +9154,35 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "more_for_wish"
+          },
+          "wish": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "times": {
+            "type": "integer",
+            "format": "uint32",
+            "minimum": 0
+          },
+          "text": {
+            "type": "string",
+            "default": ""
+          }
+        },
+        "required": [
+          "command",
+          "wish",
+          "times"
+        ],
+        "description": "花到了上限的许愿：用户再给一份，接着做。`times` 是 `over` 里的，别处已经加过就不再加；\n`text` 是补充说明，可以为空"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "cancel_wish"
           },
           "wish": {
@@ -31482,10 +31511,40 @@
                 ]
               },
               "kept": {
-                "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
+                "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "over": {
+                "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "spent": {
+                    "description": "已经花了多少，美元",
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "add": {
+                    "description": "再给一份是多少，美元",
+                    "type": "number",
+                    "format": "double"
+                  },
+                  "times": {
+                    "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                    "type": "integer",
+                    "format": "uint32",
+                    "minimum": 0
+                  }
+                },
+                "required": [
+                  "spent",
+                  "add",
+                  "times"
                 ]
               }
             },
@@ -32809,10 +32868,40 @@
                   ]
                 },
                 "kept": {
-                  "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
+                  "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
                   "type": [
                     "string",
                     "null"
+                  ]
+                },
+                "over": {
+                  "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "spent": {
+                      "description": "已经花了多少，美元",
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "add": {
+                      "description": "再给一份是多少，美元",
+                      "type": "number",
+                      "format": "double"
+                    },
+                    "times": {
+                      "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                      "type": "integer",
+                      "format": "uint32",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "spent",
+                    "add",
+                    "times"
                   ]
                 }
               },
@@ -34149,10 +34238,40 @@
                       ]
                     },
                     "kept": {
-                      "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
+                      "description": "停下时写到一半的还留着：一句话说写了多少，接着做用不用得上。读的时候算出来，不存",
                       "type": [
                         "string",
                         "null"
+                      ]
+                    },
+                    "over": {
+                      "description": "花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "spent": {
+                          "description": "已经花了多少，美元",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "add": {
+                          "description": "再给一份是多少，美元",
+                          "type": "number",
+                          "format": "double"
+                        },
+                        "times": {
+                          "description": "已经给过几份。点的时候要带上：不一样就是别处已经点过，不再加",
+                          "type": "integer",
+                          "format": "uint32",
+                          "minimum": 0
+                        }
+                      },
+                      "required": [
+                        "spent",
+                        "add",
+                        "times"
                       ]
                     }
                   },

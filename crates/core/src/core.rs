@@ -43,7 +43,6 @@ use crate::{
     sends::{self, StagedSend},
     types::RequestResult,
     updates::Channel,
-    wish::draft::Draft,
 };
 
 /// 各种上限。
@@ -121,7 +120,7 @@ pub struct Limits {
     pub wish_rounds: u32,
     pub wish_tools: u32,
     pub wish_time: Duration,
-    /// 一次许愿已经花了这么多就不再继续（美元；按外部命令自己报的算）
+    /// 一次许愿已经花了这么多就停下，用户每点一次再给这么多（美元；按外部命令自己报的算）
     pub wish_cost_usd: f64,
     /// 同时进行几次许愿
     pub wishes: usize,
@@ -491,8 +490,6 @@ pub struct Core {
     pub(crate) model_lists: Mutex<HashMap<String, (i64, RequestResult<ModelList>)>>,
     /// 用不了工具的模型，见 `wish/agent.rs`。重新启动后再试
     pub(crate) no_tools: Mutex<BTreeSet<String>>,
-    /// 停下的许愿写到一半的草稿，接着做时从这里改。只在内存里
-    pub(crate) wish_drafts: Mutex<HashMap<i64, Draft>>,
     next_chain: AtomicU64,
     /// 正在后台进行的运行数
     pub(crate) busy: Mutex<usize>,
@@ -646,7 +643,6 @@ impl Core {
             keys: Keys::new(options.keyring.clone(), options.keyring_wait),
             model_lists: Mutex::default(),
             no_tools: Mutex::default(),
-            wish_drafts: Mutex::default(),
             options,
             locks: ActorLocks::default(),
             clock: Mutex::default(),

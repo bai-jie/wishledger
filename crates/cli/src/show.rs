@@ -1541,11 +1541,18 @@ pub fn wish(w: &Wish) -> String {
         let _ = write!(out, "\n{}", esc(k));
     }
     let next = match w.status {
-        _ if w.erased || w.uninstalled || w.stuck.is_some() => None,
+        _ if w.erased || w.uninstalled || w.stuck.is_some() || w.over.is_some() => None,
         WishStatus::Question => Some("回答"),
         WishStatus::Failed | WishStatus::Impossible | WishStatus::Cancelled => Some("补充说明再试"),
         _ => None,
     };
+    if let Some(o) = &w.over {
+        let _ = write!(
+            out,
+            "\n已经花了约 {:.2} 美元，到了上限。再给 {} 美元，接着做：wishledger wish --reply {} --more",
+            o.spent, o.add, w.id
+        );
+    }
     if let Some(n) = next {
         let _ = write!(out, "\n{n}：wishledger wish --reply {} \"…\"", w.id);
     }

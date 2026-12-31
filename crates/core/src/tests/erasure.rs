@@ -783,6 +783,12 @@ impl World {
         store
             .tx(|tx| tx.execute(waiting, rusqlite::params![w.id, mark("wish-waiting")]))
             .unwrap();
+        // 写到一半的草稿
+        let body = json!({"files": [mark("wish-draft"), big("wish-draft-big"), ""]});
+        let draft = "INSERT INTO wish_drafts(wish, time, body) VALUES(?1, ?2, ?3)";
+        store
+            .tx(|tx| tx.execute(draft, rusqlite::params![w.id, T0, body.to_string()]))
+            .unwrap();
     }
 
     /// 让模型修失败的那次，和界面里出错的那次操作：带上能带的全部材料，说一句话。

@@ -627,6 +627,14 @@ pub enum Command {
         #[serde(default)]
         text: String,
     },
+    /// 花到了上限的许愿：用户再给一份，接着做。`times` 是 `over` 里的，别处已经加过就不再加；
+    /// `text` 是补充说明，可以为空
+    MoreForWish {
+        wish: i64,
+        times: u32,
+        #[serde(default)]
+        text: String,
+    },
     CancelWish {
         wish: i64,
     },
@@ -1087,6 +1095,7 @@ impl Command {
                 | AcceptWishNotice { .. }
                 | Wish { .. }
                 | ReplyWish { .. }
+                | MoreForWish { .. }
                 | CancelWish { .. }
                 | SayNext { .. }
                 | UnsayNext { .. }

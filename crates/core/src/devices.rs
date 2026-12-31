@@ -213,6 +213,7 @@ pub fn need(c: &Command) -> Need {
         | WishNotice {}
         | Wish { .. }
         | ReplyWish { .. }
+        | MoreForWish { .. }
         | CancelWish { .. }
         | SayNext { .. }
         | UnsayNext { .. }
