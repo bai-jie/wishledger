@@ -42,6 +42,11 @@ impl Live {
         }
     }
 
+    /// 没有好好说完就断了。
+    pub fn is_cut(&self) -> bool {
+        self.over.load(Ordering::SeqCst)
+    }
+
     /// 连好的那一头也归它断。已经断了的不行。
     pub fn hold(&self, tcp: &TcpStream) -> io::Result<()> {
         let mut held = self.tcp.lock().unwrap_or_else(PoisonError::into_inner);

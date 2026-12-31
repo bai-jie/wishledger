@@ -102,7 +102,7 @@ pub struct OpenPort {
     pub received: u64,
     /// 是哪个应用打开的；用户自己打开的没有
     pub app: Option<String>,
-    /// 上一次没有连上的原因；之后连上了就没有
+    /// 上一次没有连上、中途断了的原因；之后连上了就没有
     pub trouble: Option<String>,
 }
 
@@ -236,6 +236,8 @@ impl Opened {
         let _ = tcp.set_nonblocking(false);
         let turn = self.dialing.take();
         let started = self.reach(&core);
+        let network = core.streams.network();
+        let me = Arc::downgrade(&core);
         drop((turn, core));
         let (s, live) = match started {
             Ok(x) => x,
@@ -246,6 +248,12 @@ impl Opened {
         if live.hold(tcp).is_ok() && !self.closed.load(Ordering::SeqCst) {
             self.say(None);
             pipe(s, tcp, &live, &self.traffic);
+            let changed = || (me.upgrade()).is_some_and(|c| c.streams.network() != network);
+            if live.is_cut() && !self.closed.load(Ordering::SeqCst) && changed() {
+                self.say(Some(
+                    "这台设备重新打开了网络，开着的连接断了，再连一次就行".into(),
+                ));
+            }
         }
         lock(&self.lives).retain(|l| !Arc::ptr_eq(l, &live));
     }

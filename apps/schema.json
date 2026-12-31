@@ -1472,7 +1472,7 @@
                             "minimum": 0
                           },
                           "trouble": {
-                            "description": "上一次没有连上的原因",
+                            "description": "上一次没有连上、中途断了的原因",
                             "type": [
                               "string",
                               "null"
@@ -53013,7 +53013,7 @@
                                 ]
                               },
                               "trouble": {
-                                "description": "上一次没有连上的原因；之后连上了就没有",
+                                "description": "上一次没有连上、中途断了的原因；之后连上了就没有",
                                 "type": [
                                   "string",
                                   "null"

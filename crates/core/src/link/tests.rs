@@ -7,6 +7,8 @@ mod links;
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod process;
 mod relay;
+/// 换网络时，正说着的话怎么办。
+mod reopen;
 
 use std::{
     io::{Read, Write},

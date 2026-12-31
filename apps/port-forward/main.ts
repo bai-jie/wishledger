@@ -14,7 +14,7 @@ function one(p: PortItem): View[] {
     toggle,
     { type: "text", style: "copy", text: o.address },
     { type: "text", text: "把要连的程序的地址和端口填成它。" },
-    ...(o.trouble ? [{ type: "text" as const, style: "strong" as const, text: `上一次没有连上：${o.trouble}` }] : []),
+    ...(o.trouble ? [{ type: "text" as const, style: "strong" as const, text: `上一次出的问题：${o.trouble}` }] : []),
     { type: "text", style: "hint", text: `${what}。${busy}，发了 ${size(o.sent)}，收了 ${size(o.received)}` },
   ];
 }

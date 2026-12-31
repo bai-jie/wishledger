@@ -53,6 +53,11 @@ const CHUNK: usize = 64 << 10;
 /// 从外面看的地址，刚问过就不用再问；经中转连着时隔一阵子再问一次，路由器可能换了端口。
 const FRESH: Duration = Duration::from_secs(20);
 const STALE: Duration = Duration::from_secs(60);
+/// 没有问到的，隔这么久就再问：那台可能刚重新启动。
+const AGAIN: Duration = Duration::from_secs(10);
+/// 要停了，等对方收到最后的多久，再等说一声多久。
+const DELIVER: Duration = Duration::from_secs(1);
+const GOODBYE: Duration = Duration::from_millis(500);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -62,6 +67,8 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Link {
     connection: Connection,
     streams: AtomicUsize,
+    /// 其中这边还没有说完、或对方还没有收全的
+    saying: AtomicUsize,
     /// 上次还有流是什么时候
     busy: Mutex<Instant>,
     /// 说了话、还没有回音的：说之前听到过多少，什么时候说的
@@ -209,6 +216,10 @@ pub async fn run(start: Start, mut orders: Told<ToNetwork>, core: Arc<ToCore>) -
                 net.endpoint.network_change().await;
                 net.look(Duration::ZERO);
             }
+            (ToNetwork::Leave, _) => {
+                net.leave().await;
+                net.core.say(&FromNetwork::Left);
+            }
             (ToNetwork::Known(known), _) => net.know(known),
             (ToNetwork::Near { certificate, ips }, _) => net.names.moved(certificate, &ips),
             (ToNetwork::Route { id, key }, _) => {
@@ -263,6 +274,22 @@ async fn bind(start: &Start, names: &relay::Names) -> Result<Endpoint, String> {
 }
 
 impl Net {
+    /// 核心都说完了：等对方收全，再说一声。不等的话，路上的那几个字节就丢了。
+    async fn leave(&self) {
+        let saying = || {
+            let links = lock(&self.links);
+            let mut all = links.values().flatten();
+            all.any(|l| l.saying.load(Ordering::SeqCst) > 0)
+        };
+        let delivered = async {
+            while saying() {
+                sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let _ = timeout(DELIVER, delivered).await;
+        let _ = timeout(GOODBYE, self.endpoint.close()).await;
+    }
+
     fn failed(&self, id: u64, reason: String) {
         // 太长的一行核心不收
         let reason = reason.chars().take(300).collect();
@@ -408,6 +435,7 @@ impl Net {
             if seen.1.is_some_and(|t| t.elapsed() < fresh) {
                 return;
             }
+            let mut told = false;
             for h in &net.relays {
                 let Some(now) = outside::ask(&net.endpoint, h).await else {
                     continue;
@@ -416,9 +444,12 @@ impl Net {
                     net.endpoint.remove_external_addr(&old).await;
                 }
                 net.endpoint.add_external_addr(now).await;
+                told = true;
                 break;
             }
-            seen.1 = Some(Instant::now());
+            // 没有问到的，当作早就问过
+            let ago = if told { Duration::ZERO } else { STALE - AGAIN };
+            seen.1 = Instant::now().checked_sub(ago);
         });
     }
 
@@ -427,6 +458,7 @@ impl Net {
         let link = Arc::new(Link {
             connection,
             streams: AtomicUsize::new(0),
+            saying: AtomicUsize::new(0),
             busy: Mutex::new(Instant::now()),
             unanswered: Mutex::default(),
         });
@@ -615,6 +647,11 @@ impl Stream {
             }
             // 告诉对方不用再说了
             let _ = recv.stop(VarInt::from_u32(0));
+        };
+        let up = async {
+            using.0.saying.fetch_add(1, Ordering::SeqCst);
+            up.await;
+            using.0.saying.fetch_sub(1, Ordering::SeqCst);
         };
         tokio::join!(up, down);
     }

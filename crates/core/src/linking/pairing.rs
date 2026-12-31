@@ -141,6 +141,16 @@ impl Pairing {
         !matches!(self.stage, Stage::Idle | Stage::Ended(..))
     }
 
+    /// 正谈着，不能重新打开网络。用户同意了、那台也走了的不算：它那句“收到了”可能丢在路上，
+    /// 这时还一直等到配对码过期；它真没有听到的话会再来，重新打开以后照样答它。
+    pub fn is_busy(&self) -> bool {
+        let gone = |g: &Here| g.agreed.is_some() && g.open == 0;
+        match &self.stage {
+            Stage::Showing(s) => !s.guest.as_ref().is_some_and(gone),
+            _ => self.is_on(),
+        }
+    }
+
     /// 停下多久了。
     pub fn ended_for(&self) -> Option<Duration> {
         self.ended.map(|t| t.elapsed())

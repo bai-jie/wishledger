@@ -83,7 +83,7 @@ function opened(o) {
   const at = h("strong", { class: "exact" }, u(o.address));
   return [h("p", {}, "填 ", at, " ", button("复制", () => copy(o.address, at), { class: "link" })),
     h("p", {}, o.connections > 0 ? `现在有 ${o.connections} 条连接` : "现在没有连接"),
-    o.trouble && h("p", { class: "warning" }, "上一次没有连上：", u(o.trouble))];
+    o.trouble && h("p", { class: "warning" }, "上一次出的问题：", u(o.trouble))];
 }
 
 async function edit(root, id) {

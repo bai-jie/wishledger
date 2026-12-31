@@ -713,10 +713,19 @@ impl One {
         }
     }
     /// 要不要重新打开网络，看过就当作打开过了。
+    /// 像知道了新的帮忙设备那样，换一个网络，等到换好。
+    pub(crate) fn changes_network(&self) {
+        let opened = self.ports.lock().unwrap().len();
+        self.core().linking.helping.reopen(true);
+        self.core().settle_links();
+        until("换了网络", || {
+            is(self.ports.lock().unwrap().len() > opened)
+        });
+    }
     fn reopens(&self) -> bool {
         let helping = &self.core().linking.helping;
         let was = helping.changes();
-        helping.reopened();
+        helping.reopened(helping.changed_at());
         was
     }
 }
@@ -808,6 +817,47 @@ fn a_helper_that_moves_is_found_again_and_a_removed_one_is_not_used() {
     assert_eq!(left, 0);
 }
 
+/// 知道了新的帮忙设备，要换一个网络进程：两边正说着的都说完，连着的还是连着，没有一问落空、做两遍。
+#[test]
+fn a_new_helper_does_not_break_what_is_being_said() {
+    let net = Net::new();
+    let (a, b) = (net.one("笔记本"), net.one("台式机"));
+    let [a_key, b_key] = pair_up(&a, &b, DeviceRights::Approve);
+    let (to_b, to_a) = (|| a.asks(b_key), || b.asks(a_key));
+    until("连上", || {
+        (to_b() == Ok(200) && to_a() == Ok(200)).then_some(())
+    });
+    let (links, line) = (a.sys().links().unwrap(), a.sys().link_to(&b_key).unwrap());
+    let opened = a.ports.lock().unwrap().len();
+    let over = std::sync::atomic::AtomicBool::new(false);
+    std::thread::scope(|s| {
+        let asking = s.spawn(|| {
+            let mut n = 0;
+            while !over.load(std::sync::atomic::Ordering::SeqCst) {
+                assert_eq!((to_b(), to_a()), (Ok(200), Ok(200)), "第 {n} 遍");
+                n += 1;
+            }
+            n
+        });
+        for times in 1..=5 {
+            a.core().linking.helping.reopen(true);
+            a.core().settle_links();
+            until("换了网络", || {
+                is(a.ports.lock().unwrap().len() == opened + times)
+            });
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(asking.join().unwrap() > 0);
+    });
+    // 拿着的还是那一份，不用重新去拿
+    assert!(Arc::ptr_eq(&links, &a.sys().links().unwrap()) && line.now().up);
+    // 关掉总开关照旧马上断
+    a.core().linking.helping.reopen(true);
+    a.run(Command::SetLinking { on: false });
+    until("关了", || is(!a.open()));
+}
+
 /// 帮忙的看得到谁和谁连，所以别人的不用。
 #[test]
 fn only_my_own_devices_help() {
@@ -821,6 +871,34 @@ fn only_my_own_devices_help() {
     let stranger = Identity::generate().unwrap().1.key();
     one.core().note_offer(&stranger, Some(o)).unwrap();
     assert!(!one.reopens() && one.relays().is_empty());
+}
+
+/// 扫码的一台刚配好就重新打开网络，它那句“收到了”常常丢掉。显示配对码的这一台不能因此一直不打开新的网络：
+/// 不知道帮忙的那台在哪，就问不到自己的公网地址，一直只能中转。
+#[test]
+fn a_lost_last_word_does_not_hold_back_a_new_helper() {
+    let net = Net::new();
+    let one = net.one("书房");
+    let code = Code::read(&one.code()).unwrap();
+    let (mut s, _) = knock(&net, &code, 6).unwrap();
+    let helper = one.knows("机房", true, 3);
+    let core = one.core();
+    core.note_offer(&helper, Some(offer("8.8.4.4", 7443, 1)))
+        .unwrap();
+    let opened = || one.ports.lock().unwrap().len();
+    let g = one.guest();
+    one.accept(&g, "手机", DeviceRights::None);
+    pair::answer(&mut s, Instant::now() + SOON).unwrap();
+    // 它还连着，不打断
+    assert!(core.linking.state().pairing.is_busy());
+    assert_eq!(opened(), 1);
+    drop(s);
+    until("重新打开", || {
+        one.sys().tick().unwrap();
+        is(opened() == 2)
+    });
+    // 它没有听到的话，还能再来问
+    assert!(!one.is_idle());
 }
 
 /// 只放行了 TCP 时，新来的靠配对码里的口令经中转进来。

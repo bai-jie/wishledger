@@ -38,6 +38,7 @@ use crate::{
         network::{Address, Network},
         pair::No,
         process::{Process, Setup},
+        reopen::Patience,
         secure::Identity,
     },
 };
@@ -312,11 +313,9 @@ impl Core {
     fn settle_now(&self) {
         let _one = (self.linking.switching.lock()).unwrap_or_else(PoisonError::into_inner);
         loop {
-            let pairing = self.linking.state().pairing.is_on();
+            let pairing = self.linking.state().pairing.is_busy();
             if self.linking.helping.due(pairing) {
-                let on = self.linking.state().on.take();
-                on.iter().for_each(|on| on.network.stop());
-                self.linking.helping.reopened();
+                self.reopen_links();
             }
             let on = self.linking.state().on.is_some();
             let done = match (self.links_wanted(), on) {
@@ -346,6 +345,55 @@ impl Core {
         }
     }
 
+    /// 重新打开网络，用上刚知道的。正说着的话先说完；正在换的时候，来问的都等着。
+    fn reopen_links(&self) {
+        let changed = self.linking.helping.changed_at();
+        let Some(on) = self.linking.state().on.clone() else {
+            // 本来就没有开，要开的话会用上新的
+            return self.linking.helping.reopened(changed);
+        };
+        // 等的时候关掉了、移除了最后一台：不换了，照旧马上断
+        let still =
+            || self.linking.state().on.is_some() && matches!(self.links_wanted(), Ok(Want::Yes));
+        let user = self.linking.state().pairing.is_on();
+        let own = self.own_keys(user).ok();
+        let Some(own) = own.filter(|own| own.me.key() == on.me.key()) else {
+            // 私钥换了、取不到：从头开，开不了的话由那里说为什么
+            self.linking.state().on = None;
+            on.network.stop();
+            return self.linking.helping.reopened(changed);
+        };
+        let mut port = None;
+        let start = || {
+            let (network, used) = self.new_network(own.seed)?;
+            port = used;
+            Ok(network)
+        };
+        match on.links.reopen(Patience::default(), &still, start) {
+            Ok(false) => return,
+            Ok(true) => {
+                let mut s = self.linking.state();
+                (s.trouble, s.port) = (None, port);
+                s.greeted.clear();
+            }
+            // 启动不了，已经停了：从头开一次，由那里说为什么
+            Err(_) => self.linking.state().on = None,
+        }
+        self.linking.helping.reopened(changed);
+        self.linking.changed.notify_all();
+    }
+
+    /// 启动一个网络，返回它最好用哪个端口。
+    fn new_network(&self, seed: NetworkSeed) -> Result<(Arc<dyn Network>, Option<u16>), String> {
+        let port = self.config::<u16>(PORT);
+        let port = port.map_err(|e| format!("账本出错：{e}"))?;
+        let network = match &self.options.network {
+            Some(start) => start(seed, port.unwrap_or(0))?,
+            None => self.start_network(seed, port.unwrap_or(0))?,
+        };
+        Ok((network, port))
+    }
+
     fn open_links(&self) -> Result<(), String> {
         // 用户正在配对，才可以弹窗问钥匙串
         let user = self.linking.state().pairing.is_on();
@@ -357,13 +405,10 @@ impl Core {
             }
         };
         let failed = |e: rusqlite::Error| format!("账本出错：{e}");
-        let port = self.config::<u16>(PORT).map_err(failed)?;
-        let network = match &self.options.network {
-            Some(start) => start(own.seed, port.unwrap_or(0))?,
-            None => self.start_network(own.seed, port.unwrap_or(0))?,
-        };
+        let (network, port) = self.new_network(own.seed)?;
         let me = own.me;
-        let links = Links::new(network.clone(), me.clone(), self.streams.clone());
+        let links = Links::new(network, me.clone(), self.streams.clone());
+        let network = links.network();
         for (device, (at, _)) in self.store.tx(known_links).map_err(failed)? {
             links.at(device.parse()?, at);
         }
@@ -422,7 +467,9 @@ impl Core {
             let port = s.on.as_ref().and_then(|on| on.network.port());
             let port = port.filter(|p| s.port != Some(*p));
             s.port = port.or(s.port);
-            let changed = self.linking.helping.due(s.pairing.is_on());
+            // 正在换的不用再催
+            let idle = self.linking.switching.try_lock().is_ok();
+            let changed = idle && self.linking.helping.due(s.pairing.is_busy());
             (over || again || changed, port)
         };
         self.retry_helping();

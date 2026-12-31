@@ -583,6 +583,32 @@ fn taking_back_never_misses_one_that_is_just_connecting() {
     }
 }
 
+/// 知道了新的帮忙设备，要重新打开网络：开着的转发不拖住它，马上断，说得出原因；再连就好。
+#[test]
+fn a_forwarded_connection_does_not_hold_back_a_new_network() {
+    let t = two();
+    let id = add(&t.desk, spec("回声", echo(), &[t.p]));
+    let at = open(&t.phone, t.d, &id);
+    for here in [true, false] {
+        let mut s = dial(&at);
+        assert!(says(&mut s, b"x"));
+        let since = Instant::now();
+        match here {
+            true => t.phone.changes_network(),
+            false => t.desk.changes_network(),
+        }
+        // 算上正在问的要等的 10 秒，也远不到
+        assert!(since.elapsed() < Duration::from_secs(8), "{here}");
+        ended(&mut s);
+        if here {
+            assert!(trouble(&t.phone, &id).contains("重新打开了网络"));
+        }
+        until("又连得上", || says(&mut dial(&at), b"x").then_some(()));
+        let now = info(&t.phone, Command::Ports {});
+        assert_eq!(opened(&now, &id).unwrap().trouble, None);
+    }
+}
+
 #[test]
 fn it_says_why_it_could_not_connect() {
     let t = two();

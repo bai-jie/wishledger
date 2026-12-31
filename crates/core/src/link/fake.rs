@@ -158,6 +158,10 @@ impl Network for Fake {
     fn route(&self, _: &NetworkKey) -> Option<Route> {
         None
     }
+    fn leave(&self) {
+        let delay = lock(&self.wires.state).delay;
+        std::thread::sleep(delay * 2 + Duration::from_millis(50));
+    }
     fn stop(&self) {
         let mut state = lock(&self.wires.state);
         state.doors.remove(&self.key);

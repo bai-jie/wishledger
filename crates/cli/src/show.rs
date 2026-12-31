@@ -524,7 +524,7 @@ fn ports(i: &PortsInfo) -> String {
                         o.address
                     );
                     if let Some(why) = &o.trouble {
-                        let _ = write!(out, "\n        上一次没有连上：{}", esc(why));
+                        let _ = write!(out, "\n        上一次出的问题：{}", esc(why));
                     }
                 }
             }

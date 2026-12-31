@@ -333,7 +333,7 @@ declare namespace port {
           /** 发了多少字节 */
           sent: number;
           received: number;
-          /** 上一次没有连上的原因 */
+          /** 上一次没有连上、中途断了的原因 */
           trouble?: string | null;
         } | null;
       })[];

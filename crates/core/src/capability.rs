@@ -652,7 +652,7 @@ types! {
         /// 发了多少字节
         sent: u64,
         received: u64,
-        /// 上一次没有连上的原因
+        /// 上一次没有连上、中途断了的原因
         #[serde(default, skip_serializing_if = "Option::is_none")]
         trouble: Option<String>,
     }
