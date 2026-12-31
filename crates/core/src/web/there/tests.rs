@@ -302,7 +302,7 @@ fn a_rule() -> Command {
 fn rules(s: &System) -> usize {
     match s.execute(Command::Rules {}).unwrap() {
         Response::Rules(all) => (all.iter())
-            .filter(|r| r.spec.note == "从笔记本加的")
+            .filter(|r| r.rule.spec.note == "从笔记本加的")
             .count(),
         r => panic!("{r:?}"),
     }
@@ -380,7 +380,10 @@ fn an_open_page_does_only_what_that_device_allows_now() {
     give(DeviceRights::Approve);
     assert_eq!(page.run(&a_rule())["ok"]["result"], "rule_added");
     give(DeviceRights::None);
-    assert_eq!(page.run(&Command::Apps {})["error"]["code"], "not_granted");
+    // 开着的流断了，多半马上重新连上；断开的消息还没传到时，只知道断了
+    let r = page.run(&Command::Apps {});
+    let code = r["error"]["code"].as_str().unwrap();
+    assert!(["not_granted", "offline"].contains(&code), "{r}");
     // 刷新框里的页面时知道不让看了，外层也说得出来
     page.get("/");
     let d = t.wait(&own, "refused");
@@ -397,8 +400,8 @@ fn a_removed_device_is_shut_out_at_once() {
     t.far
         .execute(Command::RemoveDevice { device: t.me })
         .unwrap();
-    assert_eq!(page.run(&a_rule())["error"]["code"], "unknown_device");
-    // 那一台答完这一句就断开了：之后连也连不上
+    // 开着的流已经断了，重新连也不让；之后不再去试，直接说没有做
+    assert_eq!(page.run(&a_rule())["error"]["code"], "offline");
     let r = page.run(&a_rule());
     let e = r["error"]["message"].as_str().unwrap();
     assert_eq!(r["error"]["code"], "offline", "{r}");
@@ -529,7 +532,7 @@ fn the_door_serves_only_the_frame() {
 fn every_device_has_its_own_door() {
     let root = tempfile::tempdir().unwrap();
     let (near, wires) = (system(&root, "near"), Arc::new(Wires::default()));
-    let links = Links::new(wires.join(1), identity());
+    let links = Links::new(wires.join(1), identity(), Arc::default());
     let far: Vec<_> = (2..4)
         .map(|n| {
             let (there, it) = (wires.join(n), identity());
