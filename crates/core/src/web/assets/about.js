@@ -9,17 +9,30 @@ import { time } from "/words.js";
 /** 有这台设备能装的新版本：最新的那一个。 */
 export const fresh = (a) => a.updates?.newer.find((r) => r.packages.length > 0);
 
-/** 新版本：能装哪个、改了什么。隔了几版的，每一版改了什么都列出来。 */
+/**
+ * 说哪一版（`top`），“改了什么”列哪几版（`since`：到它为止，隔了几版都列），和比它还新、这台设备却装不了的（`later`）。
+ * 一个能装的都没有时说最新的，全列。
+ */
+export function which(a) {
+  const { newer } = a.updates;
+  const top = fresh(a);
+  if (!top) return { top: newer[0], since: newer };
+  const at = newer.indexOf(top);
+  return { top, since: newer.slice(at), later: at > 0 ? newer[0] : undefined };
+}
+
+/** 新版本：能装哪个、改了什么。 */
 function news(a) {
   const { newer } = a.updates;
   if (newer.length === 0) return null;
-  const top = fresh(a);
-  const all = newer.filter((r) => r.changes.length > 0);
+  const { top, since, later } = which(a);
+  const all = since.filter((r) => r.changes.length > 0);
   return h("div", { class: "card about-new" },
-    top ? [h("h3", {}, "有新版本"), h("p", {}, exact(top.name)),
+    top.packages.length > 0 ? [h("h3", {}, "有新版本"), h("p", {}, exact(top.name)),
       h("p", {}, "给这台设备的：", top.packages.map((p, i) => [i > 0 && "，或 ", exact(p.file)]))]
-      : [h("h3", {}, "有新版本，但没有这台设备能装的"), h("p", {}, exact(newer[0].name))],
-    get(top ?? newer[0]),
+      : [h("h3", {}, "有新版本，但没有这台设备能装的"), h("p", {}, exact(top.name))],
+    get(top),
+    later && h("p", { class: "hint" }, "还有更新的 ", exact(later.name), "，但没有这台设备的安装包，可能过一会儿才有。"),
     all.length > 0 && h("details", {}, h("summary", {}, "改了什么"),
       all.map((r) => h("div", { class: "about-changes" }, h("p", { class: "hint" }, exact(r.name)),
         h("ul", {}, r.changes.map((c) => h("li", {}, u(c))))))));
