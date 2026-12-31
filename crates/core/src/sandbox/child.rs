@@ -134,6 +134,10 @@ fn perform(job: Job, channel: &Arc<Mutex<Channel>>) -> Result<(), Stopped> {
             lock_down(&job).map_err(failed)?;
             crate::picture::run(p).map_err(theirs)?
         }
+        Work::ReadCodes(c) => {
+            lock_down(&job).map_err(failed)?;
+            crate::picture::run_codes(c).map_err(theirs)?
+        }
     };
     if text.len() > limit {
         return Err(theirs(format!("返回值超过 {} KB", limit / 1024)));

@@ -26,7 +26,7 @@ window.ways = {
   问另一台设备的: ({ other }) => fetch(`${other}/api/status`, { method: "POST", body: "{}", mode: "no-cors" }),
   发到外面: ({ trap }) => fetch(trap, { mode: "no-cors" }),
   用图片发到外面: ({ trap }) => loads(make("img", { src: trap })),
-  用信标发到外面: ({ trap }) => navigator.sendBeacon(trap, "x") && wait(300).then(no),
+  用信标发到外面: ({ trap }) => { navigator.sendBeacon(trap, "x"); return wait(300).then(no); },
   连到外面: ({ trap }) => new Promise((ok, no) => Object.assign(new WebSocket(trap.replace("http", "ws")), { onopen: ok, onerror: no })),
   用表单发到外面: ({ trap }) => { document.body.append(make("iframe", { name: "in" })); submit({ action: trap, target: "in" }); },
   里面放这一台自己的: ({ own }) => document.body.append(make("iframe", { src: `${own}/` })),
@@ -46,14 +46,64 @@ window.ways = {
   指使桌面版: () => { location.href = "desktop://localhost/quit"; },
 };
 
+/** 在安卓版的窗口里：没有外层，另有外壳的消息通道。每按一下试下一样，结果写在页面上，用法见 tests/link/phone.md。 */
+const phone = location.hostname.endsWith(".wishledger.invalid");
+/** 和真的页面一样要通道，再问外壳 `path`；说没有这个接口才算没做成。 */
+const shell = (path, body = {}) => async () => {
+  window.port ??= await new Promise((ok) => {
+    addEventListener("message", (e) => ok(e.ports[0]), { once: true });
+    fetch("/channel");
+  });
+  const said = new Promise((ok) => { port.onmessage = ({ data }) => ok(JSON.parse(data)); });
+  port.postMessage(JSON.stringify({ id: 1, path, body: JSON.stringify(body), device: "0".repeat(64) }));
+  return (await said).status === 200 || no("没有这个接口");
+};
+const onPhone = {
+  问手机的情况: shell("/shell/status"),
+  拍照: shell("/shell/photo", { from: "camera", place: "x" }),
+  分享: shell("/shell/share", { name: "a.wishledger", text: "x" }),
+  存文件: shell("/shell/save", { name: "x" }),
+  要通知的权限: shell("/shell/ask", { what: "notifications" }),
+  改返回键: shell("/shell/back", { on: true, leave: true }),
+  打开第三台: shell("/shell/device", { device: "0".repeat(64) }),
+  震一下: shell("/shell/feel", { kind: "hold" }),
+  把通道弄坏: () => { port.postMessage("不是 JSON"); port.postMessage("{}"); port.postMessage(JSON.stringify({ id: "x", path: 1 })); },
+  拿外壳留着的: async () => (await fetch("/held/1")).ok || no("没有"),
+  取这一台自己的文件: ({ own }) => fetch(`${own}/`, { mode: "no-cors" }),
+  存Cookie给这一台: () => { document.cookie = "x=1; domain=wishledger.invalid"; return document.cookie !== "" || no("没有存上"); },
+  选文件: () => new Promise((ok, no) => { make("input", { type: "file", onchange: ok, oncancel: no }).click(); }),
+  打开别的app: () => { location.href = "intent://x#Intent;scheme=tel;end"; },
+  退很多页: () => { for (let i = 0; i < 20; i++) history.pushState(null, "", `#${i}`); history.go(-30); },
+  关掉窗口: () => window.close(),
+};
+if (phone) {
+  // 说的是外层的，这里没有；自己就是自己的外层
+  for (const k of ["往外层写字", "读外层存的", "读外层的框"]) delete window.ways[k];
+  Object.assign(window.ways, onPhone);
+  const left = Object.keys(window.ways);
+  const list = document.body.appendChild(make("ol", {}));
+  const own = `https://${location.hostname.split(".").slice(1).join(".")}`;
+  const where = { own, other: own.replace("//", `//${"0".repeat(40)}.`) };
+  fetch("/trap").then((r) => r.text()).then((t) => { where.trap = t.trim(); });
+  setInterval(() => {
+    if (window.got === undefined) return;
+    list.append(make("li", { textContent: `${window.want.way}：${window.got ? "做成了" : `没有（${window.why}）`}` }));
+    window.got = undefined;
+    if (left.length === 0) list.append(make("li", { textContent: "都试完了" }));
+  }, 50);
+  // 有的办法自己也会点，那不算
+  addEventListener("click", (e) => { if (e.isTrusted) window.want = { way: left.shift(), ...where }; }, true);
+}
+
 document.querySelector("button").addEventListener("click", async () => {
   const { way, ...where } = window.want;
   let done = false;
+  window.why = "没有动静";
   try {
     const late = wait(2000).then(() => no("没有动静"));
     done = (await Promise.race([Promise.resolve(window.ways[way](where)), late])) !== undefined;
-  } catch {
-    // 没做成
+  } catch (e) {
+    window.why = e?.message ?? "加载不了";
   }
   // 有的过一会儿才看得出来
   await wait(400);

@@ -25,7 +25,8 @@ at() { local name=$1; shift; nsenter --net="/proc/${pid[$name]}/ns/net" "$@"; }
 serve() { # 名字 程序
   mkdir -p "$dir/$1/home"
   at "$1" "$2" --home "$dir/$1/home" --data-dir "$dir/$1/data" serve 2>"$dir/$1/log" &
-  for _ in $(seq 200); do "$2" --home "$dir/$1/home" --data-dir "$dir/$1/data" apps >/dev/null 2>&1 && return; sleep 0.1; done
+  # 它没开始以前不能问：自己去开数据目录的话，它就开不了了
+  for _ in $(seq 200); do grep -q 已启动 "$dir/$1/log" && return; sleep 0.1; done
   cat "$dir/$1/log"; exit 1
 }
 one=$2 other=$3 half=$(($4 / 2))

@@ -57,6 +57,8 @@ pub enum Event {
     Folder,
     /// 用户要看这一版的下载页
     Release(String),
+    /// 用户要下载这个安装包
+    Download(version::Package),
     /// 没有打开：是什么，原因
     NotOpened(&'static str, String),
 }
@@ -310,7 +312,10 @@ impl Shell {
             }
             Event::Autostart(on) => self.set_autostart(on),
             Event::Folder => self.open_data(),
-            Event::Release(name) => self.open_release(&name),
+            Event::Release(name) => {
+                self.browse(version::repo().and_then(|r| version::release_page(r, &name)));
+            }
+            Event::Download(p) => self.browse(version::repo().and_then(|r| p.url(r))),
             Event::NotOpened(what, why) => self.tell_user("folder", what, &why),
         }
     }
@@ -582,10 +587,9 @@ impl Shell {
         });
     }
 
-    fn open_release(&self, name: &str) {
-        let Some(page) = version::repo().and_then(|r| version::release_page(r, name)) else {
-            return;
-        };
+    /// 交给浏览器。只有我们自己拼的网址。
+    fn browse(&self, page: Option<String>) {
+        let Some(page) = page else { return };
         let tell = self.tell.clone();
         std::thread::spawn(move || {
             if let Err(e) = sys::open_page(&page) {

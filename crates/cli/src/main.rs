@@ -81,7 +81,7 @@ struct Args {
 
 #[derive(Subcommand)]
 enum RelayAction {
-    /// 打开，或换地址、端口。云主机还要在服务商的网页上放行这个端口的 TCP 和 UDP
+    /// 打开，或换地址、端口。这个端口的 TCP 和 UDP 都要放行：VPS 在服务商的网页上，家里的在路由器上转发到这台
     On {
         /// 从外面看这台机器在哪里：公网 IP 或域名
         #[arg(long)]
@@ -215,7 +215,7 @@ enum Sub {
         #[command(subcommand)]
         action: Option<RuleAction>,
     },
-    /// 帮忙连接：这台机器有公网地址（如 VPS），让我的其他设备经它找到对方
+    /// 帮忙连接：这台一直开着、从外面连得到（比如 VPS，或家里有公网地址的电脑），让我的其他设备经它找到对方
     Relay {
         #[command(subcommand)]
         action: RelayAction,

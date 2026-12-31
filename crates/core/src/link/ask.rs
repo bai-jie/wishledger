@@ -32,7 +32,7 @@ pub const LARGEST: usize = {
 const MAX_PATH: usize = 1024;
 
 /// 连上、核对身份，各最多多久。
-const CONNECT: Duration = Duration::from_secs(20);
+pub(super) const CONNECT: Duration = Duration::from_secs(20);
 pub(super) const HANDSHAKE: Duration = Duration::from_secs(10);
 /// 发完以后，等对方做完多久。
 const THINK: Duration = Duration::from_secs(60);
@@ -173,7 +173,7 @@ impl Peer {
 
     /// 另开一条流，做一问一答以外的事。对方答应了才返回。
     pub fn start(&self, purpose: Purpose) -> Result<Secure, Unanswered> {
-        let mut s = self.open().map_err(Unanswered::NotDone)?;
+        let mut s = self.open(CONNECT).map_err(Unanswered::NotDone)?;
         s.until(Some(Instant::now() + HANDSHAKE));
         let sent = write_head(&mut s.writing, &Opening { purpose });
         match read_head(&mut s.reading) {
@@ -184,6 +184,16 @@ impl Peer {
     }
 
     pub fn ask(&self, path: &str, body: &[u8]) -> Result<Answer, Unanswered> {
+        self.ask_within(path, body, CONNECT)
+    }
+
+    /// 没有留着的流时，`connect` 是连过去最多等多久。
+    pub(super) fn ask_within(
+        &self,
+        path: &str,
+        body: &[u8],
+        connect: Duration,
+    ) -> Result<Answer, Unanswered> {
         use Unanswered::{NotDone, Unknown};
         if path.len() > MAX_PATH || body.len() > LARGEST {
             return Err(NotDone("内容太大".into()));
@@ -191,7 +201,7 @@ impl Peer {
         // 留着的已经断了就换一条：还什么都没有发，不算重发
         let (mut s, new) = match self.kept() {
             Some(s) => (s, false),
-            None => (self.open().map_err(NotDone)?, true),
+            None => (self.open(connect).map_err(NotDone)?, true),
         };
         let start = Instant::now();
         s.until(Some(start + time_for(body.len())));
@@ -235,10 +245,10 @@ impl Peer {
     }
 
     /// 连过去，两边核对。
-    fn open(&self) -> Result<Secure, String> {
+    fn open(&self, within: Duration) -> Result<Secure, String> {
         let at = lock(&self.at).clone();
         let once = || -> Result<_, String> {
-            let stream = self.network.connect(&at, CONNECT)?;
+            let stream = self.network.connect(&at, within)?;
             Ok(secure::connect(stream, &self.me, self.key, HANDSHAKE))
         };
         let mut opened = once()?;

@@ -6,6 +6,7 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use super::{
@@ -17,6 +18,10 @@ use super::{
     secure::{DeviceKey, Identity, Secure},
     streams::Streams,
 };
+
+/// 原以为连着、其实要重新连时，最多等多久。这期间页面上还写着连着，点了也在等，所以不等满；
+/// 没连上就算断开，接着由 [`Line::reach`] 去试，那里等得久。
+const AGAIN: Duration = Duration::from_secs(8);
 
 pub struct Links {
     network: Arc<dyn Network>,
@@ -131,7 +136,7 @@ impl Line {
             }
             lost
         };
-        let r = self.peer.ask(path, body);
+        let r = self.peer.ask_within(path, body, AGAIN);
         self.note(r, again)
     }
 

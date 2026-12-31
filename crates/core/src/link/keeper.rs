@@ -348,6 +348,9 @@ impl<R: Role> Kept<R> {
 
     fn spawn(&self) -> io::Result<(Killed, UnixStream, UnixStream)> {
         let (ours, theirs) = UnixStream::pair()?;
+        // 启动以前就设：它要是马上就退出了，Mac 不让再改
+        ours.set_write_timeout(Some(STUCK))?;
+        ours.set_read_timeout(Some(self.keep.ready))?;
         let child = self
             .keep
             .helper
@@ -362,8 +365,6 @@ impl<R: Role> Kept<R> {
             .process_group(0)
             .spawn()?;
         let child = Killed(child);
-        ours.set_write_timeout(Some(STUCK))?;
-        ours.set_read_timeout(Some(self.keep.ready))?;
         Ok((child, ours.try_clone()?, ours))
     }
 }
