@@ -7,6 +7,7 @@ mod contents;
 mod contracts;
 mod data;
 mod desktop;
+mod devices;
 mod explain;
 mod fix;
 mod link_try;
@@ -75,6 +76,22 @@ struct Args {
     json: bool,
     #[command(subcommand)]
     command: Sub,
+}
+
+#[derive(Subcommand)]
+enum RelayAction {
+    /// 打开，或换地址、端口。云主机还要在服务商的网页上放行这个端口的 TCP 和 UDP
+    On {
+        /// 从外面看这台机器在哪里：公网 IP 或域名
+        #[arg(long)]
+        address: String,
+        #[arg(long, default_value_t = wishledger_core::link::relay::PORT)]
+        port: u16,
+    },
+    /// 关掉。已经直连着的不受影响
+    Off,
+    /// 开着没有、连着几台、今天转了多少
+    Status,
 }
 
 #[derive(Subcommand)]
@@ -197,6 +214,16 @@ enum Sub {
         #[command(subcommand)]
         action: Option<RuleAction>,
     },
+    /// 帮忙连接：这台机器有公网地址（如 VPS），让我的其他设备经它找到对方
+    Relay {
+        #[command(subcommand)]
+        action: RelayAction,
+    },
+    /// 我的设备：和另一台配对，看有哪些、各能做什么，移除
+    Devices {
+        #[command(subcommand)]
+        action: Option<devices::DevicesAction>,
+    },
     /// 密钥库：查看、添加、修改、删除密钥。应用的设置里写它的名字，看不到值
     Secrets {
         #[command(subcommand)]
@@ -312,7 +339,7 @@ enum Sub {
     /// 安卓版运行它，不是给人用的
     #[command(name = "__android", hide = true)]
     Android,
-    /// 试设备互联的网络，两台机器上各跑一头；不碰数据目录
+    /// 试设备互联；写法见 link_try.rs
     #[command(name = "__try-link", hide = true)]
     TryLink {
         #[command(subcommand)]
@@ -413,6 +440,7 @@ fn options(args: &Args) -> Result<SystemOptions, String> {
         );
     });
     o.can_answer = std::io::stdin().is_terminal();
+    o.machine = wishledger_core::linking::machine();
     o.helper = Some(Helper::current().map_err(|e| format!("打不开自己的可执行文件：{e}"))?);
     Ok(o)
 }
@@ -1110,6 +1138,16 @@ fn run(args: Args) -> Result<(), String> {
             }
             Command::AddRule { rule }
         }
+        Sub::Relay { action } => match action {
+            RelayAction::On { address, port } => Command::HelpOthers { address, port },
+            RelayAction::Off => Command::StopHelping {},
+            RelayAction::Status => Command::HelpingNow {},
+        },
+        Sub::Devices { action: None } => Command::Devices {},
+        Sub::Devices { action: Some(a) } => match devices::command(&c, a)? {
+            Some(c) => c,
+            None => return Ok(()),
+        },
         Sub::Secrets { action: None } => Command::Secrets {},
         Sub::Secrets {
             action:

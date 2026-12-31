@@ -63,9 +63,12 @@
 
 ## 设备互联
 
-- 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
-- 网络进程：`crates/link/`（`net.rs` 收发，`relay.rs` 中转的客户端一侧）。
-- 试验命令：`crates/cli/src/link_try.rs`，模拟的几种网络在 `tests/link/`。
+- 核心一侧：`link/`，各文件管什么写在 `link/mod.rs` 开头，连着哪些设备在 `link/links.rs`；关住网络进程用的过滤器在 `os_sandbox/seccomp.rs`。做法见 [devices.md](devices.md)。
+- 配对、什么时候开着网络、这一台的名字和私钥：`linking/`；“我的设备”页是 `devices.js`，命令行是 `crates/cli/src/devices.rs`；两个真的常驻进程配对的测试在 `crates/cli/tests/devices.rs`。
+- 网络进程、中转的进程：`crates/link/`，各文件管什么写在 `lib.rs` 开头。启动、看着、重启它们的是 `link/keeper.rs`。
+- 帮忙连接：开关、名单、流量在 `linking/helping.rs`；中转的一侧是 `crates/link/src/server.rs`，挡住猛连的是 `gate.rs`。
+- 打开另一台的页面：`web/there.rs`（从那台取、转交、每台一扇门），门怎样把关在 `web/gate.rs`（自己的界面也用它），页面包在 `web/pack.rs`，管安全的头在 `web/http.rs` 的 `Policy`；外层的网页是 `there.js`、`there.css`。被打开的一侧在 `web/guest.rs`，页面收起做不了的在 `guest.js`。桌面版的放行规则在 `crates/desktop/src/pages.rs`。
+- 试验命令：`crates/cli/src/link_try.rs`，模拟的几种网络在 `tests/link/`；浏览器里的测试是 `tests/ui/link.mjs`，不怀好意的页面在 `tests/ui/hostile/`。
 
 ## 桌面版、安卓版
 

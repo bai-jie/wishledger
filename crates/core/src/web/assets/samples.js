@@ -3,6 +3,7 @@
 
 import { installSample, run, sampleLooks } from "/api.js";
 import { action, empty, failed, fill, h, list as ul, message, thenGo, u } from "/dom.js";
+import { may, onlyThere } from "/guest.js";
 import { hue, icon, tile } from "/icons.js";
 import { before, replace } from "/moves.js";
 import { placeOf } from "/nav.js";
@@ -108,8 +109,9 @@ export function small(s, cls = "") {
 /** 展开着的，回来时照样展开。 */
 let opened = false;
 
-/** `apps`：已经装了的。先放有新版的和常用的，其余展开了再看。 */
+/** `apps`：已经装了的。先放有新版的和常用的，其余展开了再看。现在看着的人不能装的，就什么也没有。 */
 export function samples(all, apps, title) {
+  if (!may("update_bundled")) return null;
   const mine = new Map(apps.map((a) => [a.app, a]));
   const card = (s) => {
     const a = mine.get(s.id);
@@ -180,8 +182,8 @@ export async function one(root, { id }) {
   fill(root, h("a", { class: "back", href: back }, from),
     h("header", { class: "app-head" }, h("div", { class: "app-top" }, tile(s, "big"), h("div", {}, h("h1", {}, s.name), h("p", { class: "meta" }, "现成的，还没安装"))),
       h("p", { class: "hint" }, s.description)),
-    h("div", { class: "sample-start" }, h("div", { class: "buttons wide" }, action("安装", () => install(s), { class: s.helper ? "" : "primary" }, "正在检查…")),
-      h("p", { class: "hint" }, s.helper ? "给别的应用用的，自己打开没有东西看。做的应用要用到它时会一起启用，不用先装。" : "装好后不会马上运行：先给你看它能做什么，你同意才启用。")),
+    h("div", { class: "sample-start" }, h("div", { class: "buttons wide" }, action("安装", () => install(s), { class: s.helper ? "" : "primary", needs: "update_bundled" }, "正在检查…")),
+      h("p", { class: "hint" }, !may("update_bundled") ? `${onlyThere("安装")}。` : s.helper ? "给别的应用用的，自己打开没有东西看。做的应用要用到它时会一起启用，不用先装。" : "装好后不会马上运行：先给你看它能做什么，你同意才启用。")),
     !s.helper && small({ ...s, id: s.app }, "large"),
     part("wants", "它要的权限", s.permissions.map(permission), "什么都不要：只处理别的应用交给它的内容，自己不读文件，也不联网。"),
     part("when", "什么时候运行", s.triggers.map((t) => u(t)), "别的应用请求它时。"),

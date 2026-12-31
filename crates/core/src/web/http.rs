@@ -44,8 +44,7 @@ pub struct Reply {
     pub status: u16,
     pub content_type: &'static str,
     pub cookie: Option<String>,
-    /// 是哪个文件；不是文件的为空
-    pub path: &'static str,
+    pub policy: Policy,
     pub body: Cow<'static, [u8]>,
 }
 
@@ -59,7 +58,7 @@ impl Reply {
             status,
             content_type,
             cookie: None,
-            path: "",
+            policy: Policy::Own,
             body: body.into(),
         }
     }
@@ -175,15 +174,55 @@ pub const WORKER: &str = "/canvas-worker.js";
 /// 它不能联网，也不能取别的文件，只多一样：能编译 WASM。
 const WORKER_SECURITY: &str = "default-src 'none'; script-src 'wasm-unsafe-eval'";
 
-/// `path` 这个文件要带的，一项一项的。
-pub fn security(path: &str) -> impl Iterator<Item = (&'static str, &'static str)> + use<> {
-    let worker = path == WORKER;
-    (SECURITY.lines().filter_map(|l| l.split_once(": "))).map(move |(k, v)| {
-        match worker && k == "Content-Security-Policy" {
-            true => (k, WORKER_SECURITY),
-            false => (k, v),
+/// 框里的页面能做什么。没有写的都不行：换掉外层、开新窗口、弹窗、下载、全屏、锁住鼠标。
+/// 要 `allow-same-origin`：它本来就是另一个来源；没有的话画布的 Worker 开不了。
+pub const SANDBOX: &str = "allow-scripts allow-same-origin allow-forms";
+
+/// 管安全的头按哪一份写。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Policy {
+    /// 自己的页面和接口
+    Own,
+    /// 画布的 Worker
+    Worker,
+    /// 外层：里面能放一个框，只能是这个来源的页面
+    Around(String),
+    /// 框里的，是别的设备的页面：只有这个来源能放它
+    Inside(String),
+}
+
+impl Policy {
+    /// 自己的一个文件要带的。
+    pub fn of(path: &str) -> Self {
+        match path == WORKER {
+            true => Self::Worker,
+            false => Self::Own,
         }
-    })
+    }
+
+    /// 要带的头，一项一项的。
+    pub fn headers(&self) -> Vec<(&'static str, Cow<'static, str>)> {
+        let own = SECURITY.lines().filter_map(|l| l.split_once(": "));
+        own.filter_map(|(k, v)| {
+            let v: Cow<_> = match (self, k) {
+                (Self::Worker, "Content-Security-Policy") => WORKER_SECURITY.into(),
+                (Self::Around(inside), "Content-Security-Policy") => {
+                    format!("{v}; frame-src {inside}").into()
+                }
+                (Self::Inside(around), "Content-Security-Policy") => {
+                    let v = v.replace(
+                        "frame-ancestors 'none'",
+                        &format!("frame-ancestors {around}"),
+                    );
+                    format!("{v}; sandbox {SANDBOX}").into()
+                }
+                (Self::Inside(_), "X-Frame-Options") => return None,
+                _ => v.into(),
+            };
+            Some((k, v))
+        })
+        .collect()
+    }
 }
 
 pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
@@ -192,7 +231,7 @@ pub fn write(s: &mut TcpStream, r: &Reply, head_only: bool) -> io::Result<()> {
         Some(c) => format!("Set-Cookie: {c}\r\n"),
         None => String::new(),
     };
-    let security: String = security(r.path)
+    let security: String = (r.policy.headers().iter())
         .map(|(k, v)| format!("{k}: {v}\r\n"))
         .collect();
     let head = format!(

@@ -7,7 +7,7 @@ apart=(unshare --user --map-root-user --net --mount --pid --fork --mount-proc)
 if [ "$1" != --inside ]; then
   program=$(realpath "$1")
   shift
-  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood
+  [ $# -gt 0 ] || set -- same cut moved apart relayed hard tcponly gone stranger removed flood real
   for tool in ip iptables nsenter unshare; do
     command -v $tool >/dev/null || { echo "跳过：没有 $tool"; exit 0; }
   done
@@ -30,6 +30,7 @@ if [ "$1" != --inside ]; then
 fi
 
 program=$2 kind=$3
+# 假的公网用 44.0.113.*：留给文档的 203.0.113.* 不算公网地址，`relay on` 不收
 log=$(mktemp -d)
 trap 'rm -r "$log"' EXIT
 declare -A pid
@@ -65,7 +66,7 @@ if [[ ! " ${home[*]} " == *" $kind "* ]]; then
   for pair in "phone router-a" "computer router-b"; do
     read -r device router <<<"$pair"
     machine "$device"; machine "$router"
-    plug "$router" wan internet "203.0.113.2$n"
+    plug "$router" wan internet "44.0.113.2$n"
     ip link add lan netns "${pid[$router]}" type veth peer name eth0 netns "${pid[$device]}"
     at "$router" ip addr add "192.168.1$n.1/24" dev lan; at "$router" ip link set lan up
     at "$device" ip addr add "192.168.1$n.2/24" dev eth0; at "$device" ip link set eth0 up
@@ -91,17 +92,19 @@ fi
 wait=() to=()
 if [[ ! " ${home[*]} apart " == *" $kind "* ]]; then
   machine vps
-  plug vps wan internet 203.0.113.10 30ms
+  plug vps wan internet 44.0.113.10 30ms
   protocols="tcp udp"
   [ "$kind" = tcponly ] && protocols=tcp
   at vps iptables -P INPUT DROP
   at vps iptables -A INPUT -i lo -j ACCEPT
   at vps iptables -A INPUT -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
   for p in $protocols; do at vps iptables -A INPUT -p "$p" --dport 7443 -j ACCEPT; done
+fi
+if [[ ! " ${home[*]} apart real " == *" $kind "* ]]; then
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
-  at vps "$program" __try-link relay 203.0.113.10 --allow "$log/allow" >"$log/relay" 2>&1 &
+  at vps "$program" __try-link relay 44.0.113.10 --allow "$log/allow" >"$log/relay" 2>&1 &
   relay=$!
   for _ in $(seq 200); do grep -q 名单里有 "$log/relay" && break; sleep 0.1; done
   grep -q 名单里有 "$log/relay" || { echo "中转没有准备好"; cat "$log/relay"; exit 1; }
@@ -117,6 +120,44 @@ used() {
   ticks=$(cut -d')' -f2 "/proc/$server/stat" | awk '{print $12 + $13}')
   echo "$1：中转占 $((kb / 1024)) MB 内存，用了 $((ticks * 1000 / $(getconf CLK_TCK))) 毫秒 CPU"
 }
+
+if [ "$kind" = real ]; then
+  # 三台真的常驻进程：打开帮忙连接，各自和它配对，那两台再互相配对
+  here=$(dirname "$0")
+  on() { local d=$1; shift; "$program" --home "$log/$d/home" --data-dir "$log/$d/data" "$@"; }
+  for d in vps phone computer; do
+    mkdir -p "$log/$d/home"
+    at $d "$program" --home "$log/$d/home" --data-dir "$log/$d/data" serve >"$log/$d.log" 2>&1 &
+  done
+  for d in vps phone computer; do
+    for _ in $(seq 200); do on $d apps >/dev/null 2>&1 && break; sleep 0.1; done
+    on $d devices name $d >/dev/null || { cat "$log/$d.log"; exit 1; }
+  done
+  seen() { echo "$1"; [[ $1 == *$2* ]] || { echo "没有看到：$2"; tail "$log"/*.log; exit 1; }; }
+  # 问到有为止：哪一台 看到什么 问什么
+  until_seen() {
+    local d=$1 want=$2 said
+    shift 2
+    for _ in $(seq 40); do said=$(on "$d" "$@" 2>&1); [[ $said =~ $want ]] && break; sleep 0.5; done
+    echo "-- $d: $*"
+    echo "$said"
+    [[ $said =~ $want ]] || { echo "没有看到：$want"; tail "$log"/*.log; exit 1; }
+  }
+  seen "$(on vps relay on --address 10.0.0.5 2>&1)" 不是公网地址
+  seen "$(on vps relay on --address 44.0.113.10 2>&1)" 还没有从外面试过
+  python3 -I "$here/pair.py" "$log/phone" "$log/vps" phone || exit 1
+  python3 -I "$here/pair.py" "$log/computer" "$log/vps" computer || exit 1
+  until_seen vps '连着 2 台' relay status
+  python3 -I "$here/pair.py" "$log/phone" "$log/computer" phone || exit 1
+  up='"relayed": ?false'
+  until_seen phone "$up.*$up" --json devices
+  until_seen vps '连得到 TCP 7443.*连得到 UDP 7443' relay on --address 44.0.113.10
+  until_seen phone "$up.*$up" --json devices
+  on vps relay off
+  sleep 5
+  until_seen phone "$up" --json devices
+  exit 0
+fi
 
 at computer "$program" __try-link wait "${wait[@]}" >"$log/wait" 2>&1 &
 there=
@@ -156,7 +197,7 @@ case $kind in
     # 两边都是普通的路由器：只知道中转在哪，先经它见面，很快就直连
     to --seconds 10 --megabytes 16
     grep -q '连着 2 台，转了 [1-9]' "$log/relay" || { echo "没有经过中转"; exit 1; }
-    says '直连 203.0.113.22:'
+    says '直连 44.0.113.22:'
     never '断了'
     ;;
   hard)
@@ -179,7 +220,7 @@ case $kind in
     # 直连以后关掉帮忙连接的那台，不受影响
     { sleep 7; echo '-- 关掉中转'; kill "$relay"; } &
     to --seconds 25 --megabytes 16
-    says '直连 203.0.113.22:'
+    says '直连 44.0.113.22:'
     says '收 .* MB'
     never '断了'
     if [ -e "/proc/$server" ]; then echo "中转还在"; exit 1; fi
@@ -200,13 +241,13 @@ case $kind in
   flood)
     command -v python3 >/dev/null || { echo "跳过：没有 python3"; exit 0; }
     machine crowd
-    plug crowd eth0 internet 203.0.113.66
-    from=(203.0.113.66)
-    for i in $(seq 100 199); do at crowd ip addr add 203.0.113.$i/24 dev eth0; from+=(203.0.113.$i); done
+    plug crowd eth0 internet 44.0.113.66
+    from=(44.0.113.66)
+    for i in $(seq 100 199); do at crowd ip addr add 44.0.113.$i/24 dev eth0; from+=(44.0.113.$i); done
     to --seconds 2 --megabytes 0
     says '经中转'
     used 猛连以前
-    at crowd python3 "$(dirname "$0")/flood.py" 203.0.113.10 7443 25 "${from[@]}" &
+    at crowd python3 "$(dirname "$0")/flood.py" 44.0.113.10 7443 25 "${from[@]}" &
     sleep 6
     # 猛连的时候重新连一次
     to --seconds 10 --megabytes 8

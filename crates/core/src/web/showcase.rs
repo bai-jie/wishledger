@@ -240,6 +240,22 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     }
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
+        // 从别的设备打开的，`Web::status` 里拼出来的
+        "guest" => {
+            let rights = ["operate", "approve"].map(|r| json!({"rights": r, "pages": "0"}));
+            return rights
+                .contains(data)
+                .then_some(())
+                .ok_or("写 {\"rights\": \"operate\" 或 \"approve\", \"pages\": \"0\"}".into());
+        }
+        // 打开别的设备时，外面那一页问的
+        "there_look" => {
+            let r: super::there::Look =
+                serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+            let d = difference("", &serde_json::to_value(&r).unwrap(), data);
+            return d.map_or(Ok(()), Err);
+        }
+        "there_open" => return data.as_str().map(|_| ()).ok_or("要写一个状态的编号".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
         "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的

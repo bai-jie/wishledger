@@ -70,6 +70,8 @@ pub struct Shared {
     pub origin: Mutex<Option<String>>,
     /// 说明页现在的内容
     pub page: Mutex<String>,
+    /// 窗口里开着别的设备，见 `pages::is_there`
+    pub there: AtomicBool,
     /// 可以真的退出了
     pub done: AtomicBool,
 }
@@ -77,6 +79,11 @@ pub struct Shared {
 impl Shared {
     pub fn origin(&self) -> Option<String> {
         self.origin.lock().unwrap().clone()
+    }
+
+    pub fn check(&self, url: &Url) -> pages::Go {
+        let there = self.there.load(Ordering::Relaxed);
+        pages::check(url, self.origin().as_deref(), there)
     }
 }
 

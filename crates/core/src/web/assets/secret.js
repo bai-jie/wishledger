@@ -2,6 +2,7 @@
 
 import { run } from "/api.js";
 import { action, confirm, h, toast, u } from "/dom.js";
+import { may } from "/guest.js";
 
 /**
  * 做一条会存密钥的命令。钥匙串锁着或没有回应时不自动存明文，由用户选；
@@ -12,7 +13,7 @@ export async function storing(command, args, done) {
   try {
     r = await run(command, args);
   } catch (e) {
-    if (e.code !== "keyring_unavailable" || !(await askPlain(e.message))) throw e;
+    if (e.code !== "keyring_unavailable" || !may("move_secrets") || !(await askPlain(e.message))) throw e;
     await run("move_secrets", { to: "file", leave_locked: true });
     r = await run(command, args);
   }
@@ -44,7 +45,7 @@ export function kept(store, redraw) {
     const now = await run("unlock_secrets");
     if (!now.trouble && now.lost.length === 0) toast("打开了");
     await redraw();
-  }, {}, "正在等钥匙串，可能要你解锁…");
+  }, { needs: "unlock_secrets" }, "正在等钥匙串，可能要你解锁…");
   const file = store.place === "file";
   return [
     store.trouble && h("div", { class: "risk" }, h("strong", {}, "密钥现在打不开"), h("p", {}, u(store.trouble)),
@@ -60,8 +61,8 @@ export function kept(store, redraw) {
         store.why && h("p", { class: "meta" }, h("span", {}, "没有用系统的钥匙串：", u(store.why))),
         store.sealed.length > 0 && h("p", { class: "meta" }, h("span", {}, "还加密着，没有换成明文：", ids(store.sealed)))),
       h("div", { class: "buttons" },
-        store.sealed.length > 0 && action("都换成明文", () => toFile(false), {}, "正在换，可能要你解锁…"),
-        action("改用钥匙串", () => move("keyring", "换好了，主密钥在系统的钥匙串里"), {}, "正在换，可能要你解锁…")))
+        store.sealed.length > 0 && action("都换成明文", () => toFile(false), { needs: "move_secrets" }, "正在换，可能要你解锁…"),
+        action("改用钥匙串", () => move("keyring", "换好了，主密钥在系统的钥匙串里"), { needs: "move_secrets" }, "正在换，可能要你解锁…")))
       : h("div", { class: "resource" },
         h("div", { class: "app-main" }, h("p", {}, "加密后存在数据目录里，打开它们的主密钥在系统的钥匙串里。")),
         h("div", { class: "buttons" },
@@ -84,6 +85,6 @@ export function kept(store, redraw) {
               }))) throw e;
               await toFile(true);
             }
-          }, { class: "link" }))),
+          }, { class: "link", needs: "move_secrets" }))),
   ];
 }

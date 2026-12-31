@@ -12,8 +12,9 @@ use std::{
     os::unix::net::UnixStream,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
+    thread::JoinHandle,
     time::{Duration, Instant},
 };
 
@@ -29,6 +30,7 @@ use super::{
     network::Network,
     purpose::{Refusal, Reply, read_head, write_head},
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
+    streams::{Streams, Way},
 };
 
 const SOON: Duration = Duration::from_secs(30);
@@ -49,16 +51,24 @@ fn pair() -> (Secure, Secure) {
     (near, far)
 }
 
-/// 记下做了什么的一台：`/echo` 原样送回，`/slow` 很久才答，`/cut` 做完就断网。
+/// 记下做了什么的一台：`/echo` 原样送回，`/slow` 等测试放开 `hold` 才答，`/cut` 做完就断网。
 struct Desk {
     known: Mutex<Vec<DeviceKey>>,
     done: Mutex<Vec<(String, usize)>>,
     wires: Arc<Wires>,
+    streams: Arc<Streams>,
+    hold: Mutex<()>,
+    /// 查到认得以后，马上又移除了
+    leaving: AtomicBool,
 }
 
 impl Answers for Desk {
     fn knows(&self, who: &DeviceKey) -> bool {
-        self.known.lock().unwrap().contains(who)
+        let known = self.known.lock().unwrap().contains(who);
+        if self.leaving.load(Ordering::SeqCst) {
+            self.streams.cut(who);
+        }
+        known
     }
     fn accepts(&self, _: &DeviceKey, path: &str) -> usize {
         match path {
@@ -68,10 +78,12 @@ impl Answers for Desk {
     }
     fn answer(&self, _: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
         self.done.lock().unwrap().push((path.into(), body.len()));
-        if path == "/cut" {
-            self.wires.cut();
+        match path {
+            "/cut" => self.wires.cut(),
+            "/slow" => drop(self.hold.lock()),
+            _ => {}
         }
-        Answer { status: 200, body }
+        Answer::bytes(body)
     }
 }
 
@@ -82,7 +94,9 @@ struct Room {
     desk: Arc<Desk>,
     far: Arc<Fake>,
     far_key: DeviceKey,
-    peer: Peer,
+    /// 手机连过去的流
+    mine: Arc<Streams>,
+    peer: Arc<Peer>,
 }
 
 impl Room {
@@ -95,12 +109,16 @@ impl Room {
             known: Mutex::new(vec![me.key()]),
             done: Mutex::default(),
             wires: wires.clone(),
+            streams: Arc::default(),
+            hold: Mutex::default(),
+            leaving: AtomicBool::new(false),
         });
         let far_key = it.key();
         let (net, answers) = (far.clone(), desk.clone() as Arc<dyn Answers>);
-        std::thread::spawn(move || listen(&*net, &it, &answers));
-        let at = far.address().unwrap();
-        let peer = Peer::new(phone.clone(), me.clone(), far_key, at);
+        let streams = desk.streams.clone();
+        std::thread::spawn(move || listen(&*net, &it, &answers, &streams));
+        let (at, mine) = (far.address().unwrap(), Arc::<Streams>::default());
+        let peer = Peer::new(phone.clone(), me.clone(), mine.clone(), far_key, at);
         Self {
             wires,
             phone,
@@ -108,8 +126,21 @@ impl Room {
             desk,
             far,
             far_key,
-            peer,
+            mine,
+            peer: Arc::new(peer),
         }
+    }
+    /// 问一句要很久的，等到那边开始做。
+    fn slow(&self) -> JoinHandle<Result<Answer, Unanswered>> {
+        let (peer, before) = (self.peer.clone(), self.done().len());
+        let asked = std::thread::spawn(move || peer.ask("/slow", b""));
+        until("开始做", || self.done().len() > before);
+        asked
+    }
+    /// 拿这一台的身份去找另一台。
+    fn peer_as(&self, me: Arc<Identity>, key: DeviceKey) -> Peer {
+        let at = self.far.address().unwrap();
+        Peer::new(self.phone.clone(), me, Arc::default(), key, at)
     }
     fn done(&self) -> Vec<(String, usize)> {
         self.desk.done.lock().unwrap().clone()
@@ -162,8 +193,7 @@ fn only_the_device_it_looks_for() {
     let r = Room::new();
     // 地址是电脑的，要找的却是另一台
     let other = identity().key();
-    let at = r.far.address().unwrap();
-    let wrong = Peer::new(r.phone.clone(), r.me.clone(), other, at);
+    let wrong = r.peer_as(r.me.clone(), other);
     let e = wrong.ask("/echo", b"secret").unwrap_err();
     assert_eq!(e, Unanswered::NotDone("连到的不是要找的那台设备".into()));
     let s = secure::connect(r.stream(), &r.me, other, SOON);
@@ -174,17 +204,124 @@ fn only_the_device_it_looks_for() {
 #[test]
 fn a_stranger_is_told_no_and_nothing_is_done() {
     let r = Room::new();
-    let stranger = identity();
-    let at = r.far.address().unwrap();
-    let peer = Peer::new(r.phone.clone(), stranger, r.far_key, at);
-    let no = Unanswered::NotDone(Refusal::Stranger.to_string());
+    let peer = r.peer_as(identity(), r.far_key);
+    let no = Unanswered::Refused(Refusal::Stranger);
     assert_eq!(peer.ask("/echo", b"x").unwrap_err(), no);
     // 大的还没有发完就回绝了，也看得到原因
     assert_eq!(peer.ask("/big", &vec![0; 4 << 20]).unwrap_err(), no);
-    // 移除以后，留着的流照样能用到断开为止，新的就不行了；断开由上层做
+    // 陌生人说什么用途都一样，不告诉它我们会什么
+    for purpose in [serde_json::json!("ask"), serde_json::json!({"port": 1})] {
+        let mut s = secure::connect(r.stream(), &identity(), r.far_key, SOON).unwrap();
+        write_head(&mut s.writing, &serde_json::json!({"purpose": purpose})).unwrap();
+        let reply: Reply = read_head(&mut s.reading).unwrap();
+        assert_eq!(reply, Reply::Refused(Refusal::Stranger));
+    }
+    // 移除以后新开的流就不行了
     r.desk.known.lock().unwrap().clear();
     assert_eq!(r.peer.ask("/echo", b"x").unwrap_err(), no);
     assert!(r.done().is_empty());
+}
+
+fn until(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < SOON, "一直没有：{what}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// 移除一台：正在等答复的马上断开，说不知道做了没有；留着没用的也断开。
+#[test]
+fn removing_a_device_cuts_its_streams() {
+    let r = Room::new();
+    let counts = || (r.desk.streams.open(), r.mine.open());
+    r.peer.ask("/echo", b"x").unwrap();
+    assert_eq!(counts(), (1, 1));
+    // 断的是别的设备的，不碍事
+    let hold = r.desk.hold.lock().unwrap();
+    let waiting = r.slow();
+    r.desk.streams.cut(&r.far_key);
+    r.desk.streams.cut(&identity().key());
+    drop(hold);
+    assert_eq!(waiting.join().unwrap().unwrap().status, 200);
+    // 收回权限：它连过来的断开，那边还没做完它就知道了；还认得，再问就重新连上
+    let hold = r.desk.hold.lock().unwrap();
+    let waiting = r.slow();
+    r.desk.streams.cut_from(&r.me.key());
+    let cut = Err(Unanswered::Unknown("连接断了".into()));
+    assert_eq!(waiting.join().unwrap(), cut);
+    drop(hold);
+    r.peer.ask("/echo", b"x").unwrap();
+    // 留着的也断开，两边单子上都划掉
+    r.desk.known.lock().unwrap().clear();
+    r.desk.streams.cut(&r.me.key());
+    until("断开", || r.desk.streams.open() == 0);
+    // 断开的消息可能还没传到：用留着的那条去问，只知道断了
+    let e = match r.peer.ask("/echo", b"x").unwrap_err() {
+        Unanswered::Unknown(_) => r.peer.ask("/echo", b"x").unwrap_err(),
+        e => e,
+    };
+    assert_eq!(e, Unanswered::Refused(Refusal::Stranger));
+    until("划掉", || counts() == (0, 0));
+}
+
+/// 这一台移除了它，自己连过去的也马上断开；只收回给它的权限时不碍事。
+#[test]
+fn removing_a_device_cuts_what_was_opened_to_it() {
+    let r = Room::new();
+    let hold = r.desk.hold.lock().unwrap();
+    let waiting = r.slow();
+    r.mine.cut_from(&r.far_key);
+    drop(hold);
+    assert_eq!(waiting.join().unwrap().unwrap().status, 200);
+    let _hold = r.desk.hold.lock().unwrap();
+    let waiting = r.slow();
+    r.mine.cut(&r.far_key);
+    let cut = Err(Unanswered::Unknown("连接断了".into()));
+    assert_eq!(waiting.join().unwrap(), cut);
+}
+
+/// 刚查到认得，就被移除了：不会漏掉。
+#[test]
+fn removed_while_it_is_let_in() {
+    let r = Room::new();
+    r.desk.leaving.store(true, Ordering::SeqCst);
+    r.peer.ask("/echo", b"x").unwrap_err();
+    assert!(r.done().is_empty());
+    until("划掉", || r.desk.streams.open() == 0);
+}
+
+/// 两半分给两个线程的，一起断；都丢掉了才划掉。
+#[test]
+fn both_halves_end_together() {
+    let (near, mut far) = pair();
+    let streams = Arc::<Streams>::default();
+    streams.add(&far, Way::In);
+    let Secure {
+        mut reading,
+        mut writing,
+        peer,
+    } = near;
+    far.writing.write_all(b"x").unwrap();
+    reading.read_exact(&mut [0]).unwrap();
+    let reader = std::thread::spawn(move || reading.read(&mut [0]).unwrap_err().kind());
+    let from = far.peer;
+    let (mut far_in, mut far_out) = (far.reading, far.writing);
+    let far_reader = std::thread::spawn(move || far_in.read(&mut [0]).unwrap_err().kind());
+    std::thread::sleep(Duration::from_millis(30));
+    streams.cut(&from);
+    let end = std::io::ErrorKind::UnexpectedEof;
+    assert_eq!(
+        (reader.join().unwrap(), far_reader.join().unwrap()),
+        (end, end)
+    );
+    assert!(far_out.write_all(b"x").is_err());
+    // 那一头也写不出去了
+    until("写不出去", || writing.write_all(&[0; 9000]).is_err());
+    assert_eq!(streams.open(), 1);
+    drop(far_out);
+    assert_eq!(streams.open(), 0);
+    assert_ne!(peer, from);
 }
 
 /// 不出示公钥的一台。`raw`：说自己会用公钥，到时候又不给。

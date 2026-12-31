@@ -5,10 +5,10 @@ use std::{net::SocketAddr, os::unix::net::UnixStream, time::Duration};
 
 use serde::{Deserialize, Serialize};
 
-use super::bytes32;
+use super::{bytes32, control::Known};
 
 bytes32! {
-    /// 网络公钥：网络靠它找到对方，可以换。不代表设备，代表设备的是 `secure::DeviceKey`。
+    /// 网络公钥：网络靠它找到对方，可以换。不代表设备，代表设备的是 `devices::DeviceKey`。
     NetworkKey
 }
 bytes32! {
@@ -96,4 +96,12 @@ pub trait Network: Send + Sync {
     fn moved(&self);
     /// 没有连着是空的。
     fn route(&self, to: &NetworkKey) -> Option<Route>;
+    /// 不用了：流都断开，`accept` 出错。丢掉它不一定停，别处可能还拿着。
+    fn stop(&self);
+    /// 用着哪个 UDP 端口，记下来下次还用；还不知道、没有端口的没有。
+    fn port(&self) -> Option<u16>;
+    /// 现在为什么用不了。不等它准备好。
+    fn trouble(&self) -> Option<String>;
+    /// 换成这份名单，马上生效：以前认得、现在不认得的断开。
+    fn known(&self, _: Known) {}
 }

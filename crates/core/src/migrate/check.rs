@@ -15,9 +15,11 @@ use crate::{
     command::Plan,
     contents,
     core::{app_rows, json_column},
-    devices::devices_in,
+    devices::{DeviceRights, devices_in},
     explain::Explanation,
     ledger::{self, COLUMNS, DbResult, from_row, refused},
+    link::network::Address,
+    linking,
     llm::{LlmConfig, LlmUse},
     looks,
     manifest::Package,
@@ -184,6 +186,9 @@ impl Before {
         app_rows(tx).map_err(|e| unreadable("apps", e))?;
         approver::rules_in(tx).map_err(|e| unreadable("rules", e))?;
         devices_in(tx).map_err(|e| unreadable("devices", e))?;
+        each::<Address>(tx, "device_links", "address")?;
+        each::<linking::Offer>(tx, "device_helps", "offer")?;
+        each::<DeviceRights>(tx, "device_links", "gives")?;
         each::<Package>(tx, "versions", "package")?;
         each::<Plan>(tx, "plans", "body")?;
         each::<wish::Wish>(tx, "wishes", "body")?;
@@ -202,6 +207,10 @@ impl Before {
         each::<Value>(tx, "brought_data", "value")?;
         each::<Value>(tx, "config", "value")?;
         one::<clock::Seen>(tx, clock::KEY)?;
+        one::<String>(tx, linking::NAME)?;
+        one::<bool>(tx, linking::OFF)?;
+        one::<u16>(tx, linking::PORT)?;
+        one::<linking::HelpingAt>(tx, linking::HELPING)?;
         one::<contents::Retention>(tx, contents::RETENTION)?;
         one::<BTreeSet<String>>(tx, contents::RECORD_INPUT)?;
         one::<looks::State>(tx, looks::NOW)?;

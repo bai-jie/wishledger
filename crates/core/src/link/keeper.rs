@@ -163,18 +163,30 @@ impl<R: Role> Deref for Keeper<R> {
 
 impl<R: Role> Drop for Keeper<R> {
     fn drop(&mut self) {
-        let mut now = self.0.now();
-        now.stopped = true;
-        now.trouble = format!("{}停了", R::NAME);
-        // 等着读它的线程马上醒来
-        if let Some(line) = now.line.take() {
-            let _ = line.to.shutdown(Shutdown::Both);
-        }
-        self.0.changed.notify_all();
+        self.stop();
     }
 }
 
 impl<R: Role> Kept<R> {
+    /// 不用了。丢掉 `Keeper` 也一样；别处可能还拿着它时，用这个。
+    pub fn stop(&self) {
+        let mut now = self.now();
+        (now.stopped, now.ready) = (true, false);
+        now.trouble = format!("{}停了", R::NAME);
+        R::ended(&mut now.state);
+        // 等着读它的线程马上醒来
+        if let Some(line) = now.line.take() {
+            let _ = line.to.shutdown(Shutdown::Both);
+        }
+        self.changed.notify_all();
+    }
+
+    /// 现在为什么用不了。刚启动、还没有准备好的不算。
+    pub fn trouble(&self) -> Option<String> {
+        let now = self.now();
+        (!now.ready && (now.gave_up || now.line.is_none())).then(|| now.trouble.clone())
+    }
+
     pub fn now(&self) -> MutexGuard<'_, Now<R::State>> {
         lock(&self.now)
     }

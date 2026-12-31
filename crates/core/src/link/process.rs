@@ -208,13 +208,6 @@ impl Process {
         Self(Keeper::start(keep, net, state))
     }
 
-    /// 换成这份名单，马上生效：以前认得、现在不认得的断开。
-    pub fn known(&self, known: Known) {
-        self.0.now().state.known = known.clone();
-        // 它没有在跑的话，下次启动时会给它
-        let _ = self.0.say(&[], |_| ToNetwork::Known(known));
-    }
-
     /// 正在跑的那个进程的号，给试验和测试用。
     pub fn pid(&self) -> Option<u32> {
         self.0.pid()
@@ -281,5 +274,25 @@ impl Network for Process {
         let route = answer.recv_timeout(GRACE);
         self.0.now().state.asked.remove(&id);
         route.ok()?
+    }
+
+    /// 进程一停，它手里的流都断。
+    fn stop(&self) {
+        self.0.stop();
+    }
+
+    fn port(&self) -> Option<u16> {
+        let state = &self.0.now().state;
+        state.address.as_ref().map(|_| state.port)
+    }
+
+    fn trouble(&self) -> Option<String> {
+        self.0.trouble()
+    }
+
+    fn known(&self, known: Known) {
+        self.0.now().state.known = known.clone();
+        // 它没有在跑的话，下次启动时会给它
+        let _ = self.0.say(&[], |_| ToNetwork::Known(known));
     }
 }

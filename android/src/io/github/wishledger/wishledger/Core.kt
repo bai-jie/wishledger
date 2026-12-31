@@ -262,7 +262,7 @@ object Core {
         ask("call", JSONObject().put("path", path).put("body", body), done)
 
     private fun now() = JSONObject().put(
-        "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking)
+        "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking).put("visible", visible)
             .put("reachable", visible || Notes.allowed(context)).put("pops", Notes.allowed(context)),
     )
 

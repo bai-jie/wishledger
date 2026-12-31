@@ -6,13 +6,15 @@
 //!   只有一台：wishledger __try-link cost          自己连自己，看安全层多花多少
 //!   第三台：wishledger __try-link relay …         帮那两头连接，打印给它们的 --relay
 //!
+//! 试不怀好意的另一台：`pretend 配对码 文件夹` 像平常的设备那样配对，之后问什么都照文件夹里的答。
+//!
 //! 模拟两个家用路由器的跑法见 tests/link/README.md。
 
 use std::{
     fs,
     io::{Read, Write},
     net::{IpAddr, Ipv4Addr, Shutdown, SocketAddr},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     str::FromStr,
     sync::Arc,
     time::{Duration, Instant},
@@ -21,13 +23,16 @@ use std::{
 use clap::{Args, Subcommand};
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
+    devices::DeviceKind,
     helper::Helper,
     link::{
         ask::{Answer, Answers, LARGEST, Peer},
         certificate::CertificateSeed,
+        code::Code,
         control::{Known, NetworkSeed},
         listen::listen,
         network::{Address, Helping, Network, NetworkKey, Relay},
+        pair::{self, Card, Knock},
         process::{Process, Setup},
         relay::{self, RelayProcess},
         secure::{self, DeviceKey, Identity},
@@ -82,6 +87,37 @@ pub enum End {
         #[arg(long, default_value_t = 100)]
         megabytes: usize,
     },
+    /// 冒充一台设备：先照配对码配对，再有人来问什么路径，就原样给文件夹里的哪个文件
+    Pretend { code: String, folder: PathBuf },
+}
+
+/// 照文件夹里的答，不管是谁问的。
+struct Pretend(PathBuf);
+
+impl Answers for Pretend {
+    fn knows(&self, _: &DeviceKey) -> bool {
+        true
+    }
+    fn accepts(&self, _: &DeviceKey, _: &str) -> usize {
+        1 << 20
+    }
+    fn answer(&self, _: &DeviceKey, path: &str, _: Vec<u8>) -> Answer {
+        let inside = Path::new(path.trim_start_matches('/'));
+        if !inside
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+        {
+            return Answer::text(404, "没有");
+        }
+        match std::fs::read(self.0.join(inside)) {
+            Ok(body) if path.starts_with("/api/") => Answer {
+                kind: "application/json".into(),
+                ..Answer::bytes(body)
+            },
+            Ok(body) => Answer::bytes(body),
+            Err(_) => Answer::text(404, "没有"),
+        }
+    }
 }
 
 #[derive(Args)]
@@ -136,12 +172,9 @@ impl Answers for Echo {
     }
     fn answer(&self, _: &DeviceKey, path: &str, body: Vec<u8>) -> Answer {
         match path {
-            "/echo" => Answer { status: 200, body },
+            "/echo" => Answer::bytes(body),
             "/take" => Answer::text(200, &body.len().to_string()),
-            "/give" => Answer {
-                status: 200,
-                body: vec![0x5a; PART],
-            },
+            "/give" => Answer::bytes(vec![0x5a; PART]),
             _ => Answer::text(404, "没有"),
         }
     }
@@ -174,7 +207,7 @@ pub fn run(end: End) -> Result<(), String> {
             let there = serde_json::to_string(&There { device, at }).map_err(|e| e.to_string())?;
             println!("在另一台上运行：\nwishledger __try-link to '{there}'");
             let answers: Arc<dyn Answers> = Arc::new(Echo);
-            listen(&*network, &me, &answers);
+            listen(&*network, &me, &answers, &Arc::default());
             Err("网络停了".into())
         }
         End::To {
@@ -187,7 +220,8 @@ pub fn run(end: End) -> Result<(), String> {
             with.relay = with.relay.or(theirs);
             let (network, me) = start(0, with)?;
             println!("这一台：{:?}", network.address()?.ips);
-            let peer = Peer::new(network.clone(), me, there.device, there.at.clone());
+            let (net, at) = (network.clone(), there.at.clone());
+            let peer = Peer::new(net, me, Arc::default(), there.device, at);
             watch(&*network, &peer, &there, Duration::from_secs(seconds));
             if megabytes > 0 {
                 speed(&peer, megabytes)?;
@@ -209,6 +243,7 @@ pub fn run(end: End) -> Result<(), String> {
             Ok(())
         }
         End::Cost { megabytes } => cost(megabytes),
+        End::Pretend { code, folder } => pretend(&code, folder),
     }
 }
 
@@ -260,6 +295,34 @@ fn help(address: IpAddr, port: u16, allow: &Path) -> Result<(), String> {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+fn pretend(code: &str, folder: PathBuf) -> Result<(), String> {
+    let code = Code::read(code).map_err(|e| e.to_string())?;
+    let (network, me) = start(
+        0,
+        With {
+            relay: None,
+            key: None,
+        },
+    )?;
+    let knock = Knock {
+        password: code.password,
+        who: Card {
+            name: "不怀好意的电脑".into(),
+            kind: DeviceKind::Computer,
+        },
+        at: network.address()?,
+    };
+    let stream = network.connect(&code.at, Duration::from_secs(20))?;
+    let failed = |e: pair::Failed| e.to_string();
+    let (mut s, _) = pair::knock(stream, &me, code.device, &knock).map_err(failed)?;
+    pair::answer(&mut s, Instant::now() + Duration::from_secs(300)).map_err(failed)?;
+    pair::noted(&mut s)?;
+    println!("{}", me.key());
+    let answers: Arc<dyn Answers> = Arc::new(Pretend(folder));
+    listen(&*network, &me, &answers, &Arc::default());
+    Err("网络停了".into())
 }
 
 fn way(network: &dyn Network, there: &There) -> String {

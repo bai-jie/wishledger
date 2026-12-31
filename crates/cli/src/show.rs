@@ -10,9 +10,10 @@ use wishledger_core::{
     builtin::time::local,
     capability::{self, TextEncoding},
     command::*,
-    devices::{Device, OnDevice},
+    devices::{Device, DeviceRights, OnDevice},
     examples::ExampleResult,
     failure::Failure,
+    linking::{DeviceNow, DevicesInfo, HelpingNow, IdentityNow, LinkState},
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
     progress::{StepKind, WishProgress},
@@ -407,6 +408,79 @@ fn operation(o: &Operation) -> String {
 fn on_device(d: &OnDevice) -> String {
     let gone = if d.removed { "（已移除）" } else { "" };
     format!("“{}”{gone}上", esc(&d.name))
+}
+
+fn helping(h: &HelpingNow) -> String {
+    let Some(at) = &h.at else {
+        return "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into();
+    };
+    let mut out = format!(
+        "帮忙连接打开了：{} 端口 {}（TCP 和 UDP）",
+        esc(&at.address),
+        at.port
+    );
+    match &h.trouble {
+        Some(why) => {
+            let _ = write!(out, "\n现在用不了：{}", esc(why));
+        }
+        None if h.running => {
+            let _ = match &h.connected[..] {
+                [] => write!(out, "\n现在没有设备连着"),
+                all => write!(out, "\n现在连着 {} 台：{}", all.len(), esc(&all.join("、"))),
+            };
+        }
+        None => out += "\nwishledger 要一直开着才能帮忙：运行 wishledger serve",
+    }
+    let _ = write!(
+        out,
+        "\n中转了：今天 {}，最近 30 天 {}",
+        contents::size(h.today),
+        contents::size(h.month)
+    );
+    for line in &h.checked {
+        let _ = write!(out, "\n{}", esc(line));
+    }
+    out
+}
+
+fn devices(i: &DevicesInfo) -> String {
+    let mut out = format!("这一台：{}，{}", esc(&i.name), i.kind.title());
+    match i.identity {
+        _ if !i.on => out += "\n没有打开和其他设备的连接：wishledger devices on",
+        IdentityNow::Copied => {
+            out += "\n数据是从另一台机器复制来的，先不连别的设备。原来那台不用了：wishledger devices identity keep；两台都要用：wishledger devices identity new（要重新配对）";
+        }
+        IdentityNow::Lost => {
+            out += "\n这一台的私钥打不开了，要换新的，再重新配对：wishledger devices identity new";
+        }
+        IdentityNow::Fine => {
+            if let Some(why) = &i.trouble {
+                let _ = write!(out, "\n现在连不了别的设备：{}", esc(why));
+            }
+        }
+    }
+    let none = "没有配对过别的设备。加一台：wishledger devices pair，或 wishledger devices join";
+    format!("{out}\n{}", lines(&i.devices, device_now, none))
+}
+
+fn device_now(d: &DeviceNow) -> String {
+    let state = match &d.state {
+        None => "没有在连".into(),
+        Some(LinkState::Connecting) => "正在连接".into(),
+        Some(LinkState::Up { relayed, .. }) => match relayed {
+            Some(true) => "在线，经中转".into(),
+            _ => "在线".to_string(),
+        },
+        Some(LinkState::Down { why }) => format!("不在线：{}", esc(why)),
+        Some(LinkState::Refused { why }) => esc(why),
+    };
+    let gives = match d.gives {
+        None => "还不知道",
+        Some(DeviceRights::None) => "没有给你权限",
+        Some(DeviceRights::Operate) => "你能操作它",
+        Some(DeviceRights::Approve) => "你能操作它，也能替它批准",
+    };
+    format!("{}\n        {state}；在它上面：{gives}", device(&d.device))
 }
 
 fn device(d: &Device) -> String {
@@ -1777,7 +1851,9 @@ pub fn response(r: &Response) -> String {
         Response::LookNow(_) => "换好了".into(),
         Response::LookWish(w) => looks::wished(w),
         Response::LookPreview(p) => clean(&p.changes.join("\n")),
-        Response::Devices(all) => lines(all, device, "没有配对过别的设备"),
+        Response::Devices(i) => devices(i),
+        Response::Pairing(_) => "好了".into(),
+        Response::Helping(h) => helping(h),
         Response::Types { typescript, .. } => typescript.clone(),
     }
 }

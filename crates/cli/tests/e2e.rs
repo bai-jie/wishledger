@@ -2193,7 +2193,7 @@ impl Phone {
         let mut p = Desktop::spawn(&mut e.command(&["__android"]));
         let input = p.child.stdin.take();
         let mut p = Self(p, input);
-        p.say(json!({"now": {"files": files, "looking": false, "reachable": true, "pops": true}}));
+        p.say(json!({"now": {"files": files, "looking": false, "visible": false, "reachable": true, "pops": true}}));
         p.0.any("/ready");
         p
     }
@@ -2246,7 +2246,7 @@ fn the_phone_app_talks_without_a_port() {
     let folders = json!({"command": "folders", "folder": null});
     let r = p.run(5, folders.clone());
     assert!(r["error"]["message"].as_str().unwrap().contains("没有允许"));
-    p.say(json!({"now": {"files": true, "looking": false, "reachable": true, "pops": true}}));
+    p.say(json!({"now": {"files": true, "looking": false, "visible": false, "reachable": true, "pops": true}}));
     let r = p.run(6, folders);
     assert!(r["ok"].is_object(), "{r}");
     // 标准输入关闭就退出
@@ -2268,7 +2268,7 @@ fn the_phone_app_hears_when_the_next_timer_is() {
     let told = |s: &Value| s["busy"] == false && s["next"] == next;
     p.0.wait("/state", told);
     // 没有变化也再说一遍：手机改了时间后外壳要等它重新算
-    p.say(json!({"now": {"files": true, "looking": false, "reachable": true, "pops": true}}));
+    p.say(json!({"now": {"files": true, "looking": false, "visible": false, "reachable": true, "pops": true}}));
     p.0.wait("/state", told);
 }
 

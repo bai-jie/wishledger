@@ -1,10 +1,11 @@
-//! 一问一答：路径、内容 → 状态、内容，和网页界面的 `/api` 一样。一条流上问完一个再问下一个，
+//! 一问一答：路径、内容 → 状态、内容类型、内容，和网页界面的 `/api` 一样。一条流上问完一个再问下一个，
 //! 做完留着再用；大的占着一条时，小的另开一条。
 //!
-//! 断开时分清两种：`NotDone` 是肯定没有做，`Unknown` 是全发出去了、没等到答复。后一种**绝不自动再发**，
+//! 断开时分清两种：`NotDone`、`Refused` 是肯定没有做，`Unknown` 是全发出去了、没等到答复。后一种**绝不自动再发**，
 //! 调用的人也不能当成没有做：同一件事可能做两次。要重新连上，看过那边的情况再说。
 
 use std::{
+    borrow::Cow,
     io::{self, Read, Write},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -15,8 +16,9 @@ use serde::{Deserialize, Serialize};
 use super::{
     lock,
     network::{Address, Network},
-    purpose::{Opening, Purpose, Reply, read_head, write_head},
+    purpose::{Opening, Purpose, Refusal, Reply, read_head, write_head},
     secure::{self, DeviceKey, Identity, Secure, Unsafe},
+    streams::{Streams, Way},
 };
 use crate::{app_file, picking, web::http};
 
@@ -56,37 +58,64 @@ struct Question {
 #[derive(Serialize, Deserialize)]
 struct Head {
     status: u16,
+    #[serde(default)]
+    kind: String,
     length: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answer {
     pub status: u16,
+    /// 内容类型，和 HTTP 的一样写。对方说的，要用时先看是不是认得的
+    pub kind: Cow<'static, str>,
     pub body: Vec<u8>,
 }
 
 impl Answer {
     pub fn text(status: u16, body: &str) -> Self {
-        let body = body.into();
-        Self { status, body }
+        Self {
+            status,
+            kind: "text/plain; charset=utf-8".into(),
+            body: body.into(),
+        }
+    }
+    /// 没有说是什么类型的字节。
+    pub fn bytes(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            kind: "application/octet-stream".into(),
+            body,
+        }
     }
 }
 
 /// 没有得到回答。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unanswered {
-    /// 肯定没有做：没有连上、对方没有接受，或没有全发出去
+    /// 肯定没有做：没有连上，或没有全发出去
     NotDone(String),
+    /// 肯定没有做：连上了，对方说不接
+    Refused(Refusal),
     /// **不知道做了没有**：全发出去了，没等到答复
     Unknown(String),
 }
 
+impl Unanswered {
+    pub fn why(&self) -> String {
+        match self {
+            Self::NotDone(why) | Self::Unknown(why) => why.clone(),
+            Self::Refused(why) => why.to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for Unanswered {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        match self {
-            Self::NotDone(why) => write!(f, "没有做：{why}"),
-            Self::Unknown(why) => write!(f, "不知道做了没有：{why}"),
-        }
+        let done = match self {
+            Self::NotDone(_) | Self::Refused(_) => "没有做",
+            Self::Unknown(_) => "不知道做了没有",
+        };
+        write!(f, "{done}：{}", self.why())
     }
 }
 
@@ -112,16 +141,25 @@ fn skip(from: &mut impl Read, length: usize) -> io::Result<()> {
 pub struct Peer {
     network: Arc<dyn Network>,
     me: Arc<Identity>,
+    streams: Arc<Streams>,
     key: DeviceKey,
     at: Mutex<Address>,
     idle: Mutex<Vec<(Secure, Instant)>>,
 }
 
 impl Peer {
-    pub fn new(network: Arc<dyn Network>, me: Arc<Identity>, key: DeviceKey, at: Address) -> Self {
+    /// `streams`：移除它时用来断开。
+    pub fn new(
+        network: Arc<dyn Network>,
+        me: Arc<Identity>,
+        streams: Arc<Streams>,
+        key: DeviceKey,
+        at: Address,
+    ) -> Self {
         Self {
             network,
             me,
+            streams,
             key,
             at: Mutex::new(at),
             idle: Mutex::default(),
@@ -164,7 +202,7 @@ impl Peer {
         if new {
             match read_head(&mut s.reading) {
                 Ok(Reply::Go) => {}
-                Ok(Reply::Refused(why)) => return Err(NotDone(why.to_string())),
+                Ok(Reply::Refused(why)) => return Err(Unanswered::Refused(why)),
                 Err(e) => return Err(broken(&sent, e)),
             }
         }
@@ -173,12 +211,15 @@ impl Peer {
             return Err(Unknown("答复太大".into()));
         }
         s.until(Some(Instant::now() + time_for(head.length)));
-        let status = head.status;
         let body = read_body(&mut s.reading, head.length).map_err(|e| Unknown(why(&e)))?;
         if sent.is_ok() {
             self.keep(s);
         }
-        Ok(Answer { status, body })
+        Ok(Answer {
+            status: head.status,
+            kind: head.kind.into(),
+            body,
+        })
     }
 
     /// 连过去，两边核对。
@@ -193,7 +234,9 @@ impl Peer {
         if let Err(Unsafe::Failed(_)) = opened {
             opened = once()?;
         }
-        opened.map_err(|e| e.to_string())
+        let s = opened.map_err(|e| e.to_string())?;
+        self.streams.add(&s, Way::Out);
+        Ok(s)
     }
 
     fn kept(&self) -> Option<Secure> {
@@ -241,6 +284,12 @@ pub trait Answers: Send + Sync {
     /// 问这个路径，内容最多收多大。
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize;
     fn answer(&self, who: &DeviceKey, path: &str, body: Vec<u8>) -> Answer;
+    /// 正显示着配对码：这时陌生人也能来，凭口令。
+    fn pairs(&self) -> bool {
+        false
+    }
+    /// 有人来配对，从头谈到完；`pairs` 为真时才会有。
+    fn pair(&self, _: Secure) {}
 }
 
 /// 在一条流上一直答，直到对方不问了、断了，或说的看不懂。
@@ -261,11 +310,19 @@ pub(super) fn answer_all(mut s: Secure, answers: &dyn Answers) -> io::Result<()>
         };
         s.until(Some(Instant::now() + time_for(a.body.len())));
         reply(&mut s, a)?;
+        // 刚移除的，答完这一句就断开；对方再连来就会知道
+        if !answers.knows(&who) {
+            return Ok(());
+        }
     }
 }
 
 fn reply(s: &mut Secure, a: Answer) -> io::Result<()> {
-    let (status, length) = (a.status, a.body.len());
-    write_head(&mut s.writing, &Head { status, length })?;
+    let head = Head {
+        status: a.status,
+        kind: a.kind.into(),
+        length: a.body.len(),
+    };
+    write_head(&mut s.writing, &head)?;
     s.writing.write_all(&a.body)
 }
