@@ -18,8 +18,8 @@ use crate::core_dump;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Line {
-    /// 数据是旧格式的，正在升级，好了才会说 `Ready`
-    Upgrading {},
+    /// 数据是旧格式的，正在升级，每到一步说一次；好了才会说 `Ready`
+    Upgrading(Upgrading),
     Ready {
         own: bool,
         data_dir: PathBuf,
@@ -30,6 +30,35 @@ pub enum Line {
     /// 给不了网址，它自己还在运行
     Failed(String),
     News(News),
+}
+
+/// 见 `crates/core/src/migrate/told.rs`。
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Upgrading {
+    pub stage: Stage,
+    /// 没有成功的原因
+    #[serde(default)]
+    pub why: String,
+    pub again: bool,
+    pub look: Look,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    Backup,
+    Convert,
+    Check,
+    Open,
+    Failed,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+pub struct Look {
+    /// 用户定了深色或浅色；没有就跟随系统
+    pub dark: Option<bool>,
+    /// 用户关掉了特效：没有光，不动
+    pub plain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -252,6 +281,9 @@ mod tests {
         assert_eq!(line(r#"{"url":"u"}"#), Line::Url("u".into()));
         assert_eq!(line(r#"{"failed":"x"}"#), Line::Failed("x".into()));
         assert_eq!(line(r#""elsewhere""#), Line::Elsewhere);
+        let u = r#"{"upgrading":{"stage":"failed","why":"满了","again":true,"look":{"dark":null,"plain":false}}}"#;
+        assert!(matches!(line(u), Line::Upgrading(u)
+            if u.stage == Stage::Failed && u.why == "满了" && u.again && u.look == Look::default()));
         let w = Waiting {
             id: 3,
             from: "a".into(),

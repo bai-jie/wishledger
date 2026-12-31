@@ -19,6 +19,10 @@ use crate::{
     contents::ContentScope,
     devices::DeviceRights,
     ledger::{FORMAT_VERSION, Store},
+    migrate::told::{
+        Stage::{self, Backup, Check, Convert, Failed, Open},
+        Upgrading,
+    },
     secrets::SecretValue,
     sends::{Lasts, PerDay},
 };
@@ -431,8 +435,20 @@ fn backups(root: &tempfile::TempDir) -> PathBuf {
 
 /// 只升级，不做别的。
 fn upgrade(root: &tempfile::TempDir) -> Result<(), String> {
-    let r = Store::open(&ledger(root), &|| {});
+    let r = Store::open(&ledger(root), &|_| {});
     r.map(|_| ()).map_err(|e| e.to_string())
+}
+
+/// 升级，和它每到一步说的：到哪里了，是不是从头再来。
+fn told(root: &tempfile::TempDir) -> (Result<(), String>, Vec<(Stage, bool)>) {
+    let said = Mutex::new(vec![]);
+    let r = Store::open(&ledger(root), &|u| {
+        said.lock().unwrap().push((u.stage.clone(), u.again));
+    });
+    (
+        r.map(|_| ()).map_err(|e| e.to_string()),
+        said.into_inner().unwrap(),
+    )
 }
 
 /// 打开它，时间接着那时的。
@@ -578,7 +594,8 @@ fn nothing_is_lost_from(from: u32, upgraded: fn(&Dump) -> Dump) {
     let after = upgraded(&before);
     assert_eq!(version(&ledger(&root)), from);
     let told = AtomicUsize::new(0);
-    let tell = || {
+    let tell = |u: &Upgrading| {
+        assert!(!u.again);
         told.fetch_add(1, Ordering::SeqCst);
     };
     drop(Store::open(&ledger(&root), &tell).unwrap());
@@ -589,7 +606,11 @@ fn nothing_is_lost_from(from: u32, upgraded: fn(&Dump) -> Dump) {
     drop(Store::open(&new, &tell).unwrap());
     assert_eq!(schema(&ledger(&root)), schema(&new));
     drop(Store::open(&ledger(&root), &tell).unwrap());
-    assert_eq!(told.load(Ordering::SeqCst), 1, "只有旧的要升，只升一次");
+    assert_eq!(
+        told.load(Ordering::SeqCst),
+        4,
+        "只有旧的要升，只升一次，四步"
+    );
 
     // 账本还是只能追加
     let c = rusqlite::Connection::open(ledger(&root)).unwrap();
@@ -861,7 +882,11 @@ fn stops_anywhere_without_harm() {
         let after = upgraded(&before);
         let want = if done { &after } else { &before };
         assert_eq!(dump(&ledger(&root)), *want, "{point}");
-        upgrade(&root).unwrap();
+        // 没有做完的，再打开时知道是从头再来
+        let (r, said) = told(&root);
+        r.unwrap();
+        let whole = [Backup, Convert, Check, Open].map(|s| (s, true));
+        assert_eq!(said, if done { &[][..] } else { &whole }, "{point}");
         assert_eq!(version(&ledger(&root)), FORMAT_VERSION);
         assert_eq!(dump(&ledger(&root)), after, "{point}");
         let left: Vec<_> = (fs::read_dir(backups(&root)).unwrap().flatten())
@@ -883,6 +908,12 @@ fn says_why_it_cannot() {
     };
     let free = &crate::migrate::backup::FREE;
     free.set(Some(3 << 20));
+    // 也告诉外壳：没有成功，和原因
+    let said = told(&root).1;
+    let [(Backup, false), (Failed { why }, false)] = &said[..] else {
+        panic!("{said:?}");
+    };
+    assert!(why.contains("空间不够"), "{why}");
     same("空间不够：要空出 18 MB，现在只有 3 MB");
     assert!(!backups(&root).exists());
     free.set(None);

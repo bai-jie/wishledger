@@ -195,6 +195,7 @@ fn run(a: Args) -> Result<(), String> {
         turn: 0,
         asks: Default::default(),
         no_address: false,
+        upgrade: None,
         restarts: Default::default(),
         place: Default::default(),
         title: String::new(),
