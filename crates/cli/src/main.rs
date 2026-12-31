@@ -12,6 +12,7 @@ mod explain;
 mod fix;
 mod link_try;
 mod looks;
+mod mail;
 mod models;
 // 弹哪些通知，和桌面版同一份
 #[allow(dead_code)]
@@ -44,6 +45,7 @@ use clap::{Parser, Subcommand};
 use wishledger_core::{
     Command, CommandError, Notification, OpenError, Response, System, SystemOptions,
     approver::{ASK_LLM, ASK_USER, Outcome, RuleSpec},
+    builtin::trash,
     command::{AppInfo, CommandErrorCode, NextStep, Plan},
     core_dump,
     helper::Helper,
@@ -234,6 +236,11 @@ enum Sub {
     Secrets {
         #[command(subcommand)]
         action: Option<SecretAction>,
+    },
+    /// 应用能读的邮箱：查看、添加、删除。应用只能读，不能发、不能删
+    Mail {
+        #[command(subcommand)]
+        action: Option<mail::MailAction>,
     },
     /// 模型：查看、添加、选择模型服务和模型配置
     Models {
@@ -434,8 +441,13 @@ fn print_notification(n: &Notification) -> bool {
 fn options(args: &Args) -> Result<SystemOptions, String> {
     let (data, home) = places::places(args.data_dir.as_deref(), args.home.as_deref())?;
     // 只有平常用的那个数据目录才自动用钥匙串：试用和测试的不往里面放东西
-    let usual = places::places(None, None).is_ok_and(|(d, _)| d == data);
+    let (usual, own) =
+        places::places(None, None).map_or((false, false), |(d, h)| (d == data, h == home));
     let mut o = SystemOptions::new(data, home);
+    // 另外指定了 `~` 的，回收站也在那里面
+    if own {
+        o.trash = trash::system(&o.home);
+    }
     o.keyring = keyring::system();
     o.usual = usual;
     o.keyring_first = usual;
@@ -1206,6 +1218,8 @@ fn run(args: Args) -> Result<(), String> {
             },
             leave_locked,
         },
+        Sub::Mail { action: None } => Command::MailAccounts {},
+        Sub::Mail { action: Some(a) } => a.command(&c)?,
         Sub::Models { action: None } => Command::Models {},
         Sub::Models {
             action:

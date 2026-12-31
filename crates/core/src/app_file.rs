@@ -278,12 +278,12 @@ impl Brought {
     }
 }
 
-/// 不随应用文件走的设置：能用哪个密钥、碰哪个文件夹、连哪台设备，要在这台机器上重新选。
+/// 不随应用文件走的设置：能用哪个密钥，碰哪个文件夹、哪个邮箱，连哪台设备，要在这台机器上重新选。
 fn stays(m: &Manifest, key: &str) -> bool {
     let kind = m.settings.get(key).map(|s| s.kind);
     matches!(
         kind,
-        Some(SettingKind::Secret | SettingKind::Folder | SettingKind::Port)
+        Some(SettingKind::Secret | SettingKind::Folder | SettingKind::Mailbox | SettingKind::Port)
     )
 }
 

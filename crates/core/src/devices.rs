@@ -185,6 +185,8 @@ pub fn need(c: &Command) -> Need {
         | Trigger { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | Home {}
         | Opened { .. }
         | Problems {}
@@ -237,6 +239,8 @@ pub fn need(c: &Command) -> Need {
         | Rules {}
         | AutoAllowed {}
         | Secrets {}
+        // 邮箱只有地址、服务器、谁在用、收不了的原因
+        | MailAccounts {}
         | SecretStore {}
         | Models {}
         | ModelUsage { .. }
@@ -270,6 +274,7 @@ pub fn need(c: &Command) -> Need {
         | Uninstall { .. }
         // 权限、规则、由谁来做、应用的设置；选文件夹时看得到这台电脑里的文件夹
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | CheckProvider { .. }
         | ChooseProvider { .. }
@@ -283,6 +288,12 @@ pub fn need(c: &Command) -> Need {
         | LlmConfig { .. }
         | SetSecret { .. }
         | RemoveSecret { .. }
+        // 邮箱：授权码和密钥一样。试登录会用掉次数，试多了那边会锁账号；文件夹名看得出私事
+        | SetMailAccount { .. }
+        | RemoveMailAccount { .. }
+        | TryMailAccount { .. }
+        | MailFolders { .. }
+        | SetMailSensitive { .. }
         | SetModelService { .. }
         | RemoveModelService { .. }
         | SetModelPrice { .. }

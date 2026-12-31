@@ -67,7 +67,7 @@ export async function show(root, { id: app, reload }) {
   }
   const version = (a) => JSON.stringify([a?.active, a?.active ? null : a?.pending]);
   const settings = await run("settings", { app });
-  const stays = (s) => ["secret", "folder"].includes(s.spec.type);
+  const stays = (s) => ["secret", "folder", "mailbox"].includes(s.spec.type);
   const value = (s) => (info.active ? s.active_value : s.value) ?? "";
   const chosen = new Set();
   const begin = turns();

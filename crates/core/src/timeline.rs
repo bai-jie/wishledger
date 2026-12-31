@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     approver::{Asked, Basis, BasisKind, RequestedContract},
-    capability::{self, Effect, FS_ADDED},
+    capability::{self, Effect, FS_ADDED, MAIL_RECEIVED},
     core::Core,
     devices::OnDevice,
     failure::Failure,
@@ -613,6 +613,16 @@ impl Core {
                         ),
                         _ => "文件夹里出现了新文件".into(),
                     },
+                    MAIL_RECEIVED if p.body["source"] == "manual/main" => {
+                        "手动触发（邮箱里最近的几封）".into()
+                    }
+                    MAIL_RECEIVED => match self.store.resolve(&p, "/payload") {
+                        Ok(Value::Object(p)) if p.contains_key("mails") => format!(
+                            "来了 {} 封新邮件",
+                            p["mails"].as_array().map_or(0, Vec::len)
+                        ),
+                        _ => "来了新邮件".into(),
+                    },
                     ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(
                         "事件 {t}（来自 {}）",
@@ -835,6 +845,11 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
     });
     if files > 0 && kind != RunKind::Agent {
         parts.push(format!("读取文件 {files} 次"));
+    }
+    let sums =
+        count(&|o| o.capability == capability::CHECKSUM && o.status == OperationStatus::Succeeded);
+    if sums > 0 {
+        parts.push(format!("算了 {sums} 个文件的校验和"));
     }
     let asked = count(&|o| o.capability == "llm.ask" && o.status == OperationStatus::Succeeded);
     if asked > 0 {

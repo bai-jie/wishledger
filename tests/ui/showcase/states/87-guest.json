@@ -35,6 +35,10 @@
     {"id": "guest-costs", "title": "只能操作：花费", "page": "#/resources/costs", "like": "costs-many-day", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-config", "title": "只能操作：一套模型配置", "page": "#/resources/config/careful", "like": "resources-config", "answers": {"guest": {"rights": "operate", "pages": "0"}}, "steps": []},
     {"id": "guest-secrets", "title": "能批准：密钥，钥匙串锁着", "page": "#/resources", "like": "resources-secrets-locked", "answers": {"guest": {"rights": "approve", "pages": "0"}}},
+    {"id": "guest-mail", "title": "只能操作：邮箱", "page": "#/mail", "like": "mail", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
+    {"id": "guest-mail-one", "title": "只能操作：一个收不了的邮箱", "page": "#/mail/xiaoming%40qq.com", "like": "mail-one-shut", "answers": {"guest": {"rights": "operate", "pages": "0"}}, "steps": []},
+    {"id": "guest-mail-add", "title": "只能操作：直接打开添加邮箱", "page": "#/mail/add", "like": "mail", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
+    {"id": "guest-mail-app", "title": "只能操作：读邮件的应用", "page": "#/app/mail-digest", "like": "mail-app", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-settings", "title": "只能操作：记录", "page": "#/settings", "like": "settings", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-about", "title": "只能操作：关于", "page": "#/about", "like": "about-new", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-barred", "title": "不让操作了", "page": "#/apps", "answers": {"guest": {"$error": "not_granted", "message": "没有给这台设备操作的权限"}}}

@@ -14,7 +14,7 @@ import { tile } from "/icons.js";
 import { label, settingInput, usable } from "/inputs.js";
 import { contract, optionalItems, terms, whole } from "/permissions.js";
 import { storing } from "/secret.js";
-import { argument, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
+import { argumentName, argumentValue, asked, basis, called, capabilities, mistakable, sendsTo, siteIn, tag, time, want } from "/words.js";
 
 /** 要用户同意的按钮，出现后多久才点得了。 */
 const ARM_MS = 1000;
@@ -198,7 +198,7 @@ export function card(p, apps, home, rearm, answered, popped) {
         } }).then(() => "，并加了一条规则", (e) => `，但规则没有加上，下次还会问你：${message(e)}`);
       }
       if (whole_run) more = from ? "，这次运行引起的这一条都允许" : "，这次运行里这一条都允许";
-      if (way.always) more = "，以后都允许；可以在它的权限里改回";
+      if (way.always) more = from ? "，以后这样请求来的都允许；可以在它的权限里收回" : "，以后都允许；可以在它的权限里改回";
       if (optional === "give") more = "，以后你操作时它都有这个权限；可以在它的权限里收回";
       finish(allow ? `你批准了${more}` : optional === "refuse" ? "你没有给它，以后不会再问；可以在它的权限里改" : "你拒绝了");
       answered?.(allow);
@@ -428,31 +428,33 @@ function fillingCard(p, apps, rearm, answered, popped) {
   };
 }
 
-/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。 */
+/** 往网站提交：批准这一次、这次运行，还是以后。后两种说清楚再点“批准”，不会一点就成。
+ * 别的应用请求它提交的，“以后都允许”只管这样请求来的。 */
 function howLong(p, from, changed) {
   const s = p.send;
   const form = terms(s.auto);
   // 上面已经说了的不重复
-  const notes = s.notes.filter((x) => !x.startsWith("以后它往这里提交"));
+  const notes = s.notes.filter((x) => !/^以后.*往这里提交/s.test(x));
   const only = ["只管这个应用往 ", u(s.site), " 提交", from && ["，并且是", from(), "引起的"], "。"];
   const more = {
     run: () => h("div", { class: "risk" }, h("p", {}, "这次运行里，它后面要提交的内容不会先给你看，发出去的收不回。"),
       h("p", {}, only, `最多再自动提交 ${s.batch} 次，到了再问你。`)),
-    always: () => h("div", { class: "risk" }, h("p", {}, "以后它要提交的内容不会先给你看，发出去的收不回。"),
-      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里改回“每次问我”。"),
+    always: () => h("div", { class: "risk" }, h("p", {}, "以后", from ? [from(), "请求它提交的"] : "它要提交的", "内容不会先给你看，发出去的收不回。"),
+      h("p", {}, "只管这个应用往 ", u(s.site), " 提交；换了网站、换了那个密钥里的网址，或能提交的内容变了，会重新问。随时能在它的权限里",
+        from ? "收回。" : "改回“每次问我”。"),
       notes.length > 0 && list(notes.map((x) => u(x))), whole(s.full), form.element),
   };
-  const labels = { once: "批准", run: "批准，这次运行里都允许", always: "批准，以后都允许" };
-  const words = { once: "只这一次", run: "这次运行里都允许", always: "以后都允许" };
+  const labels = { once: "批准", run: "批准，这次运行里都允许", always: from ? "批准，以后这样请求的都允许" : "批准，以后都允许" };
+  const words = { once: "只这一次", run: "这次运行里都允许", always: from ? ["以后", from(), "请求它的都允许"] : "以后都允许" };
   let way = "once";
   const box = h("div", { "aria-live": "polite" });
   const pick = (w) => h("label", { class: "check" }, h("input", {
     type: "radio", name: `how-long-${p.id}`, value: w, checked: w === way,
     onchange: () => { way = w; fill(box, more[w]?.()); changed(); },
-  }), words[w]);
+  }), h("span", {}, words[w]));
   return {
     element: h("fieldset", { class: "how-long" }, h("legend", {}, "批准的话"),
-      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && "想改的话，选“以后都允许”。"), pick("once"), pick("run"), s.always && pick("always"), box),
+      s.again && h("p", { class: "warning" }, u(s.again), "。", s.always && `想改的话，选${from ? "下面最后一项" : "“以后都允许”"}。`), pick("once"), pick("run"), s.always && pick("always"), box),
     label: () => labels[way],
     value: () => {
       if (way === "run") return { whole_run: true };
@@ -515,6 +517,7 @@ const warnOf = (name, id, apps) => {
 /** 参数原样写出来时，核心给的那句话是什么样。一样就不重复；不一样（如重定向）要显示。 */
 const plainly = {
   "fs.list": (a) => `列出 ${a.dir}`, "fs.move": (a) => `把 ${a.from} 移动到 ${a.to}`,
+  "fs.copy": (a) => `把 ${a.from} 复制到 ${a.to}`, "fs.trash": (a) => `把 ${a.path} 移到回收站`, "fs.checksum": (a) => `算 ${a.path} 的校验和`,
   "fs.read": (a) => `读取 ${a.path}`, "fs.read_raw": (a) => `原样读取 ${a.path}`, "fs.read_image": (a) => `看图片 ${a.path}${a.page ? ` 第 ${a.page} 页` : ""}`,
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
@@ -524,7 +527,11 @@ const plainly = {
 };
 function told(p, apps) {
   const c = p.contract;
-  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}` : plainly[p.capability]?.(p.args ?? {});
+  const to = sendsTo(p);
+  const same = c ? `请求 ${apps.get(c.by_app)?.name} ${p.capability}：${c.title}`
+    // 整个网址是密钥的，“发到”那里写了
+    : p.capability === "net.send" && to?.kind === "address" ? `向 ${siteIn(to.value)} 提交内容：${p.detail.split("\n")[0]}`
+    : plainly[p.capability]?.(p.args ?? {});
   return p.summary !== same && h("p", {}, exact(p.summary));
 }
 
@@ -533,24 +540,27 @@ const picked = (p) => p.resources.some((r) => r.kind === "picked");
 /** 实际涉及的位置里，从参数看不出来的：路径经过符号链接、相对路径、别的网站。 */
 function elsewhere(p, home) {
   const a = p.args ?? {};
-  const written = (p.capability === "fs.move" ? [a.from, a.to] : [a.path ?? a.dir])
+  const written = (["fs.move", "fs.copy"].includes(p.capability) ? [a.from, a.to] : [a.path ?? a.dir])
     .map((x) => (typeof x === "string" && home ? x.replace(/^~(?=\/|$)/, home) : x));
   let n = 0;
   return p.resources.filter((r) => {
     if (r.kind === "path") return r.value !== written[n++];
     if (r.kind === "secret") return r.value !== a.secret;
     if (r.kind === "event") return r.value !== a.type;
+    if (r.kind === "mailbox") return r.value !== a.mailbox;
     // “发到”那里、说明里写了
     if (["address", "picked", "port"].includes(r.kind)) return false;
     return !(["net.get", "net.send"].includes(p.capability) ? URL.canParse(a.url) && new URL(a.url).hostname === r.value : p.summary.includes(`（${r.value}）`));
   });
 }
-const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥" };
+const places = { path: "实际位置", domain: "网站", event: "事件类型", secret: "带上密钥", mailbox: "邮箱" };
 
 /** 批准前一定要看到的：对象、交出去的全部内容、交给谁。`home`：`~` 是哪里。 */
 function contents(p, apps, from, home) {
   const c = p.command;
   const k = p.contract;
+  const to = sendsTo(p);
+  const items = !p.handed?.same && p.items;
   return h("div", { class: "card-body" },
     p.optional && h("p", {}, "这要用到“", u(p.optional.title), "”的权限，你还没有给它。先看这次要做什么，最后是它要的权限。"),
     from && h("p", {}, "由应用", from(), "引起，不是它自己要做的。"),
@@ -564,10 +574,11 @@ function contents(p, apps, from, home) {
         k.by_app ? object("交给", handler(k, apps)) : h("p", { class: "warning" }, "现在没有应用来做它。"),
       ],
       p.capability === "net.send" ? [
-        object("发到", exact(sendsTo(p) ? siteIn(sendsTo(p).value) : "?")),
-        object("密钥", p.args?.secret ? [sendsTo(p)?.kind === "address" && "整个网址都是密钥，名字是 ", exact(p.args.secret)] : "不带密钥"),
-        p.items && [h("h3", {}, "内容"), sendItems(p.items)],
-        h("h3", {}, p.items ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
+        to?.kind === "address" ? object("发到", exact(siteIn(to.value)), h("span", { class: "hint" }, "（整个网址都是密钥，名字是 ", exact(p.args?.secret ?? "?"), "）"))
+          : [object("发到", exact(to ? siteIn(to.value) : "?")), object("密钥", p.args?.secret ? exact(p.args.secret) : "不带密钥")],
+        p.handed && handedOver(p.handed, apps),
+        items && [h("h3", {}, "内容"), sendItems(items)],
+        h("h3", {}, items || p.handed ? "原始请求，要发出去的全部内容" : "要发出去的全部内容"), inFull(p.detail.replace(/\n+$/, "")),
         h("p", { class: "hint" }, "批准以后发出的就是这一份，发出去收不回。"),
       ]
         : p.detail ? [given("path", p.args?.path), h("h3", {}, "改动（+ 加上，- 去掉）"), diff(p.detail, !!p.args?.path)]
@@ -575,7 +586,7 @@ function contents(p, apps, from, home) {
         // 端口的编号人看不懂，哪台设备的哪一条在说明里（不是应用写的）
         : p.capability.startsWith("port.") ? null
         // 当场选的只有编号，文件名在说明里
-        : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v)),
+        : Object.entries(p.args ?? {}).filter(([, v]) => !(picked(p) && String(v).startsWith("picked:"))).map(([name, v]) => given(name, v, p.capability)),
       elsewhere(p, home).map((r) => object(places[r.kind], exact(r.value))),
     ],
     p.reason && h("p", { class: "hint" }, "它说的原因：“", u(p.reason), "”"));
@@ -591,8 +602,12 @@ function handler(k, apps) {
 }
 
 /** 一个参数：短的一行，长的一块。 */
-const given = (name, v) => (v === undefined ? null
-  : h("div", { class: "argument" }, h("span", { class: "label" }, argument[name] ?? u(name)), v === null ? h("p", { class: "hint" }, "没有写") : words(typeof v === "string" ? v : JSON.stringify(v))));
+function given(name, v, capability = "") {
+  if (v === undefined) return null;
+  const plain = argumentValue(capability, name, v);
+  return h("div", { class: "argument" }, h("span", { class: "label" }, argumentName(capability, name) ?? u(name)),
+    v === null ? h("p", { class: "hint" }, "没有写") : plain ? h("p", {}, plain) : words(typeof v === "string" ? v : JSON.stringify(v)));
+}
 
 /** 核心从真正要发的正文里逐项列出来的，一项占一行；列不出来就说明，看下面原始的。 */
 function sendItems({ items, why }) {
@@ -603,6 +618,17 @@ function sendItems({ items, why }) {
     : h("span", { class: "hint" }, v.kind === "group" ? (v.count > 0 ? `（${v.count} 项）` : "（没有内容）") : v.kind === "empty" ? "（空的）" : "（没有值）"));
   return h("ul", { class: "send-items" }, items.map((i) => h("li", { class: `depth-${i.depth}` },
     h("span", { class: "label" }, i.name.nth ? `第 ${i.name.nth} 个` : exact(i.name.name), "："), value(i.value))));
+}
+
+/** 应别的应用的请求提交的：那个应用交来了什么，要发的是不是就是这些。是不是，原始请求都在下面。 */
+function handedOver(x, apps) {
+  return [
+    h("h3", {}, called(x.from, apps), "交给它的"),
+    !x.ours && h("p", { class: "hint" }, "各项叫什么，是应用自己定的。"),
+    x.too_long ? h("p", {}, `太长，没有列出来，一共 ${size(x.too_long)}。`)
+      : x.fields?.length > 0 ? x.fields.map(handed) : h("p", { class: "hint" }, "没有交来内容。"),
+    h("p", {}, x.same ? "要发出去的文字就是这些，一字不差。" : "要发出去的以下面的为准，和它交来的不一定一样。"),
+  ];
 }
 
 /** 全部显示，不收起来。 */

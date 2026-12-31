@@ -41,6 +41,8 @@ pub enum ScopeKind {
     Events,
     /// 别的设备给这台用的端口
     Ports,
+    /// 邮箱里的文件夹，只能由用户选
+    Mailboxes,
     /// 用户启动 agent 时给的工作目录；应用不能申请
     Workdir,
 }
@@ -254,6 +256,92 @@ types! {
         to: String,
         /// 新建的目录
         created_dirs: Vec<String>,
+    }
+    FsCopyArgs {
+        /// 原来的文件（只能是普通文件），不会动它
+        from: String,
+        /// 复制到哪里（含文件名），可以在另一个磁盘上；已存在时失败，不覆盖。扩展名要和原来的一样
+        to: String,
+    }
+    FsCopyReply {
+        /// 实际目标路径
+        to: String,
+        /// 大小（字节）
+        size: u64,
+        /// 原来的文件的修改时间（毫秒时间戳），副本的也一样
+        modified_ms: i64,
+        /// 新建的目录
+        created_dirs: Vec<String>,
+    }
+    FsTrashArgs {
+        /// 要移走的文件（只能是普通文件），绝对路径或以 `~/` 开头
+        path: String,
+    }
+    FsTrashReply {
+        /// 大小（字节）。用户清空回收站以后才会真的腾出来
+        size: u64,
+    }
+    FsChecksumArgs {
+        /// 文件（只能是普通文件，多大都行），绝对路径或以 `~/` 开头
+        path: String,
+    }
+    FsChecksumReply {
+        /// SHA-256，64 个小写的十六进制字符；相同就是内容完全一样
+        sha256: String,
+        /// 大小（字节）
+        size: u64,
+        /// 算的时候的修改时间（毫秒时间戳）；和以后列出来的不同，就是又变了，要重新算
+        modified_ms: i64,
+    }
+    SysInfoArgs {
+        /// 还要看哪些文件夹所在的磁盘；只能写用户在这个应用的设置里选的文件夹
+        folders: Option<Vec<String>>,
+    }
+    SysInfoReply {
+        /// 系统盘；手机上没有这一项
+        system: Option<SysDisk>,
+        /// 个人文件夹所在的磁盘。常常就是系统盘，看 `id`
+        home: Option<SysDisk>,
+        /// 和 `folders` 一一对应；文件夹不在（磁盘没有接上）的是 null
+        folders: Vec<Option<SysDisk>>,
+        /// 内存；取不到时没有
+        memory: Option<SysMemory>,
+        /// 负载：平均有几件事在等 CPU，比 `cpus` 大就是忙不过来；取不到时没有
+        load: Option<SysLoad>,
+        /// CPU 有几个核
+        cpus: Option<u32>,
+        /// 开机多久了（秒）；取不到时没有
+        uptime_s: Option<u64>,
+        /// 电池；没有电池、取不到时没有
+        battery: Option<SysBattery>,
+    }
+    SysDisk {
+        /// 同一个磁盘的相同：不要当成两个磁盘重复显示
+        id: u32,
+        /// 一共多少字节
+        total: u64,
+        /// 还能用多少字节
+        free: u64,
+    }
+    SysMemory {
+        /// 一共多少字节
+        total: u64,
+        /// 还能给程序用多少字节，含随时能收回的缓存
+        available: u64,
+    }
+    SysLoad {
+        /// 最近 1 分钟的平均
+        one: f64,
+        /// 最近 5 分钟的平均
+        five: f64,
+        /// 最近 15 分钟的平均
+        fifteen: f64,
+    }
+    SysBattery {
+        /// 电量，0 到 100
+        percent: u32,
+        /// 接着电源：正在充，或已经充好
+        charging: bool,
     }
     FsReadArgs {
         /// 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有
@@ -520,6 +608,9 @@ types! {
         #[serde(default)]
         #[schemars(length(min = 1, max = 200))]
         once: Option<String>,
+        /// 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        accepted_if: Option<std::collections::BTreeMap<String, Value>>,
     }
     PortListArgs {}
     PortListReply {
@@ -696,6 +787,136 @@ types! {
         /// 内容，任意 JSON
         payload: Value,
     }
+    MailPerson {
+        /// 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行”
+        name: String,
+        /// 地址；没有写就是空的
+        address: String,
+    }
+    MailListArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// 只列比这一封新的：写它的 `id`
+        #[serde(default)]
+        after: Option<String>,
+        /// 接着往前列：写上次回复里的 `next`
+        #[serde(default)]
+        before: Option<String>,
+        /// 只列这个时刻起收到的（毫秒时间戳）
+        #[serde(default)]
+        since_ms: Option<i64>,
+        /// 只列这个时刻以前收到的（毫秒时间戳）
+        #[serde(default)]
+        until_ms: Option<i64>,
+        /// 只列没读过的
+        #[serde(default)]
+        unread: bool,
+        /// 只列发件人的名字或地址里有这些字的，不分大小写
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        from: Option<String>,
+        /// 只列主题里有这些字的，不分大小写
+        #[serde(default)]
+        #[schemars(length(max = 200))]
+        subject: Option<String>,
+        /// 最多列几封，默认 50
+        #[serde(default)]
+        #[schemars(range(min = 1, max = 200))]
+        limit: Option<u32>,
+    }
+    MailItem {
+        /// 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`）
+        id: String,
+        /// 发件人
+        from: MailPerson,
+        /// 主题
+        subject: String,
+        /// 收到的时间（毫秒时间戳）
+        received_ms: i64,
+        /// 有没有读过。应用读信不会改它
+        unread: bool,
+        /// 整封多大（字节），含附件
+        size: u64,
+    }
+    MailListReply {
+        /// 新的在前
+        mails: Vec<MailItem>,
+        /// 前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null
+        next: Option<String>,
+        /// 这一次看到的里面，像验证码、重置密码、登录提醒而没有列出来的有几封，不管 `from`、`subject`；分几次列的要加起来
+        hidden: u32,
+    }
+    MailReadArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// `mail.list` 或 `mail.received` 给的编号
+        id: String,
+    }
+    MailAttachmentInfo {
+        /// 第几个，取它时用；不一定从 1 开始，也不一定连着
+        number: u32,
+        /// 文件名，可能是空的
+        name: String,
+        /// 类型，如 `application/pdf`；是发信的人写的，不一定对
+        r#type: String,
+        /// 大小（字节），大的信里是估的
+        size: u64,
+        /// 插在正文里的，如签名里的小图
+        inline: bool,
+    }
+    MailReadReply {
+        /// 编号
+        id: String,
+        /// 发件人
+        from: MailPerson,
+        /// 收件人，最多 50 个
+        to: Vec<MailPerson>,
+        /// 抄送，最多 50 个
+        cc: Vec<MailPerson>,
+        /// 主题
+        subject: String,
+        /// 收到的时间（毫秒时间戳）
+        received_ms: i64,
+        /// 有没有读过
+        unread: bool,
+        /// 正文转成的文字，网页格式的只取文字（账本里只记校验和）
+        text: String,
+        /// 正文太长，只有前 200 KB
+        truncated: bool,
+        /// 附件的名称、类型、大小；内容用 `mail.attachment` 取
+        attachments: Vec<MailAttachmentInfo>,
+        /// 附件没有列全
+        more_attachments: bool,
+    }
+    MailAttachmentArgs {
+        /// 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值
+        mailbox: String,
+        /// 哪封邮件
+        id: String,
+        /// 第几个附件：`mail.read` 给的 `number`
+        #[schemars(range(min = 1))]
+        number: u32,
+    }
+    MailAttachmentReply {
+        /// 原样的内容，用标准的 base64 写（账本里只记校验和）
+        data: String,
+        /// 大小（字节）
+        size: u64,
+        /// 文件名
+        name: String,
+        /// 类型
+        r#type: String,
+    }
+    MailReceivedEvent {
+        /// 哪个邮箱的哪个文件夹，和设置里的一样
+        mailbox: String,
+        /// 新来的，先到的在前，一次最多 50 封。看过后可能又被移走
+        mails: Vec<MailItem>,
+        /// 还有几封没列出来，会在下一批里
+        remaining: u32,
+        /// 像验证码、重置密码、登录提醒而没有列出来的有几封
+        hidden: u32,
+    }
     ManualEvent {
         /// 用户手动触发了哪个应用
         app: String,
@@ -835,8 +1056,10 @@ pub const FILE_CONTENT: &str = "fs.read";
 pub const RAW_CONTENT: &str = "fs.read_raw";
 /// 读图片的权限，范围的规定也一样。
 pub const IMAGE_CONTENT: &str = "fs.read_image";
+/// 算校验和的权限，范围的规定也一样。只能认出一样的文件，读不到内容，所以不算 `file_content`。
+pub const CHECKSUM: &str = "fs.checksum";
 /// `FILE_CONTENT` 之外的读法：收紧了 `FILE_CONTENT`，这些也一样收紧（D240）。
-pub const OTHER_READS: &[&str] = &[RAW_CONTENT, IMAGE_CONTENT];
+pub const OTHER_READS: &[&str] = &[RAW_CONTENT, IMAGE_CONTENT, CHECKSUM];
 
 /// 能读到文件内容的权限；确认权限和解释应用时怎么说它。
 pub fn file_content(permission: &str) -> Option<&'static str> {
@@ -851,14 +1074,38 @@ pub fn file_content(permission: &str) -> Option<&'static str> {
         _ => None,
     }
 }
+
+/// 看邮件的发件人、主题的权限；有新邮件时运行也要它。
+pub const MAIL_LIST: &str = "mail.list";
+/// 读邮件正文和附件的权限。
+pub const MAIL_READ: &str = "mail.read";
+pub const MAIL_ATTACHMENT: &str = "mail.attachment";
+
+/// 能读到用户邮件的权限；确认权限和解释应用时怎么说它。
+pub fn mail_content(permission: &str) -> Option<&'static str> {
+    match permission {
+        MAIL_LIST => Some("看里面全部邮件的发件人、主题和时间，看不到正文"),
+        MAIL_READ => Some("读里面全部邮件的正文和附件，可能有账单、没认出来的验证码"),
+        _ => None,
+    }
+}
+
 /// 应用写文件的权限。写到哪里也只能引用由用户填的设置。
 pub const SAVES: &[&str] = &["fs.create", "fs.append", "fs.replace"];
+
+/// 复制文件的权限。从哪里、到哪里都只能由用户选。
+pub const COPY: &str = "fs.copy";
+/// 移到系统的回收站的权限。移走哪里的只能由用户选。
+pub const TRASH: &str = "fs.trash";
+/// 做多久由文件大小决定的：不算在运行的时间里，用户能停。
+pub const LONG: &[&str] = &[COPY, CHECKSUM];
 
 /// 范围只能由用户选的权限。
 pub fn chosen() -> impl Iterator<Item = &'static str> {
     std::iter::once(FILE_CONTENT)
         .chain(OTHER_READS.iter().copied())
         .chain(SAVES.iter().copied())
+        .chain([COPY, TRASH])
 }
 
 /// 已实现的能力。范围是工作目录的只有 agent 能请求。
@@ -891,6 +1138,51 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "1",
         request: schema::<FsMoveArgs>,
         reply: schema::<FsMoveReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: COPY,
+        title: "复制文件",
+        actor: "fs/main",
+        description: "把文件复制到另一个文件夹，可以在另一个磁盘（U 盘、网络盘）上；原来的不动，不覆盖已有文件，自动新建目标目录",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: COPY,
+        done: "复制了 {n} 个文件",
+        milestone: "—",
+        request: schema::<FsCopyArgs>,
+        reply: schema::<FsCopyReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: TRASH,
+        title: "移到回收站",
+        actor: "fs/main",
+        description: "把文件移到系统的回收站，不真的删除；清空回收站以前都能还原",
+        effect: Effect::Mutating,
+        undoable: true,
+        scope: ScopeKind::Folders,
+        permission: TRASH,
+        done: "把 {n} 个文件移到了回收站",
+        milestone: "—",
+        request: schema::<FsTrashArgs>,
+        reply: schema::<FsTrashReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: CHECKSUM,
+        title: "认出一样的文件",
+        actor: "fs/main",
+        description: "算文件的校验和（SHA-256），用来认出内容一样的文件；内容不交给应用",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Folders,
+        permission: CHECKSUM,
+        done: "算了 {n} 个文件的校验和",
+        milestone: "—",
+        request: schema::<FsChecksumArgs>,
+        reply: schema::<FsChecksumReply>,
         unrecorded: &[],
     },
     CapabilitySpec {
@@ -1038,6 +1330,21 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         milestone: "5",
         request: schema::<CmdRunArgs>,
         reply: schema::<CmdRunReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: "sys.info",
+        title: "看这台机器的状态",
+        actor: "sys/main",
+        description: "看磁盘还剩多少、内存、负载、开机多久、电量；看不到主机名、网络地址和别的程序",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Switch,
+        permission: "sys.info",
+        done: "看机器的状态 {n} 次",
+        milestone: "—",
+        request: schema::<SysInfoArgs>,
+        reply: schema::<SysInfoReply>,
         unrecorded: &[],
     },
     CapabilitySpec {
@@ -1206,6 +1513,59 @@ pub static CAPABILITIES: &[CapabilitySpec] = &[
         unrecorded: &[],
     },
     CapabilitySpec {
+        name: MAIL_LIST,
+        title: "看有哪些邮件",
+        actor: "mail/main",
+        description: "列出邮箱里的邮件：发件人、主题、时间，看不到正文",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_LIST,
+        done: "列出邮件 {n} 次",
+        milestone: "—",
+        request: schema::<MailListArgs>,
+        reply: schema::<MailListReply>,
+        unrecorded: &[],
+    },
+    CapabilitySpec {
+        name: MAIL_READ,
+        title: "读邮件内容",
+        actor: "mail/main",
+        description: "读一封邮件的正文，和它有哪些附件；不会改成已读",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_READ,
+        done: "读了 {n} 次邮件",
+        milestone: "—",
+        request: schema::<MailReadArgs>,
+        reply: schema::<MailReadReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "text",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
+        name: MAIL_ATTACHMENT,
+        title: "取邮件的附件",
+        actor: "mail/main",
+        description: "取一封邮件里的一个附件，最大 3 MB",
+        effect: Effect::ReadOnly,
+        undoable: false,
+        scope: ScopeKind::Mailboxes,
+        permission: MAIL_READ,
+        done: "取了 {n} 次附件",
+        milestone: "—",
+        request: schema::<MailAttachmentArgs>,
+        reply: schema::<MailAttachmentReply>,
+        unrecorded: &[Unrecorded {
+            reply: true,
+            field: "data",
+            how: Instead::Digest,
+        }],
+    },
+    CapabilitySpec {
         name: "llm.ask",
         title: "问模型",
         actor: "llm/main",
@@ -1339,6 +1699,8 @@ pub static OTHER_CAPABILITIES: &[OtherCapability] = &[
 
 /// 文件夹里出现了新文件。
 pub const FS_ADDED: &str = "fs.added";
+/// 邮箱里来了新邮件。
+pub const MAIL_RECEIVED: &str = "mail.received";
 
 pub struct EventSpec {
     pub name: &'static str,
@@ -1384,18 +1746,27 @@ pub static EVENTS: &[EventSpec] = &[
         content: "",
         milestone: "7 之后",
     },
+    EventSpec {
+        name: MAIL_RECEIVED,
+        actor: "mail/main",
+        payload: Some(schema::<MailReceivedEvent>),
+        content: "",
+        milestone: "—",
+    },
 ];
 
 /// 内置应用占用的名字空间：应用 ID 和应用实现的能力都不能用。
 pub const RESERVED: &[&str] = &[
     "approval",
     "fs",
+    "sys",
     "time",
     "random",
     "notify",
     "remind",
     "port",
     "net",
+    "mail",
     "state",
     "event",
     "manual",

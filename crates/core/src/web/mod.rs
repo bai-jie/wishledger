@@ -220,6 +220,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/pictures.js" => js(file!("pictures.js")),
         "/qr.js" => js(file!("qr.js")),
         "/widgets.js" => js(file!("widgets.js")),
+        "/files.js" => js(file!("files.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
         "/explain.js" => js(file!("explain.js")),
@@ -237,6 +238,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/costs.js" => js(file!("costs.js")),
+        "/mail.js" => js(file!("mail.js")),
         "/return.js" => js(file!("return.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
@@ -293,6 +295,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UpdateBundled { .. }
         | MuteBundled { .. }
         | SetPermission { .. }
+        | SetThrough { .. }
         | SetOptional { .. }
         | Contract { .. }
         | Providers {}
@@ -341,6 +344,12 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | SecretStore {}
         | UnlockSecrets {}
         | MoveSecrets { .. }
+        | MailAccounts {}
+        | SetMailAccount { .. }
+        | TryMailAccount { .. }
+        | MailFolders { .. }
+        | RemoveMailAccount { .. }
+        | SetMailSensitive { .. }
         | Models {}
         | ModelUsage { .. }
         | ModelCalls { .. }
@@ -376,6 +385,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ExplainProgress { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | TrialProgress { .. }
         | Wishes { .. }
         | Explanations { .. }
@@ -725,7 +736,7 @@ impl Web {
         }
     }
 
-    /// 页面每两秒来问一次：待批准的，和账本有没有新记录。
+    /// 页面每两秒来问一次：待批准的，账本有没有新记录，看着的文件夹、邮箱有没有新的问题。
     fn status(&self, from: Option<&DeviceKey>) -> CommandResult<Value> {
         let approvals = self.system.execute(Command::Approvals {})?;
         let Response::Approvals(approvals) = approvals else {
@@ -737,6 +748,7 @@ impl Web {
         let mut now = json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
+            "watching": self.system.watch_state(),
             "samples": bundled::samples(),
             "look": self.system.look_now()?,
             "home": home,

@@ -16,6 +16,7 @@ use crate::{
     devices::{DeviceRights, NewDevice},
     explain::ExplainAsk,
     ledger::NewRecord,
+    mail::fake::FakeMail,
     manifest::PermissionItem,
     secrets::SecretValue,
 };
@@ -217,8 +218,10 @@ impl World {
         let (site, f) = (site(), Fake::new());
         let here = Arc::new(AtomicBool::new(true));
         let h = here.clone();
+        let mail = FakeMail::start();
         let e = Env::with(|o| {
             o.net.test_server = Some(site.addr);
+            o.mail.test_server = Some(mail.addr);
             o.can_answer = true;
             o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
         });
@@ -250,6 +253,7 @@ impl World {
         w.writing();
         w.clicking();
         w.watching();
+        w.mailing(&mail);
         w.wishing(&f);
         w.fixing(&f);
         w.explaining(&f);
@@ -566,6 +570,45 @@ impl World {
         e.trigger("vv");
     }
 
+    /// 来了新邮件：发件人、主题、附件的名字，和照信里写的去找的。
+    fn mailing(&self, mail: &FakeMail) {
+        let e = &self.e;
+        super::mail::add(e);
+        let inbox = json!([{"setting": "inbox"}]);
+        let body = "const mailbox = context.settings.inbox;
+            for (const m of (message as any).payload.mails) {
+              const [subject, other] = (await mail.read({ mailbox, id: m.id })).text.trim().split(' ');
+              await mail.list({ mailbox, subject });
+              try { await mail.list({ mailbox: other }); } catch {}
+            }
+            return '好';";
+        e.install(package(
+            "yy",
+            1,
+            json!({"settings": {"inbox": {"title": "邮箱", "type": "mailbox", "required": true}},
+                "permissions": {"mail.list": inbox, "mail.read": inbox},
+                "triggers": [{"event": "mail.received", "mailbox": inbox[0], "actor": "main"}]}),
+            &actor(body),
+        ));
+        super::mail::choose(e, "yy", "me@example.com/INBOX");
+        e.finish_pending("yy");
+        super::mail::pass(e, 0);
+        let m = |what: &str| mark(&format!("req-mail-{what}"));
+        let raw = format!(
+            "From: {0} <{0}@example.org>\r\nSubject: {1}\r\nContent-Type: multipart/mixed; boundary=xx\r\n\r\n\
+             --xx\r\nContent-Type: text/plain\r\n\r\n{2} me@example.com/{3} {4}\r\n\
+             --xx\r\nContent-Disposition: attachment; filename={5}\r\n\r\nx\r\n--xx--\r\n",
+            mark("run-mail-from"),
+            mark("run-mail-subject"),
+            m("asked"),
+            m("other"),
+            m("text"),
+            m("name"),
+        );
+        mail.deliver(raw, e.clock.load(Ordering::SeqCst));
+        super::mail::pass(e, 300_000);
+    }
+
     /// 应用写文件：写的内容，和换掉、加在后面的旧内容。写什么从文件里读，免得留在源码里。
     fn writing(&self) {
         let e = &self.e;
@@ -579,6 +622,9 @@ impl World {
             ["fs.create", {"path": at(mark("req-new-path")), "content": mark("req-new") + &big("req-new-big")}],
             ["fs.append", {"path": at("append".into()), "content": mark("req-append")}],
             ["fs.replace", {"path": at("replace".into()), "content": mark("req-replace")}],
+            ["fs.copy", {"from": at("append".into()), "to": at(mark("req-copy"))}],
+            ["fs.checksum", {"path": at(mark("req-copy"))}],
+            ["fs.trash", {"path": at(mark("req-new-path"))}],
         ]);
         fs::write(dir.join("todo.txt"), todo.to_string()).unwrap();
         let folder = json!([{"setting": "folder"}]);
@@ -590,7 +636,7 @@ impl World {
             1,
             json!({"settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
                 "triggers": [{"event": "timer", "every": "30d", "actor": "main"}],
-                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder}}),
+                "permissions": {"fs.read": folder, "fs.create": folder, "fs.append": folder, "fs.replace": folder, "fs.copy": folder, "fs.checksum": folder, "fs.trash": folder}}),
             &actor(body),
         ));
         e.run(Command::SetSettings {
@@ -600,7 +646,8 @@ impl World {
         e.finish_pending("ww");
         let d = e.trigger("ww");
         assert_eq!(d.entry.error, None);
-        assert_eq!(d.operations.len(), 4);
+        assert_eq!(d.operations.len(), 7);
+        assert!(d.operations.iter().all(|o| o.error.is_none()), "{d:?}");
     }
 
     /// 在应用界面里操作：做成、填错、出错、版本不对，和换了版本就没有处理的。
@@ -1121,6 +1168,11 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-picture",
         "run-g",
         "run-added",
+        "run-mail-from",
+        "run-mail-subject",
+        "req-mail-asked",
+        "req-mail-other",
+        "req-mail-name",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -1171,7 +1223,7 @@ fn nothing_is_left_after_deleting_everything() {
         assert!(before.contains_key(place), "没有放进 {place}");
     }
     // 读到的内容从来不记
-    for place in ["req-content", "req-gbk", "req-secret"] {
+    for place in ["req-content", "req-gbk", "req-secret", "req-mail-text"] {
         assert!(!before.contains_key(place), "记下了 {place}");
     }
     // 还没开始就拒绝的，填的内容不记
@@ -1272,7 +1324,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "uu", "vv", "ww", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "vv", "ww", "yy", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,

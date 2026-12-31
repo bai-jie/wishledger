@@ -269,6 +269,7 @@ mod tests {
             every: every.map(Into::into),
             if_missed: None,
             folder: None,
+            mailbox: None,
             only_if: None,
             actor: "main".into(),
         }

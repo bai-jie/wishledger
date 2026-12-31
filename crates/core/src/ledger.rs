@@ -38,7 +38,9 @@ use crate::{
 /// 外观多了材质、透明程度、底栏的样子等几项。清单和“允许”的规则可以有 `limits`。
 /// 26：“允许”的规则、为待启用的版本选的自动提交可以有 `until`、`when`；清单和规则的限定可以有 `when`，
 /// 清单里读取网页的也可以有限定。
-pub const FORMAT_VERSION: u32 = 26;
+/// 27：往网站提交的“允许”可以有 `by`（只管由谁请求出来的），`auto_sends` 多记它；
+/// `sends` 里请求方给的编号，键连同请求方一起算。
+pub const FORMAT_VERSION: u32 = 27;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。
@@ -264,6 +266,17 @@ CREATE TABLE IF NOT EXISTS placed_files(
   folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
   request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
   PRIMARY KEY(folder, ino)) WITHOUT ROWID;
+-- 正在写、还没换成正式名字的副本，见 builtin/copy.rs。写完就去掉；留在断开的磁盘上的，等它回来再删
+CREATE TABLE IF NOT EXISTS unfinished_copies(path TEXT PRIMARY KEY, time INTEGER NOT NULL);
+-- 应用往选定的文件夹里复制时，它所在的磁盘最上一层在哪里：以后认得出磁盘没有接上
+CREATE TABLE IF NOT EXISTS copied_to(
+  app TEXT NOT NULL, folder TEXT NOT NULL, top TEXT NOT NULL, PRIMARY KEY(app, folder)) WITHOUT ROWID;
+-- 用户加的邮箱，授权码在密钥库里，见 mail/accounts.rs
+CREATE TABLE IF NOT EXISTS mail_accounts(address TEXT PRIMARY KEY, body TEXT NOT NULL);
+-- 因新邮件运行的应用在看哪里、看到了哪一封，见 mail/watch.rs
+CREATE TABLE IF NOT EXISTS mail_watches(
+  app TEXT NOT NULL, mailbox TEXT NOT NULL, validity INTEGER NOT NULL, uid INTEGER NOT NULL,
+  since INTEGER NOT NULL, PRIMARY KEY(app, mailbox)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
 -- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs
@@ -296,9 +309,10 @@ CREATE TABLE IF NOT EXISTS sends(
   app TEXT NOT NULL, key TEXT NOT NULL, request INTEGER NOT NULL, time INTEGER NOT NULL,
   state TEXT NOT NULL, status INTEGER, service_key TEXT NOT NULL,
   PRIMARY KEY(app, key)) WITHOUT ROWID;
--- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限。只留 24 小时，用来数次数
+-- 没有逐条问过用户的提交，一次一行；`item` 是哪条权限，`asked_by` 是由谁请求出来的（JSON，见
+-- approver.rs 的 Requester）。只留 24 小时，用来数次数
 CREATE TABLE IF NOT EXISTS auto_sends(
-  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL);
+  app TEXT NOT NULL, item TEXT NOT NULL, time INTEGER NOT NULL, request INTEGER NOT NULL, asked_by TEXT NOT NULL DEFAULT '[]');
 CREATE INDEX IF NOT EXISTS auto_sends_by_time ON auto_sends(app, item, time);
 -- 清单写了一次运行最多提交几次的，一次一行；`origin` 是哪一次运行，和 `sends` 一样只留 30 天
 CREATE TABLE IF NOT EXISTS run_sends(

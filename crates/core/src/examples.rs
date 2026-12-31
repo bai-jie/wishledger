@@ -12,12 +12,15 @@ use url::Url;
 
 use crate::{
     builtin::net::send::beyond_limits,
-    capability::{self, NetGetArgs, check_schema, event_problem, format_problems, to_value},
+    capability::{
+        self, MAIL_ATTACHMENT, MAIL_LIST, MAIL_READ, MAIL_RECEIVED, NetGetArgs, check_schema,
+        event_problem, format_problems, to_value,
+    },
     contract_file::{ContractExample, ContractFile},
     core::Limits,
     helper::Helper,
     limits::{self, LimitSpec},
-    manifest::{Example, ExampleRequest, Package},
+    manifest::{Example, ExampleRequest, Package, SettingKind},
     optional, picking,
     runs::Context,
     sandbox::{self, Budget, Export, Host, SandboxLimits, Stop, Stopped, StoppedBy},
@@ -400,25 +403,60 @@ fn run_example(
     (problems, stopped)
 }
 
-/// 例子里的请求和回复，没有写的几项补上平常的值。
+/// 例子里当作用户选了的邮箱。
+pub(crate) const EXAMPLE_MAILBOX: &str = "me@example.com/INBOX";
+
+/// 例子里的消息、请求和回复，没有写的几项补上平常的值。
 fn filled(p: &Package) -> Package {
     let mut p = p.clone();
+    let mailboxes = p.manifest.settings.iter();
+    let mailboxes = mailboxes.filter(|(_, s)| s.kind == SettingKind::Mailbox);
+    let mailboxes: Vec<_> = mailboxes.map(|(k, _)| k.clone()).collect();
     for e in &mut p.examples {
+        for k in &mailboxes {
+            (e.settings.entry(k.clone())).or_insert_with(|| EXAMPLE_MAILBOX.into());
+        }
+        if let Some(m) = e.message.as_mut().filter(|m| m["type"] == MAIL_RECEIVED) {
+            let mailbox = mailboxes.first().map(|k| &e.settings[k]);
+            let all = json!({"mailbox": mailbox, "mails": [], "remaining": 0, "hidden": 0});
+            put(&mut m["payload"], all);
+            fill_mails(&mut m["payload"]["mails"]);
+        }
         let steps = e.steps.iter_mut().flat_map(|s| &mut s.requests);
         e.requests.iter_mut().chain(steps).for_each(fill);
     }
     p
 }
 
-fn fill(r: &mut ExampleRequest) {
-    fn put(v: &mut Value, all: Value) {
-        let (Some(o), Value::Object(all)) = (v.as_object_mut(), all) else {
-            return;
-        };
-        for (k, x) in all {
-            o.entry(k).or_insert(x);
-        }
+fn put(v: &mut Value, all: Value) {
+    let (Some(o), Value::Object(all)) = (v.as_object_mut(), all) else {
+        return;
+    };
+    for (k, x) in all {
+        o.entry(k).or_insert(x);
     }
+}
+
+fn fill_mails(all: &mut Value) {
+    for m in all.as_array_mut().into_iter().flatten() {
+        put(m, json!({"id": "1-1", "size": 5000}));
+        fill_mail(m);
+    }
+}
+
+/// 列出来的和读到的都有的几项。
+fn fill_mail(m: &mut Value) {
+    put(
+        m,
+        json!({"from": {}, "subject": "（没有主题）", "received_ms": 0, "unread": true}),
+    );
+    put(
+        &mut m["from"],
+        json!({"name": "", "address": "someone@example.com"}),
+    );
+}
+
+fn fill(r: &mut ExampleRequest) {
     if r.capability == "llm.ask" {
         put(&mut r.args, json!({"instructions": "（没有写）"}));
     }
@@ -446,6 +484,26 @@ fn fill(r: &mut ExampleRequest) {
             }
         }
         "fs.move" => put(v, json!({"to": args["to"], "created_dirs": []})),
+        "fs.copy" => put(
+            v,
+            json!({"to": args["to"], "size": 1000, "modified_ms": 0, "created_dirs": []}),
+        ),
+        "fs.trash" => put(v, json!({"size": 1000})),
+        "fs.checksum" => put(
+            v,
+            json!({"sha256": "0".repeat(64), "size": 1000, "modified_ms": 0}),
+        ),
+        "sys.info" => {
+            let folders = args["folders"].as_array().map_or(0, Vec::len);
+            put(v, json!({"folders": vec![Value::Null; folders]}));
+            let disks = ["system", "home"].map(|k| v.get(k).cloned());
+            for (k, d) in ["system", "home"].iter().zip(disks) {
+                if let Some(mut d) = d.filter(Value::is_object) {
+                    put(&mut d, json!({"id": 0, "total": 1000, "free": 500}));
+                    v[*k] = d;
+                }
+            }
+        }
         "fs.create" | "fs.append" | "fs.replace" => {
             put(
                 v,
@@ -463,6 +521,27 @@ fn fill(r: &mut ExampleRequest) {
         ),
         "notify" => put(v, json!({"delivered": true})),
         "port.open" => put(v, json!({"address": "127.0.0.1:18080"})),
+        MAIL_LIST => {
+            put(v, json!({"mails": [], "next": null, "hidden": 0}));
+            fill_mails(&mut v["mails"]);
+        }
+        MAIL_READ => {
+            put(
+                v,
+                json!({"id": args["id"], "to": [], "cc": [], "text": "", "truncated": false,
+                    "attachments": [], "more_attachments": false}),
+            );
+            fill_mail(v);
+            for (i, a) in (v["attachments"].as_array_mut().into_iter().flatten()).enumerate() {
+                let all = json!({"number": i + 2, "type": "application/octet-stream",
+                    "size": 1000, "inline": false});
+                put(a, all);
+            }
+        }
+        MAIL_ATTACHMENT => put(
+            v,
+            json!({"data": "AAEC", "size": 3, "name": "a.pdf", "type": "application/pdf"}),
+        ),
         _ => {}
     }
 }
@@ -587,11 +666,34 @@ mod tests {
             ("fs.read_raw", json!({"path": "~/a.pdf"}), json!({})),
             ("fs.read_image", json!({"path": "~/a.jpg"}), json!({})),
             ("fs.move", json!({"from": "~/a", "to": "~/b"}), json!({})),
+            ("fs.copy", json!({"from": "~/a", "to": "~/b"}), json!({})),
+            ("fs.trash", json!({"path": "~/a"}), json!({})),
+            ("fs.checksum", json!({"path": "~/a"}), json!({})),
+            (
+                "sys.info",
+                json!({"folders": ["~/a"]}),
+                json!({"system": {}}),
+            ),
             ("fs.create", file.clone(), json!({})),
             ("fs.append", file.clone(), json!({})),
             ("fs.replace", file, json!({})),
             ("notify", json!({"title": "甲", "body": "乙"}), json!({})),
             ("state.set", json!({"key": "a", "value": 1}), json!({})),
+            (
+                MAIL_LIST,
+                json!({"mailbox": EXAMPLE_MAILBOX}),
+                json!({"mails": [{"subject": "甲"}, {"from": {"name": "乙"}}]}),
+            ),
+            (
+                MAIL_READ,
+                json!({"mailbox": EXAMPLE_MAILBOX, "id": "1-1"}),
+                json!({"text": "甲", "attachments": [{"name": "a.pdf"}]}),
+            ),
+            (
+                MAIL_ATTACHMENT,
+                json!({"mailbox": EXAMPLE_MAILBOX, "id": "1-1", "number": 2}),
+                json!({}),
+            ),
         ] {
             let r = request(name, args, Some(json!({"ok": ok})));
             let Reply::Ok(v) = &r.reply else { panic!() };

@@ -8,7 +8,7 @@ import { time } from "/words.js";
 
 /** 字节数。 */
 export const size = (n) => n < 1024 ? `${n} 字节`
-  : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`;
+  : n < 1 << 20 ? `${(n / 1024).toFixed(1)} KB` : n < 1 << 30 ? `${(n / (1 << 20)).toFixed(1)} MB` : `${(n / 2 ** 30).toFixed(1)} GB`;
 
 export const ERASED = "内容已由你删除";
 

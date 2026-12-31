@@ -29,10 +29,11 @@ use crate::{
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     filling::can_fill,
+    handed::Handed,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
     optional::{self, Closed, Group, NOT_GIVEN, Why},
-    progress::Chat,
+    progress::{Chat, FileWork},
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
@@ -102,8 +103,8 @@ pub struct Run {
     pub session: Option<Arc<Session>>,
     /// 是一次界面操作
     pub action: bool,
-    /// 用户在对话里点了停止：之后只能读写自己的数据、看时间
-    pub halted: Arc<AtomicBool>,
+    /// 对文件做了多少。里面的 `halted` 是用户点了停止（对话、复制）：之后只能读写自己的数据、看时间
+    pub files: Arc<FileWork>,
     /// 停止时模型一个字都没有写：应用没有什么可接着做的
     pub unanswered: AtomicBool,
 }
@@ -112,6 +113,8 @@ pub struct Run {
 #[derive(Clone)]
 pub struct Asker {
     pub by: AskedBy,
+    /// 它交出来的参数；执行计划时没有
+    pub args: Arc<Value>,
     /// 它那次运行开始时的 `Core::stops`
     pub stops: u64,
 }
@@ -196,7 +199,7 @@ struct Step<'a> {
     reason: Option<&'a str>,
     session: Option<&'a Session>,
     action: bool,
-    halted: Option<&'a AtomicBool>,
+    files: &'a Arc<FileWork>,
     chat: Option<&'a Chat>,
     /// 不要求应用已启用
     any_state: bool,
@@ -335,7 +338,7 @@ impl Core {
                 let what = args["use"].as_str().unwrap_or_default();
                 let m = self.model_for_app(run.app.id(), what).ok().flatten();
                 let title = m.map_or(String::new(), |m| m.config.title);
-                let halted = run.halted.clone();
+                let halted = run.files.halted.clone();
                 Some((self.progress).chatting(run.app.id(), request_id, title, halted))
             }
             _ => None,
@@ -354,7 +357,7 @@ impl Core {
             reason: reason.as_deref(),
             session: run.session.as_deref(),
             action: run.action,
-            halted: Some(&run.halted),
+            files: &run.files,
             chat: chat.as_ref().map(|c| &*c.chat),
             any_state: run.preview.is_some(),
             stops: run.stops,
@@ -404,7 +407,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends, step.askers))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);
@@ -482,17 +485,31 @@ impl Core {
             Handler::Builtin(_, actor) => {
                 let start = Instant::now();
                 let r = self.execute(step, *actor, &preview, collector);
-                if step.capability == "llm.ask" {
-                    let ms = start.elapsed();
-                    run.idle(ms);
+                let ms = start.elapsed();
+                if step.capability == capability::LLM {
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
                 }
-                if let (Ok(_), Some(read), Some(Resource::Path(at) | Resource::Picked(at))) =
-                    (&r, step.read.get(), preview.resources.first())
+                // 复制多久由文件大小和磁盘决定，另有总量的上限，用户能停
+                if [&[capability::LLM], capability::LONG]
+                    .concat()
+                    .contains(&step.capability)
+                {
+                    run.idle(ms);
+                }
+                if let (
+                    Ok(got),
+                    Some(read),
+                    Some(Resource::Path(at) | Resource::Picked(at) | Resource::Mailbox(at)),
+                ) = (&r, step.read.get(), preview.resources.first())
                 {
                     let known = match (step.capability, &read.shrunk) {
                         (capability::RAW_CONTENT, _) => Some((read.sha256.clone(), at.clone())),
+                        (capability::MAIL_ATTACHMENT, _) => {
+                            let name = got["name"].as_str().unwrap_or_default();
+                            let what = format!("邮件附件“{name}”");
+                            Some((read.sha256.clone(), what))
+                        }
                         (_, Some(sum)) => {
                             let page = step.args["page"].as_u64();
                             let page = page.map_or(String::new(), |n| format!(" 第 {n} 页"));
@@ -594,6 +611,8 @@ impl Core {
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            run_id: step.run_id,
+            files: step.files,
             in_run: step.asked.map(|a| &a.sends),
             sending: step.sending.get(),
             read: &step.read,
@@ -627,6 +646,7 @@ impl Core {
                 .unwrap_or_default(),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
+            handed: handed_to(step),
             raw_files: (step.raw_files)
                 .filter(|_| {
                     step.capability == capability::LLM
@@ -1007,7 +1027,7 @@ impl Core {
         let harmless = capability::find(step.capability).is_some_and(|c| {
             c.scope == ScopeKind::OwnData || matches!(c.name, "time.now" | "random.bytes")
         });
-        if !harmless && step.halted.is_some_and(|h| h.load(Ordering::Relaxed)) {
+        if !harmless && step.files.halted.load(Ordering::Relaxed) {
             return Some(HALTED.into());
         }
         if let Some(why) = self.asker_stopped(step.askers) {
@@ -1082,7 +1102,9 @@ impl Core {
         };
         // 问模型要排队、重试，可能等很久：其间收紧了就不再发。往网站提交的收不回，发之前也再看一次
         let cancelled = || {
-            let slow = ["llm.ask", capability::SEND].contains(&step.capability);
+            let slow = [&[capability::LLM, capability::SEND], capability::LONG]
+                .concat()
+                .contains(&step.capability);
             self.stopped(step)
                 .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
         };
@@ -1188,6 +1210,7 @@ impl Core {
         item: &PlanItem,
         stops: u64,
         askers: &[Asker],
+        files: &Arc<FileWork>,
     ) -> RequestResult {
         let mut body = json!({
             "app_id": item.app_id,
@@ -1217,7 +1240,7 @@ impl Core {
             reason: item.reason.as_deref(),
             session: None,
             action: false,
-            halted: None,
+            files,
             chat: None,
             any_state: true,
             stops,
@@ -1280,6 +1303,17 @@ impl Core {
         }
         self.execute(&step, actor, &now, None)
     }
+}
+
+/// 应别的应用的请求往网站提交：直接请求它的那个应用交出来的。执行计划时没有。
+fn handed_to(step: &Step) -> Option<Handed> {
+    let last = (step.askers.last()).filter(|_| step.capability == capability::SEND)?;
+    let agreed = step.app.contracts.get(&last.by.capability)?;
+    (!last.args.is_null()).then(|| Handed {
+        from: last.by.app_id.clone(),
+        agreed: agreed.clone(),
+        args: last.args.clone(),
+    })
 }
 
 /// 格式对的 `net.send` 的参数。

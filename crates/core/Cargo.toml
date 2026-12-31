@@ -35,14 +35,16 @@ oxc_transformer = "0.164.0"
 # 只开要认的几种格式；解码只在沙箱的子进程里（picture/），不能开多线程
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2.192"
+# 看懂邮件（mail/child.rs），只在沙箱的子进程里
+mail-parser = { version = "1.1.2", features = ["full_encoding"] }
 # 编二维码（qr.rs）；没有别的依赖
 qrcodegen = "1.8.0"
 # 从照片里认配对码
 rqrr = { version = "0.11.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process", "system"] }
-# 设备互联的安全层（link/secure.rs）。ureq 已经带着它，加密后端也一样
-rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+# 设备互联的安全层（link/secure.rs），和邮箱的加密连接（mail/conn.rs，有的只会 TLS 1.2）。ureq 已经带着它，加密后端也一样
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 schemars = { version = "1.2.3", features = ["preserve_order"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
@@ -60,6 +62,7 @@ tsrs_tsoptions = "=7.1.0"
 tsrs_vfs = "=7.1.0"
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 url = "2.5.9"
+webpki-roots = "1.0.12"
 # 只带运行的部分；编译器在下面，只在构建时用。两处要用同一个版本
 wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime", "std"] }
 
@@ -67,6 +70,11 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
 [target.'cfg(target_os = "macos")'.dependencies]
+# 废纸篓（builtin/trash.rs）
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSError", "NSFileManager", "NSString", "NSURL",
+] }
 security-framework = { version = "3", default-features = false }
 
 [build-dependencies]

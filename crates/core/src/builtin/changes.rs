@@ -263,7 +263,7 @@ const GIT_DATA: &[&str] = &[
 ];
 
 /// 我们写文件时用的临时名字；崩溃后靠它找到做到一半的，所以别人不能用。
-const TEMP: &str = ".wishledger-tmp-";
+pub(super) const TEMP: &str = ".wishledger-tmp-";
 
 /// 不能写的位置：以后可能在沙箱外执行代码。`rel` 相对于工作目录。
 /// `git_data`：允许改已有仓库的 `.git` 里的数据（命令可以，写文件的能力不行）。
@@ -1396,7 +1396,7 @@ pub fn can_change(s: &rustix::fs::Stat, swap: bool) -> RequestResult<()> {
     Ok(())
 }
 
-fn attributes(f: &File) -> Result<Vec<Vec<u8>>, Errno> {
+pub(super) fn attributes(f: &File) -> Result<Vec<Vec<u8>>, Errno> {
     let mut buf = vec![0u8; 64 << 10];
     let n = match rustix::fs::flistxattr(f, &mut buf[..]) {
         Err(Errno::NOTSUP) => 0,

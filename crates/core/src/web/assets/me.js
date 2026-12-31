@@ -1,4 +1,4 @@
-// “我的”：待批准、规则、模型、花费、密钥、外观、记录、帮助、关于的入口，和其中的帮助一页。
+// “我的”：待批准、规则、模型、花费、密钥、邮箱、外观、记录、帮助、关于的入口，和其中的帮助一页。
 
 import { onPhone, run } from "/api.js";
 import { fresh } from "/about.js";
@@ -13,13 +13,14 @@ import { total } from "/words.js";
 
 export async function show(root, { shared }) {
   async function draw() {
-    const [models, secrets, rules, storage, place, about, usage] = await Promise.all([...["models", "secrets", "rules", "storage", "data_place", "about"].map((c) => run(c)), run("model_usage", { days: 1 })]);
+    const [models, secrets, mail, rules, storage, place, about, usage] = await Promise.all([...["models", "secrets", "mail_accounts", "rules", "storage", "data_place", "about"].map((c) => run(c)), run("model_usage", { days: 1 })]);
     const devices = may("devices") ? await run("devices") : undefined;
     const n = shared.approvals.length;
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
     const { calls, costs } = usage.total;
     const lost = secrets.filter((s) => s.missing).length;
+    const shut = mail.accounts.filter((a) => a.problem).length;
     const ill = models.services.filter((s) => s.problem).length;
     const row = (sign, title, href, value, kind) => h("li", {}, h("a", { class: "row", href },
       h("span", { class: "sign" }, icon(sign)), h("span", { class: "row-main" }, title),
@@ -33,7 +34,8 @@ export async function show(root, { shared }) {
       group(
         row("model", "模型", "#/resources", ill > 0 ? "有服务用不了" : main ? u(models.configs.find((c) => c.id === main)?.title ?? "") : "还没有添加", ill > 0 || !main ? "warn" : ""),
         row("cost", "花费（24 小时内）", "#/resources/costs", calls === 0 ? "没有用过" : costs.length > 0 ? total(costs) : `问了 ${calls} 次，不知道花费`),
-        row("key", "密钥", "#/resources/secrets", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn")),
+        row("key", "密钥", "#/resources/secrets", lost > 0 ? `${lost} 个用不了` : `${secrets.length} 个`, lost > 0 && "warn"),
+        row("mail", "邮箱", "#/mail", shut > 0 ? `${shut} 个收不了` : mail.accounts.length > 0 ? `${mail.accounts.length} 个` : "没有加过", shut > 0 && "warn")),
       group(
         row("look", "外观", "#/look", words.mode.find(([v]) => v === look().mode)[1]),
         row("history", "记录", "#/settings", storage.days ? `内容留 ${storage.days} 天` : "内容一直留着"),

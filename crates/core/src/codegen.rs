@@ -121,6 +121,7 @@ fn scope_text(s: ScopeKind) -> &'static str {
         ScopeKind::Domains => "域名",
         ScopeKind::Events => "事件类型",
         ScopeKind::Ports => "哪台设备的哪个端口，由用户在设置里选；或都可以",
+        ScopeKind::Mailboxes => "邮箱里的文件夹",
         ScopeKind::Workdir => "工作目录；只有 agent 能请求",
     }
 }
@@ -541,10 +542,12 @@ mod tests {
                 std::fs::write(&path, &want).unwrap();
             }
             let have = std::fs::read_to_string(&path).unwrap_or_default();
+            let same = have.lines().zip(want.lines()).take_while(|(a, b)| a == b);
             assert!(
                 have == want,
-                "{} 过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core generated",
-                path.display()
+                "{} 从第 {} 行起过期了，运行 UPDATE_GENERATED=1 cargo test -p wishledger-core generated",
+                path.display(),
+                same.count() + 1
             );
         }
     }

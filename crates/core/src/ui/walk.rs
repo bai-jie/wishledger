@@ -27,7 +27,7 @@ use crate::{
     capability::{
         self, PORT, PORT_LIST, PortDevice, PortListReply, PortOpenReply, PortOpened, to_value,
     },
-    examples::{Tried, not_sent, unexpected, wrong_answer},
+    examples::{EXAMPLE_MAILBOX, Tried, not_sent, unexpected, wrong_answer},
     helper::Helper,
     manifest::{
         Example, ExampleRequest, ExampleStep, Package, PermissionSpec, ScopeItem, SettingKind,
@@ -567,19 +567,18 @@ impl Walker<'_> {
 
     fn context(&self, e: Option<&Example>) -> Context {
         let mut settings = self.package.manifest.default_settings();
-        // 用户打开界面时，必填的文件夹总是选过了；例子没有写的，先当作选了一个
+        // 用户打开界面时，必填的文件夹、邮箱总是选过了；例子没有写的，先当作选了一个
         for (k, x) in &self.package.manifest.settings {
-            if x.required && x.kind == SettingKind::Folder {
-                settings
-                    .entry(k.clone())
-                    .or_insert_with(|| "~/选的文件夹".into());
-            }
-            if x.required && x.kind == SettingKind::Port {
-                let first =
-                    e.and_then(|e| e.ports.iter().find_map(|d| d["ports"][0]["port"].as_str()));
-                settings
-                    .entry(k.clone())
-                    .or_insert_with(|| first.unwrap_or("选的端口").into());
+            let chosen = match x.kind {
+                SettingKind::Folder => "~/选的文件夹",
+                SettingKind::Mailbox => EXAMPLE_MAILBOX,
+                SettingKind::Port => e
+                    .and_then(|e| e.ports.iter().find_map(|d| d["ports"][0]["port"].as_str()))
+                    .unwrap_or("选的端口"),
+                _ => continue,
+            };
+            if x.required {
+                settings.entry(k.clone()).or_insert_with(|| chosen.into());
             }
         }
         settings.extend(e.map(|e| e.settings.clone()).unwrap_or_default());

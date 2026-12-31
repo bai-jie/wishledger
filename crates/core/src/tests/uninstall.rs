@@ -62,7 +62,7 @@ fn detail(e: &Env, run: i64) -> RunDetail {
 }
 
 /// 除账本、许愿和记着卸载过的 `removed` 以外，哪些表里还有它的名字。
-fn mentions(e: &Env, app: &str) -> Vec<String> {
+pub fn mentions(e: &Env, app: &str) -> Vec<String> {
     let store = &e.sys().core().store;
     let mut out = vec![];
     let tables = "SELECT name FROM sqlite_master WHERE type = 'table'
@@ -468,7 +468,7 @@ fn plans_of_other_apps_do_not_bring_cleared_data_back() {
     let bb = core.load_enabled("bb").unwrap();
     let item = plan.items.iter().find(|i| i.app_id == "bb").unwrap();
     let runs = (plan.run_id, plan.run_id);
-    let r = core.execute_item(runs, &bb, item, core.stops("bb"), &[]);
+    let r = core.execute_item(runs, &bb, item, core.stops("bb"), &[], &Arc::default());
     assert_eq!(r.unwrap_err().code, ErrorCode::Changed);
     let r = e.sys().execute(Command::ConfirmPlan { plan: plan.id });
     assert_eq!(data(&e, "bb"), AppData::default());

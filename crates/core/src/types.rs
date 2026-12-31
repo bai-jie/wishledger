@@ -98,6 +98,8 @@ pub enum Resource {
     Secret(String),
     /// 用户刚在应用界面里选的文件：只有文件名，不知道在哪里；没有选、已经用不了的是空文字
     Picked(String),
+    /// 一个邮箱里的一个文件夹，写法见 `mail::Place`
+    Mailbox(String),
 }
 
 /// 预演结果：如果执行，会发生什么。

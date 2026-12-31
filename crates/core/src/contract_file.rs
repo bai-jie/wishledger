@@ -371,6 +371,10 @@ const FILES: &[(&str, &str)] = &[
         include_str!("../catalog/contracts/docx.text@1.json"),
     ),
     (
+        "contracts/message.send@1.json",
+        include_str!("../catalog/contracts/message.send@1.json"),
+    ),
+    (
         "contracts/pdf.text@1.json",
         include_str!("../catalog/contracts/pdf.text@1.json"),
     ),

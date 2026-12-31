@@ -52,6 +52,42 @@ declare namespace fs {
     /** 新建的目录 */
     created_dirs: string[];
   }>;
+  /** 把文件复制到另一个文件夹，可以在另一个磁盘（U 盘、网络盘）上；原来的不动，不覆盖已有文件，自动新建目标目录。权限：目录。 */
+  function copy(args: {
+    /** 原来的文件（只能是普通文件），不会动它 */
+    from: string;
+    /** 复制到哪里（含文件名），可以在另一个磁盘上；已存在时失败，不覆盖。扩展名要和原来的一样 */
+    to: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际目标路径 */
+    to: string;
+    /** 大小（字节） */
+    size: number;
+    /** 原来的文件的修改时间（毫秒时间戳），副本的也一样 */
+    modified_ms: number;
+    /** 新建的目录 */
+    created_dirs: string[];
+  }>;
+  /** 把文件移到系统的回收站，不真的删除；清空回收站以前都能还原。权限：目录。 */
+  function trash(args: {
+    /** 要移走的文件（只能是普通文件），绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** 大小（字节）。用户清空回收站以后才会真的腾出来 */
+    size: number;
+  }>;
+  /** 算文件的校验和（SHA-256），用来认出内容一样的文件；内容不交给应用。权限：目录。 */
+  function checksum(args: {
+    /** 文件（只能是普通文件，多大都行），绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** SHA-256，64 个小写的十六进制字符；相同就是内容完全一样 */
+    sha256: string;
+    /** 大小（字节） */
+    size: number;
+    /** 算的时候的修改时间（毫秒时间戳）；和以后列出来的不同，就是又变了，要重新算 */
+    modified_ms: number;
+  }>;
   /** 读取文本文件，最大 1 MB。权限：目录。 */
   function read(args: {
     /** 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有 */
@@ -137,6 +173,69 @@ declare namespace fs {
     path: string;
     /** 是否新建 */
     created: boolean;
+  }>;
+}
+
+declare namespace sys {
+  /** 看磁盘还剩多少、内存、负载、开机多久、电量；看不到主机名、网络地址和别的程序。权限：开 / 关。 */
+  function info(args: {
+    /** 还要看哪些文件夹所在的磁盘；只能写用户在这个应用的设置里选的文件夹 */
+    folders?: string[] | null;
+  }, options?: RequestOptions): Promise<{
+    /** 系统盘；手机上没有这一项 */
+    system?: {
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null;
+    /** 个人文件夹所在的磁盘。常常就是系统盘，看 `id` */
+    home?: {
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null;
+    /** 和 `folders` 一一对应；文件夹不在（磁盘没有接上）的是 null */
+    folders: ({
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null)[];
+    /** 内存；取不到时没有 */
+    memory?: {
+      /** 一共多少字节 */
+      total: number;
+      /** 还能给程序用多少字节，含随时能收回的缓存 */
+      available: number;
+    } | null;
+    /** 负载：平均有几件事在等 CPU，比 `cpus` 大就是忙不过来；取不到时没有 */
+    load?: {
+      /** 最近 1 分钟的平均 */
+      one: number;
+      /** 最近 5 分钟的平均 */
+      five: number;
+      /** 最近 15 分钟的平均 */
+      fifteen: number;
+    } | null;
+    /** CPU 有几个核 */
+    cpus?: number | null;
+    /** 开机多久了（秒）；取不到时没有 */
+    uptime_s?: number | null;
+    /** 电池；没有电池、取不到时没有 */
+    battery?: {
+      /** 电量，0 到 100 */
+      percent: number;
+      /** 接着电源：正在充，或已经充好 */
+      charging: boolean;
+    } | null;
   }>;
 }
 
@@ -302,6 +401,8 @@ declare namespace net {
     headers?: Record<string, string> | null;
     /** 这件事的固定编号，如 "2026-12-29 的待办"：同一个网址、同一个编号只提交一次，以后的运行也算，内容改了也不再提交。会给服务带上 Idempotency-Key */
     once?: string | null;
+    /** 有的服务没有收下也回 200，只在正文里说：写收下时正文（JSON）最外层这几项是什么，如 `{ code: 0 }`。不一样的算没有提交成，同一个 `once` 以后还能再来；要不要报错仍由应用看 `body` 决定 */
+    accepted_if?: {} | null;
   }, options?: RequestOptions): Promise<{
     /** 状态码（非 2xx 也算成功的回复，由应用判断） */
     status: number;
@@ -315,6 +416,129 @@ declare namespace net {
     body: string;
     /** 回复的正文没有收全：提交成功没有看 `status` */
     incomplete?: boolean;
+  }>;
+}
+
+declare namespace mail {
+  /** 列出邮箱里的邮件：发件人、主题、时间，看不到正文。权限：邮箱里的文件夹。 */
+  function list(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** 只列比这一封新的：写它的 `id` */
+    after?: string | null;
+    /** 接着往前列：写上次回复里的 `next` */
+    before?: string | null;
+    /** 只列这个时刻起收到的（毫秒时间戳） */
+    since_ms?: number | null;
+    /** 只列这个时刻以前收到的（毫秒时间戳） */
+    until_ms?: number | null;
+    /** 只列没读过的 */
+    unread?: boolean;
+    /** 只列发件人的名字或地址里有这些字的，不分大小写 */
+    from?: string | null;
+    /** 只列主题里有这些字的，不分大小写 */
+    subject?: string | null;
+    /** 最多列几封，默认 50 */
+    limit?: number | null;
+  }, options?: RequestOptions): Promise<{
+    /** 新的在前 */
+    mails: {
+      /** 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`） */
+      id: string;
+      /** 发件人 */
+      from: {
+        /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+        name: string;
+        /** 地址；没有写就是空的 */
+        address: string;
+      };
+      /** 主题 */
+      subject: string;
+      /** 收到的时间（毫秒时间戳） */
+      received_ms: number;
+      /** 有没有读过。应用读信不会改它 */
+      unread: boolean;
+      /** 整封多大（字节），含附件 */
+      size: number;
+    }[];
+    /** 前面可能还有：接着列时写进 `before`，这一次可能一封都没有；列完了为 null */
+    next?: string | null;
+    /** 这一次看到的里面，像验证码、重置密码、登录提醒而没有列出来的有几封，不管 `from`、`subject`；分几次列的要加起来 */
+    hidden: number;
+  }>;
+  /** 读一封邮件的正文，和它有哪些附件；不会改成已读。权限：邮箱里的文件夹。 */
+  function read(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** `mail.list` 或 `mail.received` 给的编号 */
+    id: string;
+  }, options?: RequestOptions): Promise<{
+    /** 编号 */
+    id: string;
+    /** 发件人 */
+    from: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    };
+    /** 收件人，最多 50 个 */
+    to: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    }[];
+    /** 抄送，最多 50 个 */
+    cc: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    }[];
+    /** 主题 */
+    subject: string;
+    /** 收到的时间（毫秒时间戳） */
+    received_ms: number;
+    /** 有没有读过 */
+    unread: boolean;
+    /** 正文转成的文字，网页格式的只取文字（账本里只记校验和） */
+    text: string;
+    /** 正文太长，只有前 200 KB */
+    truncated: boolean;
+    /** 附件的名称、类型、大小；内容用 `mail.attachment` 取 */
+    attachments: {
+      /** 第几个，取它时用；不一定从 1 开始，也不一定连着 */
+      number: number;
+      /** 文件名，可能是空的 */
+      name: string;
+      /** 类型，如 `application/pdf`；是发信的人写的，不一定对 */
+      type: string;
+      /** 大小（字节），大的信里是估的 */
+      size: number;
+      /** 插在正文里的，如签名里的小图 */
+      inline: boolean;
+    }[];
+    /** 附件没有列全 */
+    more_attachments: boolean;
+  }>;
+  /** 取一封邮件里的一个附件，最大 3 MB。权限：邮箱里的文件夹。 */
+  function attachment(args: {
+    /** 哪个邮箱的哪个文件夹：直接写“邮箱”类型设置的值 */
+    mailbox: string;
+    /** 哪封邮件 */
+    id: string;
+    /** 第几个附件：`mail.read` 给的 `number` */
+    number: number;
+  }, options?: RequestOptions): Promise<{
+    /** 原样的内容，用标准的 base64 写（账本里只记校验和） */
+    data: string;
+    /** 大小（字节） */
+    size: number;
+    /** 文件名 */
+    name: string;
+    /** 类型 */
+    type: string;
   }>;
 }
 
@@ -447,6 +671,36 @@ type FsAddedPayload = {
   }[];
   /** 还有几个没列出来，会在下一批里 */
   remaining: number;
+};
+
+/** 事件 mail.received 的内容 */
+type MailReceivedPayload = {
+  /** 哪个邮箱的哪个文件夹，和设置里的一样 */
+  mailbox: string;
+  /** 新来的，先到的在前，一次最多 50 封。看过后可能又被移走 */
+  mails: {
+    /** 编号，读它时用。邮箱偶尔会重新编号，那以后旧的编号就用不了（`not_found`） */
+    id: string;
+    /** 发件人 */
+    from: {
+      /** 名字，可能是空的。是发信的人自己写的，谁都能写成“某某银行” */
+      name: string;
+      /** 地址；没有写就是空的 */
+      address: string;
+    };
+    /** 主题 */
+    subject: string;
+    /** 收到的时间（毫秒时间戳） */
+    received_ms: number;
+    /** 有没有读过。应用读信不会改它 */
+    unread: boolean;
+    /** 整封多大（字节），含附件 */
+    size: number;
+  }[];
+  /** 还有几封没列出来，会在下一批里 */
+  remaining: number;
+  /** 像验证码、重置密码、登录提醒而没有列出来的有几封 */
+  hidden: number;
 };
 
 /** 交给 actor 的消息：事件，或其他应用的请求（返回值就是回复）。 */

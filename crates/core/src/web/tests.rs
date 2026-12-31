@@ -161,6 +161,7 @@ fn pages_carry_security_headers_and_no_secrets() {
         "/asking.js",
         "/auto.js",
         "/rules.js",
+        "/mail.js",
         "/settings.js",
         "/about.js",
         "/download.js",
@@ -486,7 +487,7 @@ fn samples_are_valid() {
         .collect();
     want.sort_unstable();
     assert_eq!(ids, want);
-    assert_eq!(ids.len(), 17);
+    assert_eq!(ids.len(), 22);
 
     let last = &all.last().unwrap()["shelf"];
     for s in all {

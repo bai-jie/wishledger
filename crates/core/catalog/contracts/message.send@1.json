@@ -1,0 +1,80 @@
+{
+  "id": "message.send@1",
+  "title": "发一条消息",
+  "notes": [
+    "发到哪里由用户在做这件事的应用里填好，如一个 Discord 频道、一个飞书群；请求方不能指定",
+    "只有纯文字，原样发出去，不截断。加粗、表格这类格式不一定显示得出来；写了 @ 也只是文字，不会提醒谁",
+    "太长的整条都不发，报错里写明最多多少字：每种服务不一样",
+    "同一件事用同一个 once，只会发出去一次。做这件事的应用要把它原样交给 net.send 的 once，一个字都不改、不加",
+    "发出去收不回，默认每次都先问用户。没有发出去，或不知道有没有发出去，都要报错，不能算发了"
+  ],
+  "request": {
+    "type": "object",
+    "required": [
+      "text"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "minLength": 1,
+        "title": "标题",
+        "description": "可以不写。服务没有标题的，单独一行放在内容前面"
+      },
+      "text": {
+        "type": "string",
+        "minLength": 1,
+        "title": "内容",
+        "description": "要发的文字，可以有换行和网址"
+      },
+      "once": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 200,
+        "title": "防重复编号",
+        "description": "可以不写。这件事固定的编号，如保存的那条数据的键：发出去过的不会再发"
+      }
+    }
+  },
+  "reply": {
+    "type": "object",
+    "required": [
+      "result"
+    ],
+    "additionalProperties": false,
+    "properties": {
+      "result": {
+        "type": "string",
+        "enum": [
+          "sent",
+          "already_sent",
+          "preview"
+        ],
+        "title": "结果",
+        "description": "sent：发出去了；already_sent：同一个编号以前发过，这次没有再发；preview：在预演，没有发"
+      }
+    }
+  },
+  "examples": [
+    {
+      "name": "只有内容",
+      "request": {
+        "text": "今天 23 度，下午有雨\n出门带伞"
+      },
+      "reply": {
+        "result": "sent"
+      }
+    },
+    {
+      "name": "有标题，写了编号",
+      "request": {
+        "title": "有新视频",
+        "text": "一起学做面包\nhttps://www.example.com/watch?v=1",
+        "once": "video/1"
+      },
+      "reply": {
+        "result": "sent"
+      }
+    }
+  ]
+}

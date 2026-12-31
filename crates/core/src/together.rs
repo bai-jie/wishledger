@@ -15,6 +15,7 @@ use crate::{
     review::PermissionReview,
     runs::RunKind,
     system::{add_version, agreed_body, missing, record_enabled},
+    watching::Watched,
 };
 
 fn not_ready(m: impl Into<String>) -> CommandError {
@@ -79,7 +80,7 @@ impl Core {
         // 和安装、卸载、选用错开；前面做了一会儿，期间可能又变了
         let _one = self.installing.lock().unwrap_or_else(|e| e.into_inner());
         let (review, _) = looked()?;
-        let places = self.watched_places(&loaded);
+        let places = self.watched(&loaded);
         let runs = self.runs(&row);
         let now = self.now();
         let done = self.store.tx(|tx| {
@@ -180,7 +181,7 @@ impl Core {
         }
         update_app(tx, a.id(), |row| match row.active.is_some() {
             true => self.enable_in(tx, row, a),
-            false => self.activate_in(tx, row, a, &[]),
+            false => self.activate_in(tx, row, a, &Watched::default()),
         })?;
         let provides: Vec<_> = (a.provided().iter())
             .map(|c| format!("供别的应用请求 {}", c.title()))

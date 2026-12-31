@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     approver::{ASK_USER, Answer, Asked, BasisKind},
     asking::REFUSED_IT,
-    builtin::fs::BRINGS_IN,
+    builtin::fs::{BRINGS_IN, COPIES_IN},
     capability,
     core::Core,
     ledger::{DbResult, Record, RecordType},
@@ -389,13 +389,42 @@ impl Core {
                 "看看是不是你想让它写的那个；想让它写，就把原来的改名、移走，或按上面说的改好。",
                 None,
             ),
+            ErrorCode::LimitExceeded
+                if o.capability == capability::COPY && error.starts_with("放不下") =>
+            {
+                other(
+                    format!("{error}。"),
+                    "清出一些地方再运行一次，或在设置里换一个磁盘上的文件夹。",
+                    Some(Place::Settings),
+                )
+            }
+            ErrorCode::LimitExceeded if o.capability == capability::COPY => other(
+                format!("{error}。"),
+                "这么大的文件要自己复制；是加起来太多的话，再运行一次。",
+                None,
+            ),
+            ErrorCode::Unsupported if o.capability == capability::COPY => other(
+                format!("那个文件复制不过去：{error}。"),
+                "改个名字，或在设置里换一个磁盘上的文件夹。",
+                Some(Place::Settings),
+            ),
+            ErrorCode::LimitExceeded
+                if [capability::TRASH, capability::CHECKSUM].contains(&&*o.capability) =>
+            {
+                other(format!("{error}。"), "再运行一次，它会接着做剩下的。", None)
+            }
+            ErrorCode::Unsupported if o.capability == capability::TRASH => other(
+                format!("那个文件移不到回收站：{error}。"),
+                "不要它的话自己删掉，或在设置里换一个文件夹。",
+                Some(Place::Settings),
+            ),
             ErrorCode::NotFound if file && self.is_chosen(start, error) => other(
                 "设置里选的文件夹不见了：可能改了名、移走了，或者所在的磁盘没有接上。",
                 "把它放回去，或在设置里重新选。",
                 Some(Place::Settings),
             ),
             ErrorCode::CrossDevice => other(
-                "两个文件夹不在同一个磁盘上，不支持这样移动。",
+                "两个文件夹不在同一个磁盘上，不能这样移动。",
                 "在设置里换成同一个磁盘上的文件夹。",
                 Some(Place::Settings),
             ),
@@ -588,6 +617,9 @@ fn denied(what: &str, o: &Operation, error: &str) -> Failure {
         }
         _ if error.contains(BRINGS_IN) => {
             code("它要把别处的文件移进它能读的文件夹。不许这样做：不然它就能读到你没有选的文件。")
+        }
+        _ if error.contains(COPIES_IN) => {
+            code("它要把别处的文件复制进它能读的文件夹。不许这样做：不然它就能读到你没有选的文件。")
         }
         BasisKind::Permission => code(format!(
             "它要“{what}”，超出了你同意过的权限。可能是代码写错了，也可能是真的需要更多权限。"

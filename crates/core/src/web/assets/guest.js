@@ -9,10 +9,11 @@ const APPROVE = new Set(`
   answer fill_optional rerun dismiss accept_wish_notice
   update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable
   enable_together discard_pending enable disable rollback check_uninstall uninstall
-  set_permission set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
+  set_permission set_through set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
   set_settings folders
   set_secret remove_secret set_model_service remove_model_service set_model_price set_model_config
   remove_model_config set_model_use llm_config set_llm_config list_models try_model
+  set_mail_account remove_mail_account try_mail_account mail_folders set_mail_sensitive
   trial_info trial_progress run_trial use_trial cancel_trials
   export_app share_app records
   clear_app_data remove_app_data check_delete_contents delete_contents delete_upgrade_backup set_content_retention

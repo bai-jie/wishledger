@@ -20,14 +20,14 @@ use serde_json::Value;
 use crate::{
     approver::{Basis, BasisKind},
     builtin::remind::REMIND,
-    capability::{self, FS_ADDED},
+    capability::{self, FS_ADDED, MAIL_LIST, MAIL_RECEIVED},
     command::{CommandError, CommandErrorCode, CommandResult},
     contract_file::is_versioned,
     core::{Core, LoadedApp, find_app, json_column},
     ledger::DbResult,
     limits::LimitsNow,
     manifest::{
-        Config, ItemNow, Manifest, ON, SECRET, Scope, ScopeItem, SettingKind, SettingSpec,
+        Config, ItemNow, Manifest, ON, SECRET, Scope, ScopeItem, SettingKind, SettingSpec, Trigger,
         check_label, is_name,
     },
     switches::PermissionEntry,
@@ -341,9 +341,13 @@ pub(crate) fn check(m: &Manifest) -> Result<(), String> {
             if !seen.insert(p) {
                 return Err(format!("{p} 在 optional 里写了两次，只能属于一组"));
             }
-            let watched = m.triggers.iter().filter(|t| t.event == FS_ADDED);
-            if key == "fs.list" && watched.into_iter().any(|t| t.folder == i.of.item) {
-                return Err(format!("{p} 是 fs.added 要用的，不能写进 optional"));
+            let watched = |t: &Trigger| match &*t.event {
+                FS_ADDED => key == "fs.list" && t.folder == i.of.item,
+                MAIL_RECEIVED => key == MAIL_LIST && t.mailbox == i.of.item,
+                _ => false,
+            };
+            if let Some(t) = m.triggers.iter().find(|t| watched(t)) {
+                return Err(format!("{p} 是 {} 要用的，不能写进 optional", t.event));
             }
         }
     }
@@ -758,7 +762,7 @@ impl Core {
     }
 
     /// 关掉这几个开关：正在用的和待启用的都关，马上生效，不用确认，只会变少。
-    /// 靠它定时、看新文件的也停了；再打开要重新确认。
+    /// 靠它定时、看新文件和新邮件的也停了；再打开要重新确认。
     pub(crate) fn switch_off(&self, app: &str, keys: &[String]) -> CommandResult<()> {
         let row = self.known(app)?;
         let less = |c: &Config| {
@@ -780,7 +784,7 @@ impl Core {
             }
             None => None,
         };
-        let places = loaded.as_ref().map(|l| self.watched_places(l));
+        let places = loaded.as_ref().map(|l| self.watched(l));
         let done = self.update_app(app, |tx, a| {
             let was = a.pending.as_ref().map(|p| &p.config);
             if a.active != row.active || was != row.pending.as_ref().map(|p| &p.config) {

@@ -4,7 +4,7 @@
 import { run } from "/api.js";
 import { action, empty, exact, fill, h, toast, turns, u } from "/dom.js";
 import { icon } from "/icons.js";
-import { told as how } from "/permissions.js";
+import { requestedBy, setThrough, told as how } from "/permissions.js";
 import { describe } from "/rules.js";
 import { status, time } from "/words.js";
 
@@ -36,10 +36,15 @@ function told({ what: w }, app) {
       "收回", () => run("end_whole_run", { request: w.request }), "收回了，这次运行接下来会问你"];
   }
   if (w.kind === "send") {
-    return [[!app && [h("a", { href: `#/app/${encodeURIComponent(w.app)}` }, u(w.name)), " "], "往 ", exact(w.site), " 提交内容",
+    // 批准时为别的应用选的，只管它们请求出来的
+    const others = w.by?.length > 0;
+    return [[app !== w.app && [h("a", { href: `#/app/${encodeURIComponent(w.app)}` }, u(w.name)), " "],
+      others && ["应", requestedBy(w.who), "的请求，"], "往 ", exact(w.site), " 提交内容",
       w.can_send?.length > 0 && h("details", { class: "inner" }, h("summary", {}, "能提交什么"), w.can_send.map((x) => h("p", { class: "hint" }, u(x)))),
       how(w.auto).map((x) => h("p", { class: "hint" }, x, "。"))],
-    "改回每次问我", () => run("set_permission", { app: w.app, of: w.of, choice: "ask" }), "改好了，以后每次问你"];
+    others ? "收回" : "改回每次问我",
+    () => (others ? setThrough(w) : run("set_permission", { app: w.app, of: w.of, choice: "ask" })),
+    others ? "收回了，以后每次问你" : "改好了，以后每次问你"];
   }
   if (w.kind === "port") {
     return [["“", h("a", { href: "#/ports" }, u(w.device.name)), "”能连到 ", exact(w.to), "，就是“", u(w.name), "”", w.connections > 0 && `。现在有 ${w.connections} 条连接`],
@@ -59,7 +64,7 @@ const really = (items) => [...items].sort((a, b) => ["ask", "deny"].includes(a.r
 
 const list = (items, redraw, app) => h("ul", { class: "rows" }, really(items).map((i) => {
   const [title, text, undo, done] = told(i, app);
-  const name = i.what.key ?? i.what.rule?.id ?? i.what.name ?? i.what.request;
+  const name = [i.what.key ?? i.what.rule?.id ?? (i.what.kind === "port" ? i.what.name : i.what.request), ...(i.what.who ?? [])].join("，");
   return h("li", { class: "auto" },
     h("div", {}, h("p", {}, title),
       i.why && h("p", {}, status([u(i.why), i.really === "model" ? "new" : "warn"])),
@@ -99,11 +104,14 @@ function all(a, redraw) {
 
 function one(a, id, redraw) {
   const x = a.apps.find((x) => x.app === id);
-  const sends = a.sends.filter((i) => i.what.app === id);
+  // 它自己提交的，和别的应用应它的请求提交的
+  const at = (w) => (w.by ?? []).findIndex((x) => x.id === id);
+  const sends = a.sends.filter(({ what: w }) => w.app === id || at(w) >= 0);
+  const called = ({ what: w }) => (w.app === id ? w.name : w.who[at(w)]);
   const page = h("a", { href: `#/app/${encodeURIComponent(id)}` }, "它的页面");
   if (!x && sends.length === 0) return [h("h1", {}, "自动同意"), empty("它没有不问你就会做的", h("p", {}, "没有启用，或者都收紧了。去看", page, "。"))];
   return [
-    h("h1", {}, u(x?.name ?? sends[0].what.name)),
+    h("h1", {}, u(x?.name ?? called(sends[0]))),
     h("p", { class: "lead" }, "它做这些不会先问你。改了马上生效，想放回“允许”去", page, "。"),
     h("section", {}, list([...sends, ...(x?.items ?? [])], redraw, id),
       x?.tightened > 0 && h("p", { class: "hint" }, `另有 ${x.tightened} 条你收紧了，不在这里。`)),

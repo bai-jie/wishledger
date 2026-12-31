@@ -31,6 +31,7 @@ use crate::{
     core::Core,
     failure::CLOSED,
     filling::Draft,
+    handed::{HandedOver, handed},
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
@@ -63,6 +64,9 @@ pub struct PendingApproval {
     /// 别的应用实现的能力：照约定逐项列出这一次交出的。有它时 `args` 里的二进制内容换成了一句话
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<AskedField>,
+    /// 应别的应用的请求往网站提交时：那个应用交出来的。要发出去的是 `detail`，以它为准
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handed: Option<HandedOver>,
     /// 细节，如文件改动
     pub detail: String,
     /// 往网站提交 JSON、表单时：`detail` 里的正文逐项列出来
@@ -107,7 +111,8 @@ pub struct PendingApproval {
     pub tap: Option<String>,
 }
 
-/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站。
+/// 批准往网站提交时，除了“只这一次”还能怎样选；都只管这个应用、这条权限、这个网站，
+/// 由别的应用请求出来的，也只管由同样几个应用请求的。
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct SendOffer {
     pub site: String,
@@ -160,7 +165,7 @@ const GAVE: &str = "给它，以后你操作时都有";
 pub(crate) const REFUSED_IT: &str = "不给，以后也不问";
 
 /// 请求的参数写成 JSON，连同要做什么的说明，超过它就不能批准：太长，用户核对不了。
-const MAX_SHOWN: usize = 100_000;
+pub(crate) const MAX_SHOWN: usize = 100_000;
 
 fn command_view(q: &DecideRequest) -> Option<CommandView> {
     let workdir = q.workdir.as_ref().filter(|_| q.capability == "cmd.run")?;
@@ -315,6 +320,7 @@ impl AskedInRun {
             used: (0, None),
             q: DecideRequest {
                 raw_files: Default::default(),
+                handed: None,
                 ..q.clone()
             },
             app: q.app_id.clone(),
@@ -484,6 +490,7 @@ pub(crate) fn digest(p: &PendingApproval, args: &Value) -> String {
         p.contract,
         args,
         p.fields,
+        p.handed,
         p.summary,
         p.detail,
         p.items,
@@ -717,6 +724,7 @@ impl Core {
             contract: None,
             args: Value::Null,
             fields: vec![],
+            handed: None,
             summary: format!("先填好设置，才能用“{}”", g.title),
             detail: String::new(),
             items: None,
@@ -843,6 +851,7 @@ impl Core {
             contract: q.contract.clone(),
             args: (shown.as_ref()).map_or_else(|| q.args.clone(), |s| s.args.clone()),
             fields: shown.map(|s| s.fields).unwrap_or_default(),
+            handed: handed(q, &touched),
             summary: q.preview.summary.clone(),
             detail: q.preview.detail.clone(),
             items: (q.capability == capability::SEND)
@@ -1051,16 +1060,19 @@ impl Core {
         let Some(e) = mine.next() else {
             return Ok(None);
         };
-        let auto = e.auto.unwrap_or(AutoSends {
-            terms: Default::default(),
-            expired: false,
-            alone: false,
-            can_limit: false,
-            used: 0,
-            notice: self.limits().many_sends,
-        });
+        let by = q.by();
+        let own = e.choice;
+        // 别的应用请求它提交的，和它自己要提交的分开选
+        let (choice, auto, notes) = match e.auto {
+            Some(auto) if by.is_empty() => (e.choice, auto, e.opens),
+            _ => {
+                let i = touched.iter().find(|i| i.of == e.of);
+                let (choice, auto) = self.chosen_for(&q.app_id, i.copied(), &e.of, &by)?;
+                (choice, auto, self.opens_for(&by, e.allows))
+            }
+        };
         let n = auto.used;
-        let again = match e.choice {
+        let again = match choice {
             // 别的规则要求问的，不是因为这些
             _ if !need.rules.is_empty() => None,
             Choice::Allow if auto.terms.when.is_some() && !q.tapped => {
@@ -1070,6 +1082,9 @@ impl Core {
                 format!("24 小时内已经自动提交 {n} 次，到了你定的上限，所以又问你"),
             ),
             _ if auto.expired => Some("你允许它自动提交的期限到了，所以又问你".into()),
+            Choice::Ask if !by.is_empty() && own == Choice::Allow => {
+                Some("你允许过的是它自己要提交的，这一次是别的应用请求它提交的，所以问你".into())
+            }
             _ => None,
         };
         Ok(Some(SendOffer {
@@ -1081,7 +1096,7 @@ impl Core {
             always: need.rules.is_empty() && !self.only_once(q)?,
             again,
             auto,
-            notes: e.opens,
+            notes,
             full: e.allows_full,
         }))
     }
@@ -1267,7 +1282,8 @@ impl Core {
                 let mut items = approver.touched(q);
                 items.retain(|i| i.of.permission == capability::SEND);
                 // 先改好再答复：应用接着提交的就不会又来问
-                self.always_send(&q.app_id, &items, site(q).unwrap_or_default(), always)?;
+                let site = site(q).unwrap_or_default();
+                self.always_send(&q.app_id, &items, site, &q.by(), always)?;
             }
         }
         if let Some(o) = optional {

@@ -16,8 +16,13 @@ use crate::{
         secure::{self, Identity, Secure},
         streams::Way,
     },
+    mail::{
+        accounts::MailSettings,
+        fake::{CODE, FakeMail, Trick, USER},
+    },
     optional::OptionalChoice,
     picking,
+    secrets::SecretValue,
     sends::Always,
     timeline::TimelineEntry,
     web::Web,
@@ -43,21 +48,22 @@ fn identity() -> Arc<Identity> {
 /// 每个用户命令从别的设备来时要有什么权限。加了命令，先想好它归哪一种，再写进来；
 /// 要从严的一种挪到宽的一种，要说得出理由（docs/devices.md）。
 const OPERATE: &str = "
-    apps app_view app_picture app_canvas glance app_act trigger chat_progress stop_chat home opened problems
+    apps app_view app_picture app_canvas glance app_act trigger chat_progress stop_chat file_progress stop_files home opened problems
     permissions contract providers settings versions version_changes package bundled_app app_data app_data_list app_data_value
     timeline run undo_run undo_request uninstalled_apps approvals unanswered
     wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
     explanations explain explain_progress explanation_call
     look preview_look wish_look cancel_look_wish use_look keep_look back_look reset_look pin_apps set_app_look
-    rules auto_allowed secrets secret_store models model_usage model_calls storage data_place about licenses";
+    rules auto_allowed secrets mail_accounts secret_store models model_usage model_calls storage data_place about licenses";
 const APPROVE: &str = "
     answer fill_optional rerun dismiss accept_wish_notice
     update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable
     enable_together discard_pending enable disable rollback check_uninstall uninstall
-    set_permission set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
+    set_permission set_through set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
     set_settings folders
     set_secret remove_secret set_model_service remove_model_service set_model_price set_model_config
     remove_model_config set_model_use llm_config set_llm_config list_models try_model
+    set_mail_account remove_mail_account try_mail_account mail_folders set_mail_sensitive
     trial_info trial_progress run_trial use_trial cancel_trials
     export_app share_app records
     clear_app_data remove_app_data check_delete_contents delete_contents delete_upgrade_backup set_content_retention
@@ -411,6 +417,7 @@ const COVERED: &[(&str, &str, &str)] = &[
         "set_secret ports",
         "只在应用设置和待批准的表单里",
     ),
+    ("mail.js", "mail_folders", "同上"),
     ("permissions.js", "check_provider", "点了选用以后"),
     ("resources.js", "set_model_price", "在模型配置的表单里"),
     (
@@ -498,11 +505,7 @@ fn a_click_from_a_device_does_not_carry_the_approval() {
             id: p.id,
             digest: p.digest.clone(),
             values: Default::default(),
-            secrets: [(
-                "token".to_string(),
-                crate::secrets::SecretValue("not-a-real-key".into()),
-            )]
-            .into(),
+            secrets: [("token".to_string(), SecretValue("not-a-real-key".into()))].into(),
         };
         let mut answers = vec![whole, always, fill];
         answers.extend([Give, Once, No, Refuse].map(|x| reply(&p, x)));
@@ -539,6 +542,103 @@ fn a_click_from_a_device_does_not_carry_the_approval() {
 
 fn on(d: &Option<OnDevice>) -> Option<(DeviceKey, &str, bool)> {
     d.as_ref().map(|d| (d.key, d.name.as_str(), d.removed))
+}
+
+/// 邮箱的授权码从哪台设备都读不出来：加、换、试，邮箱那边把它说回来，再把能做的都做一遍，
+/// 回复里都没有。只能操作的只看得到加过哪些。
+#[test]
+fn a_mail_code_never_reaches_another_device() {
+    let mail = FakeMail::start();
+    let l = Linked::with(|o| o.mail.test_server = Some(mail.addr));
+    let wrong = "wrong-code-5678";
+    let address = || USER.to_string();
+    let set = |host: &str, code: Option<&str>| Command::SetMailAccount {
+        account: MailSettings {
+            address: address(),
+            host: Some(host.into()),
+            port: None,
+            user: None,
+        },
+        code: code.map(|c| SecretValue(c.into())),
+    };
+    let ask = |from: DeviceKey, c: &Command| {
+        let mut body = serde_json::to_value(c).unwrap();
+        let mut path = "/api/command";
+        loop {
+            let (_, r) = l.ask(from, path, &body);
+            let said = r.to_string();
+            assert!(!said.contains(CODE) && !said.contains(wrong), "{c:?}");
+            let Some(job) = r["running"].as_u64() else {
+                return r;
+            };
+            (path, body) = ("/api/job", json!({ "job": job }));
+        }
+    };
+    let good = |c: &Command| {
+        let r = ask(LAPTOP, c);
+        assert!(r.get("ok").is_some(), "{c:?} {r}");
+        r["ok"].to_string()
+    };
+    let bad = |c: &Command| {
+        let r = ask(LAPTOP, c);
+        assert!(r.get("error").is_some(), "{c:?} {r}");
+        r["error"].to_string()
+    };
+    // 登录时把收到的授权码原样说回来
+    let echo = |code: &str| {
+        let line = format!("* BYE you sent {code}\r\n").into_bytes();
+        mail.change(|s| {
+            s.tricks = Some(Arc::new(move |c| {
+                (!c.starts_with("CAPABILITY")).then(|| Trick::SayAndCut(line.clone()))
+            }))
+        });
+    };
+    let (host, attempt) = (
+        "imap.example.com",
+        Command::TryMailAccount { address: address() },
+    );
+    let folders = Command::MailFolders { address: address() };
+
+    echo(wrong);
+    assert!(bad(&set(host, Some(wrong))).contains("you sent"));
+    mail.change(|s| s.tricks = None);
+    bad(&set(host, Some(wrong)));
+    good(&set(host, Some(CODE)));
+    good(&attempt);
+    assert!(good(&folders).contains("INBOX"));
+    // 换到别的服务器，不重新填就不发
+    mail.heard();
+    bad(&set("imap.evil.example", None));
+    assert_eq!(mail.heard(), [""; 0]);
+    echo(CODE);
+    assert!(bad(&attempt).contains("you sent"));
+    bad(&folders);
+    mail.change(|s| s.tricks = None);
+
+    // 只能操作的，碰都碰不到邮箱那边
+    mail.heard();
+    let sensitive = Command::SetMailSensitive {
+        app: "a".into(),
+        on: true,
+    };
+    let remove = Command::RemoveMailAccount { address: address() };
+    let all = [set(host, Some(CODE)), attempt, folders, sensitive, remove];
+    for c in &all {
+        assert_eq!(l.refused(PHONE, c), NotGranted, "{c:?}");
+    }
+    assert_eq!(mail.heard(), [""; 0]);
+    for from in [PHONE, LAPTOP] {
+        let seen = ask(from, &Command::MailAccounts {}).to_string();
+        assert!(seen.contains(USER), "{seen}");
+        for (_, c) in commands() {
+            ask(from, &c);
+        }
+        let (status, r) = l.ask(from, "/api/status", &json!({}));
+        assert!(status == 200 && !r.to_string().contains(CODE), "{r}");
+    }
+    // 还在，上面不是因为已经没有了
+    good(&all[1]);
+    good(&all[4]);
 }
 
 /// 装和启用的每一步都要能批准：附带的、应用文件、分步的、一步的。

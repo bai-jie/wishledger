@@ -3,7 +3,7 @@
 import { run } from "/api.js";
 import { action, confirm, empty, exact, field, fill, h, toast, turns, u } from "/dom.js";
 import { replace } from "/moves.js";
-import { openAgain, told } from "/permissions.js";
+import { openAgain, setThrough, told } from "/permissions.js";
 import { capabilities, choices, permissionTitle, tag, unset } from "/words.js";
 
 const outcomes = {
@@ -54,8 +54,13 @@ async function overview(root) {
       h("ul", { class: "rows" }, switches.map((r) => h("li", { class: "rule" },
         tag(choices[{ deny: "deny", allow: r.expired ? "ask" : "allow" }[kind(r.outcome)] ?? "ask"]),
         h("div", {}, h("a", { href: `#/app/${encodeURIComponent(r.app)}` }, u(r.app, "name")), " ", item(r.switch),
+          r.by && h("p", { class: "hint" }, "只管应用 ", r.by.map((x, i) => [i > 0 && " 经 ", x.id ? u(x.id, "name") : "（认不出）"]), " 请求的。"),
           r.per_day && told(r).map((x) => h("p", { class: "hint" }, x, "。"))),
-        unset(r.switch.permission) !== "allow" ? action(r.expired ? "删除" : "改回每次问我", async () => {
+        r.by ? action(r.expired ? "删除" : "收回", async () => {
+          await setThrough({ ...r, of: r.switch });
+          await draw();
+        }, { class: "link", needs: "set_through", "aria-label": `${r.expired ? "删除" : "收回"}：${r.app} ${permissionTitle(r.switch.permission)}，${r.by.map((x) => x.id ?? "").join("、")} 请求的` })
+        : unset(r.switch.permission) !== "allow" ? action(r.expired ? "删除" : "改回每次问我", async () => {
           await run("set_permission", { app: r.app, of: r.switch, choice: "ask" });
           await draw();
         }, { class: "link", "aria-label": `${r.expired ? "删除" : "改回每次问我"}：${r.app} ${permissionTitle(r.switch.permission)}`, needs: "set_permission" })
