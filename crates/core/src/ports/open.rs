@@ -479,7 +479,7 @@ impl Core {
         let next = next.filter(|n| !others.contains(n) && Some(*n) != last);
         for n in last.into_iter().chain(next) {
             // 自己在听的，换了别的本机地址也不去挤
-            if own::is(n) {
+            if own::is(n) || own::is_taken(n) {
                 continue;
             }
             let Ok(l) = own::listen(Ipv4Addr::LOCALHOST, n) else {

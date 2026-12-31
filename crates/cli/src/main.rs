@@ -52,7 +52,7 @@ use wishledger_core::{
     keyring, link,
     llm::{Place, find_program},
     manifest::Package,
-    os_sandbox,
+    open_files, os_sandbox,
     review::PermissionReview,
     sandbox,
     secrets::{SecretPlace, SecretValue},
@@ -1304,6 +1304,7 @@ fn main() -> ExitCode {
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }
+    open_files::raise();
     if keep {
         eprintln!(
             "{}=1：崩溃时会按系统的设置留下核心转储，里面可能有密钥和你的内容，用完记得删",

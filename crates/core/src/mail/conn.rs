@@ -296,6 +296,8 @@ fn connect(all: &[SocketAddr], wait: Wait) -> Result<TcpStream, MailError> {
                     .and_then(|()| s.set_nodelay(true));
                 match set {
                     Ok(()) => return Ok(s),
+                    // Mac 上，对方一接上就关掉的，设不了时限
+                    Err(e) if e.kind() == ErrorKind::InvalidInput => last = gone(),
                     Err(e) => last = broken(&e),
                 }
             }

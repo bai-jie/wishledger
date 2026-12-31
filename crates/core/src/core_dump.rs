@@ -101,8 +101,9 @@ pub fn turn_off() -> Result<(), String> {
         .map_err(|e| format!("关闭核心转储：{e}"))
 }
 
-/// 用户自己的程序（浏览器、外部命令）用启动时的上限，和用户自己打开它一样。
+/// 用户自己的程序（浏览器、外部命令）用启动时的上限，和用户自己打开它一样。能打开多少个文件也是。
 pub fn as_user(c: &mut Command) -> &mut Command {
+    crate::open_files::as_before(c);
     if let Some(l) = ORIGINAL.get().copied() {
         // SAFETY: fork 之后只调用 setrlimit，它可以在信号处理函数里用
         unsafe { c.pre_exec(move || set(l)) };

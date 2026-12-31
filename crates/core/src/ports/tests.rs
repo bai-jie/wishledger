@@ -2,7 +2,7 @@
 
 use std::{
     io::{ErrorKind, Read, Write},
-    net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream},
+    net::{IpAddr, Ipv6Addr, Shutdown, SocketAddr, TcpListener, TcpStream},
     time::{Duration, Instant},
 };
 
@@ -678,6 +678,23 @@ fn closing_frees_the_port_and_the_number_stays() {
     let new = open(&t.phone, t.d, &id);
     assert_ne!(new, at);
     assert!(says(&mut dial(&new), b"x"));
+    // 别的程序在同一个数字的别的地址上听，也算占了：不然连它的会连到我们这里
+    let close = Command::ClosePort {
+        device: t.d,
+        id: id.clone(),
+    };
+    t.phone.run(close);
+    let number = new.parse::<SocketAddr>().unwrap().port();
+    let mut taken = new.clone();
+    // 有的测试环境没有 IPv6
+    if let Ok(_other) = TcpListener::bind((Ipv6Addr::LOCALHOST, number)) {
+        taken = open(&t.phone, t.d, &id);
+        assert_ne!(taken, new);
+        assert!(says(&mut dial(&taken), b"x"));
+    } else {
+        assert_eq!(open(&t.phone, t.d, &id), new);
+    }
+    let new = taken;
     // 移除那台设备，打开着的也关掉
     t.phone.run(Command::RemoveDevice { device: t.d });
     assert!(TcpStream::connect(&new).is_err());
