@@ -67,7 +67,10 @@ pub fn listen(
         };
         let (me, answers) = (me.clone(), answers.clone());
         let (streams, seats) = (streams.clone(), seats.clone());
-        let guest = streams.doors.guest();
+        // 马上要停的也断开，它会再来
+        let Some(guest) = streams.doors.guest() else {
+            continue;
+        };
         std::thread::spawn(move || {
             let met = meet(incoming.stream, &me, &*answers, &streams, &seats);
             let Some((s, purpose, _seat)) = met else {
