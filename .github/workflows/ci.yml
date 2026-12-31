@@ -32,6 +32,8 @@ jobs:
       - run: cargo clippy --locked --all-targets -- -D warnings
       # Ubuntu 默认限制非特权用户建 namespace，命令沙箱要用
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      # 依赖都编译好了，后面没通过也存下缓存（rust-cache 结束时看这个变量）；不能更早，不然存下的不全，以后也不更新
+      - run: cargo test --locked --no-run && echo CACHE_ON_FAILURE=true >> "$GITHUB_ENV"
       - run: cargo test --locked --no-fail-fast
       - run: tests/link/run.sh target/debug/wishledger
       - run: python3 -m unittest discover -s packaging
