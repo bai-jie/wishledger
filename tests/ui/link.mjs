@@ -269,6 +269,33 @@ async function pairing({ host, page, until, step, shot }) {
   await page.evaluate(() => { location.hash = "#/devices"; });
   await says("书房电脑");
   await shot("我的设备", { only: ["", "-深色", "-手机"] });
+
+  step("书房电脑介绍来一台：两台上数字一样，在这里同意；它在书房电脑上移除了，这里也跟着移除");
+  const pad = await host.pad_joins();
+  await says("它说自己叫“平板”");
+  assert.ok((await text()).includes("“书房电脑”介绍的"));
+  await page.click(`#main a.row[href="#/devices/new-${pad}"]`);
+  await says("要认得这台设备吗？");
+  const there = await until("平板上也有这一台", async () => (await host.pad_ask({ command: "devices" })).data.introduced?.find((x) => x.key === guest.key));
+  assert.match(there.number, /^\d{4}( \d{4}){3}$/);
+  assert.equal(await page.$eval(".pair-number", (e) => e.innerText.trim()), there.number);
+  await shot("介绍-要不要认得", { only: ["", "-深色", "-手机"] });
+  assert.ok(!(await host.ask({ command: "devices" })).data.devices.some((d) => d.key === pad), "没有同意就不认得");
+  await click("同意");
+  await until("到了平板的一页", () => page.evaluate((k) => location.hash === `#/devices/${k}`, pad));
+  await says("等它那边同意");
+  await says(there.number);
+  const mine = (await host.ask({ command: "devices" })).data.devices.find((d) => d.key === pad);
+  assert.deepEqual([mine.rights, mine.mine], ["none", true]);
+  await host.pad_ask({ command: "accept_introduced", device: guest.key, name: "笔记本" });
+  await says("在线，直连");
+  await host.far_ask({ command: "remove_device", device: pad });
+  await says("不认得这台设备");
+  await page.evaluate(() => { location.hash = "#/devices"; });
+  await says("在别的设备上移除的");
+  assert.match(await text(), /“平板”\s*“书房电脑”说的/);
+  await shot("介绍-别的设备上移除的", { only: ["", "-手机"] });
+  await host.pad_leaves();
   await page.evaluate((k) => { location.hash = `#/devices/${k}`; }, key);
   await click("打开它的页面");
   // 装完再走，不然 Firefox 会说有文件没取到

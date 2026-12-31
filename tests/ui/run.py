@@ -24,7 +24,7 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
 # “设备”那一份里的另外两台，各有自己的 home/ 和 data/
-FAR, BAD = OUT / "far", OUT / "bad"
+FAR, BAD, PAD = OUT / "far", OUT / "bad", OUT / "pad"
 
 # 假的模型：按需求里的字决定怎么回答
 LLM = r'''
@@ -715,7 +715,7 @@ ROOM, LOW = 5700, 2000
 
 class Host:
     server = None
-    far = bad = None
+    far = bad = pad = None
     mcps = []
     models = None
     site = None
@@ -1028,6 +1028,31 @@ class Host:
     def far_ask(self, command):
         return self.ask(command, at=FAR)
 
+    def pad_joins(self):
+        """第三台“平板”，和书房电脑当面配对。返回它的设备公钥。"""
+        (PAD / "home").mkdir(parents=True)
+        self.pad = self.start(PAD)
+        self.pad_ask({"command": "name_this_device", "name": "平板"})
+        code = self.far_ask({"command": "start_pairing"})["data"]["code"]
+        joining = threading.Thread(target=self.pad_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True)
+        joining.start()
+        for _ in range(300):
+            p = self.far_ask({"command": "pairing"})["data"]
+            if p["is"] == "asking":
+                break
+            time.sleep(0.1)
+        key = p["guest"]["key"]
+        self.far_ask({"command": "accept_pairing", "device": key, "name": "平板", "mine": True, "rights": "none"})
+        joining.join(30)
+        return key
+
+    def pad_ask(self, command):
+        return self.ask(command, at=PAD)
+
+    def pad_leaves(self):
+        self.pad.terminate()
+        self.pad.wait(20)
+
     def far_join(self, code):
         """书房电脑来配对，不等这边同意。"""
         threading.Thread(target=self.far_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True).start()
@@ -1047,7 +1072,7 @@ class Host:
         return answer["ok"]
 
     def stop(self):
-        for p in [*self.mcps, self.server, self.far, self.bad]:
+        for p in [*self.mcps, self.server, self.far, self.bad, self.pad]:
             if p and p.poll() is None:
                 p.send_signal(signal.SIGCONT)
                 p.kill()
