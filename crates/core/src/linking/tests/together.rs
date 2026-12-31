@@ -236,6 +236,7 @@ fn a_forged_or_repeated_word_does_nothing() {
     let (a, b) = (meets(&all, &phone), meets(&all, &laptop));
     agree(&phone, &a);
     agree(&laptop, &b);
+    pair_up(&phone, &laptop, DeviceRights::None);
     let fake = new_key();
     let mine = says(&laptop, &phone, fake, 50, "我的手机");
     let gone = |one: &One| introduced(one).is_empty();
@@ -285,6 +286,7 @@ fn removing_takes_back_what_it_introduced_and_is_remembered() {
     let (a, b) = (meets(&all, &phone), meets(&all, &laptop));
     agree(&phone, &a);
     agree(&laptop, &b);
+    pair_up(&phone, &laptop, DeviceRights::None);
     let fake = new_key();
     let w = says(&laptop, &phone, fake, 50, "平板");
     assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
@@ -444,6 +446,7 @@ fn removed_events(one: &One) -> Vec<serde_json::Value> {
 fn removing_on_one_removes_everywhere() {
     let net = Net::new();
     let [desk, phone, laptop] = friends(&net);
+    pair_up(&phone, &laptop, DeviceRights::None);
     let all = [&desk, &phone, &laptop];
     let (d, l) = (desk.key(), laptop.key());
     phone.run(Command::SetDeviceRights {
@@ -651,4 +654,32 @@ fn a_waiting_introduction_does_not_hold_back_a_removal() {
     });
     assert!(start.elapsed() < Duration::from_secs(20));
     assert!(desk.info().untold.is_empty());
+}
+
+/// 由介绍认得的，用户同意过也不能再介绍别的；它说的移除照样算数。当面配对一次就能介绍了。
+#[test]
+fn an_introduced_device_cannot_introduce_until_paired_in_person() {
+    let net = Net::new();
+    let [_desk, phone, laptop] = friends(&net);
+    let fake = new_key();
+    // 以前留下的待同意项，这时也去掉
+    let sql = "INSERT INTO device_introductions(device, by, name, kind, address, time)
+        SELECT ?1, ?2, '旧的', '\"phone\"', address, 1 FROM device_links LIMIT 1";
+    let old = [new_key().to_string(), laptop.key().to_string()];
+    let put = phone.core().store.tx(|tx| tx.execute(sql, old));
+    assert_eq!((put.unwrap(), introduced(&phone).len()), (1, 1));
+    let w = says(&laptop, &phone, fake, 50, "平板");
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 403);
+    assert!(introduced(&phone).is_empty());
+
+    pair_up(&phone, &laptop, DeviceRights::None);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
+    assert_eq!(introduced(&phone).remove(0).key, fake);
+
+    // 另外三台：没有当面配对过，说移除照样听
+    let net = Net::new();
+    let [desk, phone, laptop] = friends(&net);
+    let w = remove_word(&laptop, &phone, desk.key(), 50);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
+    assert_eq!(names(&phone), ["笔记本"]);
 }

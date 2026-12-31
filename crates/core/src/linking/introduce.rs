@@ -4,7 +4,7 @@
 //! 要防的是一台自己的设备被偷走、攻破以后，介绍一台冒充的，起名叫“我的手机”，骗用户点同意：
 //! - 写明是哪台介绍的（这一台上起的名字）、对方的名字是它自己起的、是不是重名、是不是移除过。
 //! - 同意前能核对一串数字（`word::digits`），真的那台上显示的一样。
-//! - 只收当面配对过的那台说的，它自己也守着；听来的不再往下说。帮忙连接的设备不能介绍。
+//! - 只收和这一台当面配对过的那台说的（[`hear`]），由介绍认得的说了不算；听来的也不再往下说。帮忙连接的设备不能介绍。
 //! - 介绍它的那台移除了，还没有同意的一起没有了。
 
 use std::{
@@ -108,6 +108,10 @@ pub(super) fn hear(
     if has_helped(tx, &from)? {
         return Ok((Taken::No("帮忙连接的设备不能介绍"), false));
     }
+    if was_introduced(tx, &from)? {
+        drop_by(tx, &from)?;
+        return Ok((Taken::No("没有当面配对过的不能介绍"), false));
+    }
     // 早就认得的，用户说过不要的，都不再问
     let nothing = Ok((Taken::Yes, false));
     let declined: bool = tx
@@ -148,6 +152,12 @@ pub(super) fn hear(
         ],
     )?;
     Ok((Taken::Yes, !waiting))
+}
+
+/// 这一台由介绍认得它，没有当面配对过。
+fn was_introduced(tx: &Transaction, device: &str) -> DbResult<bool> {
+    tx.prepare_cached("SELECT 1 FROM device_introducers WHERE device = ?1")?
+        .exists([device])
 }
 
 /// 记着移除过、不要的几台。
@@ -226,17 +236,16 @@ pub(crate) fn added(
         "DELETE FROM device_words WHERE device = ?1 OR about = ?1",
         [&it],
     )?;
-    if !d.mine {
+    if !d.mine || through {
         drop_by(tx, &it)?;
     }
     if !d.mine || through || helps {
         return Ok(Ok(()));
     }
-    let met = "SELECT 1 FROM device_introducers WHERE device = ?1";
     for x in known.iter().filter(|x| x.mine && x.key != d.key) {
         let other = x.key.to_string();
         // 只介绍两台都当面配对过的，听来的不往下传
-        if !tx.prepare_cached(met)?.exists([&other])? {
+        if !was_introduced(tx, &other)? {
             put(tx, &other, &it, INTRODUCE)?;
             put(tx, &it, &other, INTRODUCE)?;
         }
