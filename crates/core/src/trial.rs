@@ -25,6 +25,7 @@ use crate::{
     ledger::{DbResult, ERASED, NewRecord, Record, RecordType, append, has_field},
     model_call::{BAD_FORMAT, Question, expected_input},
     model_stream::Live,
+    model_usage::Source,
     models::{Cost, Model, ModelConfig, ModelParams, ModelService, sane_cost},
     progress::TrialProgress,
     text::clip,
@@ -144,6 +145,7 @@ fn same(a: &ModelConfig, b: &ModelConfig) -> bool {
 fn question<'a>(what: &'a str, a: &'a LlmAskArgs, timeout: Duration) -> Question<'a> {
     Question {
         what,
+        source: None,
         instructions: &a.instructions,
         content: a.content.as_deref(),
         images: &[],
@@ -484,7 +486,8 @@ impl Core {
         }
         let app = asked.request.body["app_id"].as_str().unwrap_or_default();
         let what = format!("trial:{app}/{}", args.r#use);
-        let question = question(&what, &args, self.limits().model_call_time);
+        let mut question = question(&what, &args, self.limits().model_call_time);
+        question.source = Some(Source::Trial(request));
         let start = Instant::now();
         let live = Some(running.live.clone());
         let r = self.ask_model_live(&model, &question, &stopped, live);

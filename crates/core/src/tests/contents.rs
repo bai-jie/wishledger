@@ -114,7 +114,10 @@ fn input_is_recorded_only_when_the_user_turns_it_on() {
         o.unwrap().clone()
     };
     let o = op(&d);
-    assert_eq!((o.input_recorded, o.records_input), (Some(false), Some(false)));
+    assert_eq!(
+        (o.input_recorded, o.records_input),
+        (Some(false), Some(false))
+    );
     assert!(o.args["content"].as_str().unwrap().contains("没有记入账本"));
     assert_eq!(o.reply.unwrap()["text"], "家务");
     // 源码里有这几个字，所以只看账本

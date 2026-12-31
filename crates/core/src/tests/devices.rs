@@ -49,7 +49,7 @@ const OPERATE: &str = "
     wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
     explanations explain explain_progress explanation_call
     look preview_look wish_look cancel_look_wish use_look keep_look back_look reset_look pin_apps set_app_look
-    rules auto_allowed secrets secret_store models storage data_place about licenses";
+    rules auto_allowed secrets secret_store models model_usage model_calls storage data_place about licenses";
 const APPROVE: &str = "
     answer fill_optional rerun dismiss accept_wish_notice
     update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable

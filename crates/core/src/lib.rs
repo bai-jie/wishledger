@@ -45,6 +45,7 @@ pub mod migrate;
 pub mod model_call;
 pub mod model_hints;
 pub mod model_stream;
+pub mod model_usage;
 pub mod models;
 mod net_error;
 pub mod news;

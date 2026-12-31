@@ -6,6 +6,7 @@ import {
 } from "/dom.js";
 import { skipped, takenBack } from "/apps.js";
 import { deleteContents, ERASED, unrecorded } from "/contents.js";
+import { fromCosts } from "/costs.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
 import { before } from "/moves.js";
@@ -130,7 +131,9 @@ export async function show(root, { query }) {
 
 /** 一次运行自己的一页。 */
 async function one(root, id) {
+  const costs = fromCosts();
   const from = before("#/timeline") ?? "#/timeline";
+  const back = () => costs ?? h("a", { class: "back", href: from }, "动态");
   const top = h("header", { class: "run-top" });
   const body = h("div", {});
   let entry;
@@ -142,11 +145,11 @@ async function one(root, id) {
     });
     if (!d) {
       entry = undefined;
-      return fill(root, h("a", { class: "back", href: from }, "动态"), empty("没有这次运行", h("p", {}, "可能历史已经删除。")));
+      return fill(root, back(), empty("没有这次运行", h("p", {}, "可能历史已经删除。")));
     }
     renew(d.entry);
     fill(body, runDetail(d, renew, body, 1, "h2"));
-    fill(root, h("a", { class: "back", href: from }, "动态"), top, body);
+    fill(root, back(), top, body);
   }
   function renew(e) {
     entry = e;
@@ -165,7 +168,7 @@ async function one(root, id) {
 const place = (e) => e.device && ["，", onDevice(e.device), "操作的"];
 /** 应用的图标；只在画的时候查。 */
 const looks = new Map();
-const dayOf = (ms) => {
+export const dayOf = (ms) => {
   const day = (t) => new Date(t).toDateString();
   const d = new Date(ms);
   if (day(ms) === day(Date.now())) return "今天";

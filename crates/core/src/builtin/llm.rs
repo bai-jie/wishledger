@@ -7,6 +7,7 @@ use crate::{
     capability::{LlmAskArgs, LlmAskReply, parse, to_value},
     failure::HALTED,
     model_call::{Question, cannot_see},
+    model_usage::Source,
     models::Model,
     picture::Picture,
     types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
@@ -114,6 +115,7 @@ impl BuiltinActor for LlmActor {
         let what = format!("app:{}/{}", cx.app_id, a.r#use);
         let q = Question {
             what: &what,
+            source: Some(Source::Request(cx.request_id)),
             instructions: &a.instructions,
             content: a.content.as_deref(),
             images: &pictures,

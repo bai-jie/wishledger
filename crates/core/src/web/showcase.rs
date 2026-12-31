@@ -62,6 +62,8 @@ fn result_of(command: &str) -> Option<&'static str> {
         "unanswered" => "unanswered",
         "problems" => "problems",
         "models" => "models",
+        "model_usage" => "model_usage",
+        "model_calls" => "model_calls",
         "set_model_service" => "model_service",
         "set_model_config" => "model_config",
         "list_models" => "model_list",

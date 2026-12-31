@@ -1759,6 +1759,8 @@ pub fn response(r: &Response) -> String {
             None => rule(r),
         }),
         Response::Models(m) => clean(&models::all(m)),
+        Response::ModelUsage(u) => clean(&models::used(u)),
+        Response::ModelCalls(c) => clean(&models::calls(c)),
         Response::ModelService(s) => clean(&models::service(s)),
         Response::ModelConfig { id, notice } => clean(&match notice {
             Some(n) => format!("{}\n注意：{}", esc(id), esc(n)),

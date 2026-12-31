@@ -4,6 +4,7 @@ import { ApiError, run } from "/api.js";
 import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
 import { example, explain, opening, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size, unrecorded } from "/contents.js";
+import { fromCosts } from "/costs.js";
 import { carry as restyle } from "/looks.js";
 import { follow, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
@@ -145,6 +146,7 @@ async function start(root, { query, shared }) {
 
 async function one(root, { id }) {
   const wish = Number(id);
+  const costs = fromCosts();
   const reply = h("textarea", { rows: "3", maxlength: "10000", name: "reply" });
   let now;
   let unfollow;
@@ -186,7 +188,7 @@ async function one(root, { id }) {
     // 出错的原因里说过为什么接不下去，就不再说一遍
     const told = w.stuck && w.error?.includes(w.stuck);
     const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
-    refill(root, h("a", { class: "back", href: "#/wish" }, "许愿"),
+    refill(root, costs ?? h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",

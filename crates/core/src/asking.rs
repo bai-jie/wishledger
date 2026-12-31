@@ -34,7 +34,8 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType},
     llm::{self, LlmConfig, LlmUse},
     manifest::{ItemNow, PermissionItem},
-    models::Chosen,
+    model_usage::Source,
+    models::{APPROVAL, Chosen},
     optional::{self, Closed, Group, OptionalAnswer, OptionalOffer},
     picking::Picks,
     secrets::site_shown,
@@ -660,8 +661,14 @@ impl Core {
             Chosen::Command(c) => c,
         };
         let timeout = self.limits().ask_llm_time;
-        self.with_llm_place(|place| llm::ask(&config, place, timeout, q, note, cancelled))
-            .map_err(RequestError::failed)
+        let (asked, used) = self
+            .with_llm_place(|place| llm::ask(&config, place, timeout, q, note, cancelled))
+            .map_err(RequestError::failed)?;
+        if let Some(used) = used {
+            self.note_command(APPROVAL, Source::Approval(q.request_id), used)
+                .map_err(RequestError::failed)?;
+        }
+        Ok(asked)
     }
 
     /// 准备好执行外部命令的地方。

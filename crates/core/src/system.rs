@@ -653,6 +653,10 @@ impl System {
                 Response::Done
             }
             Command::Models {} => Response::Models(c.models_info()?),
+            Command::ModelUsage { days } => Response::ModelUsage(c.model_usage_by_source(days)?),
+            Command::ModelCalls { days, before } => {
+                Response::ModelCalls(c.model_calls(days, before)?)
+            }
             Command::SetModelService {
                 id,
                 service,
@@ -1857,6 +1861,7 @@ impl Core {
         let model = self.model(id)?.ok_or(not_found("没有这套模型配置"))?;
         let q = Question {
             what: "try",
+            source: None,
             instructions: "用一句话介绍你自己。",
             content: None,
             images: &[],

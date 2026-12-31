@@ -8,18 +8,17 @@ import { icon } from "/icons.js";
 import { look } from "/look.js";
 import { words } from "/looks.js";
 import { lacking } from "/phone.js";
-import { costsOf } from "/resources.js";
 import { taken } from "/place.js";
 import { total } from "/words.js";
 
 export async function show(root, { shared }) {
   async function draw() {
-    const [models, secrets, rules, storage, place, about] = await Promise.all(["models", "secrets", "rules", "storage", "data_place", "about"].map((c) => run(c)));
+    const [models, secrets, rules, storage, place, about, usage] = await Promise.all([...["models", "secrets", "rules", "storage", "data_place", "about"].map((c) => run(c)), run("model_usage", { days: 1 })]);
     const devices = may("devices") ? await run("devices") : undefined;
     const n = shared.approvals.length;
     const off = onPhone() ? await lacking() : 0;
     const main = models.uses.find((x) => x.key === "default")?.config;
-    const { calls, costs } = costsOf(models.services);
+    const { calls, costs } = usage.total;
     const lost = secrets.filter((s) => s.missing).length;
     const ill = models.services.filter((s) => s.problem).length;
     const row = (sign, title, href, value, kind) => h("li", {}, h("a", { class: "row", href },

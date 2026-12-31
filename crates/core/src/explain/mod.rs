@@ -22,6 +22,7 @@ use crate::{
     llm,
     manifest::{PICKED, Package, Permissions, SECRET, SettingKind},
     model_call::Question,
+    model_usage::Source,
     models::{Cost, DAY, EXPLAIN, Usage},
     text::clip,
 };
@@ -536,6 +537,7 @@ impl Core {
         self.record_explanation(&x, "send", send)?;
         let q = Question {
             what: EXPLAIN,
+            source: Some(Source::Explanation(id)),
             instructions: prompt::SYSTEM,
             content: Some(&text),
             images: &[],

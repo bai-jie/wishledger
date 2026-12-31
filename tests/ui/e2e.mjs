@@ -4421,6 +4421,21 @@ async function resources() {
   // 换花费单位：填过的单价去掉，以前花的分开算
   await go("#/resources/costs");
   await see("（含估算）");
+  // 谁用的、每一次；点一条到那次运行，回来还在原来看到的地方
+  await see("谁用的");
+  await see("许愿");
+  await page.click("input[name=usage-days][value='7']");
+  await see("7 天内一共问了");
+  await click("再看更早的", undefined, false);
+  const rows = () => page.$$eval("main a.row[href^='#/timeline?run=']", (all) => all.length);
+  const listed = await rows();
+  assert.ok(listed > 0);
+  await shot("花费-每一次", { only: ["", "-手机", "-深色"] });
+  await page.click("a.row[href^='#/timeline?run=']");
+  await page.waitForSelector(".run .step");
+  await page.click("a.back[href='#/resources/costs']");
+  await see("7 天内一共问了");
+  assert.equal(await rows(), listed);
   // 测试的数据目录不是默认的那个，不碰系统的钥匙串，并写明原因
   await go("#/resources/secrets");
   await see("没有用系统的钥匙串：数据目录不是默认的那个");

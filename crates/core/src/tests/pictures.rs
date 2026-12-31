@@ -422,6 +422,7 @@ fn pictures_count_towards_the_expected_cost() {
     let ask = |images| {
         let q = Question {
             what: "x",
+            source: None,
             instructions: "看",
             content: None,
             images,

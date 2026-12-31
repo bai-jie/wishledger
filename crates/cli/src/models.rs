@@ -13,6 +13,7 @@ use wishledger_core::{
     command::{Command, ModelTried, Response},
     llm::{LlmConfig, LlmUse},
     model_hints::HintKind,
+    model_usage::{CallStatus, ModelCall, ModelCalls, ModelUsage, Spent, UsedFor},
     models::{
         self, COMMAND, ConfigInfo, Cost, ListedModel, ModelConfig, ModelParams, ModelsInfo, Price,
         ServiceInfo, USD, Usage,
@@ -45,6 +46,12 @@ pub struct Params {
 
 #[derive(Subcommand)]
 pub enum ModelAction {
+    /// 最近几天谁用了模型、花了多少
+    Usage {
+        /// 几天，最多 90
+        #[arg(long, default_value_t = 1)]
+        days: u32,
+    },
     /// 添加模型服务：兼容 OpenAI 格式的接口地址，如 https://openrouter.ai/api/v1
     AddService {
         url: String,
@@ -315,6 +322,7 @@ impl ModelAction {
                     },
                 }
             }
+            Self::Usage { days } => Command::ModelUsage { days },
             Self::List { service, .. } => Command::ListModels { service },
             Self::Add {
                 service,
@@ -405,6 +413,73 @@ fn exact_cost(c: &Cost) -> String {
     let mark = if c.partial { "至少 " } else { mark };
     let end = if c.estimated { "（估算）" } else { "" };
     format!("{mark}{:.digits$} {}{end}", c.amount, esc(&c.unit))
+}
+
+fn kind(k: UsedFor) -> &'static str {
+    match k {
+        UsedFor::App => "应用",
+        UsedFor::Wish => "许愿",
+        UsedFor::Look => "换外观",
+        UsedFor::Explain => "解释应用",
+        UsedFor::Approval => "审批",
+        UsedFor::Trial => "换个模型试试",
+        UsedFor::Try => "试一句",
+    }
+}
+
+fn spent(s: &Spent) -> String {
+    let mut out = format!("{} 次", s.calls);
+    for (n, what) in [(s.failed, "失败"), (s.stopped, "停止")] {
+        if n > 0 {
+            let _ = write!(out, "，{what} {n} 次");
+        }
+    }
+    for c in &s.costs {
+        let _ = write!(out, "，{}", cost(c, "含估算"));
+    }
+    if s.unknown_cost > 0 {
+        let _ = write!(out, "（{} 次不知道全部花费）", s.unknown_cost);
+    }
+    let _ = write!(
+        out,
+        "，输入 {}、输出 {} 词元",
+        s.input_tokens, s.output_tokens
+    );
+    out
+}
+
+/// 谁用的，各多少。
+pub fn used(u: &ModelUsage) -> String {
+    if u.total.calls == 0 {
+        return format!("最近 {} 天没有用过模型", u.days);
+    }
+    let mut out = format!("最近 {} 天一共 {}", u.days, spent(&u.total));
+    for x in &u.used_by {
+        let name = x.name.as_deref().map_or(kind(x.kind).into(), esc);
+        let gone = if x.uninstalled { "（已卸载）" } else { "" };
+        let _ = write!(out, "\n  {name}{gone}：{}", spent(&x.spent));
+    }
+    out
+}
+
+/// 每一次，一行一条。
+pub fn calls(c: &ModelCalls) -> String {
+    let one = |c: &ModelCall| {
+        let status = match c.status {
+            CallStatus::Running => "正在问",
+            CallStatus::Done => "完成",
+            CallStatus::Failed => "失败",
+            CallStatus::Stopped => "停止了",
+        };
+        format!(
+            "{}  {}  {}  {}  {status}",
+            show::time(c.time),
+            c.name.as_deref().map_or(kind(c.kind).into(), esc),
+            c.model.as_deref().map_or("未知模型".into(), esc),
+            (c.cost.as_ref()).map_or("不知道花费".into(), |c| cost(c, "估算")),
+        )
+    };
+    c.calls.iter().map(one).collect::<Vec<_>>().join("\n")
 }
 
 fn usage(u: &Usage) -> String {

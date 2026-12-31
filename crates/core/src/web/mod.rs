@@ -230,6 +230,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
+        "/costs.js" => js(file!("costs.js")),
         "/return.js" => js(file!("return.js")),
         "/settings.js" => js(file!("settings.js")),
         "/phone.js" => js(file!("phone.js")),
@@ -335,6 +336,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | UnlockSecrets {}
         | MoveSecrets { .. }
         | Models {}
+        | ModelUsage { .. }
+        | ModelCalls { .. }
         | SetModelService { .. }
         | RemoveModelService { .. }
         | SetModelPrice { .. }

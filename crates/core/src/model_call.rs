@@ -22,6 +22,7 @@ use crate::{
     model_stream::{
         Count, Line, Live, Overdue, Patience, Problem, Reply, SoFar, Streamed, read, text_of,
     },
+    model_usage::{self, Source},
     models::{
         Cost, DAY, ListedModel, Model, ModelConfig, ModelService, Price, sane_cost, usage_of,
     },
@@ -36,6 +37,8 @@ use crate::{
 pub struct Question<'a> {
     /// 哪个用途，记花费用
     pub what: &'a str,
+    /// 为了哪条记录问的，在使用记录里找得到那一次；试一句的没有
+    pub source: Option<Source>,
     /// 要模型做什么
     pub instructions: &'a str,
     /// 要处理的内容
@@ -812,7 +815,7 @@ impl Core {
     /// 没有发出去的提问不占次数。
     fn forget_call(&self, call: i64) -> RequestResult<()> {
         self.store
-            .tx(|tx| tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]))
+            .tx(|tx| model_usage::forget(tx, call))
             .map_err(RequestError::failed)?;
         Ok(())
     }
@@ -829,8 +832,9 @@ impl Core {
     ) -> RequestResult<Option<i64>> {
         let c = &m.config;
         let now = self.steady_now().map_err(RequestError::failed)?;
+        let at = self.now();
         let r = self.store.tx(|tx| {
-            tx.execute("DELETE FROM model_calls WHERE time < ?1", [now - 90 * DAY])?;
+            model_usage::prune(tx, now)?;
             let u = usage_of(tx, "service", &c.service, now - DAY)?;
             // 改过单位的话，以前按别的单位花的不算
             let known = (u.costs.iter().find(|c| c.unit == s.unit)).map_or(0.0, |c| c.amount);
@@ -861,7 +865,9 @@ impl Core {
                  VALUES(?1, ?2, ?3, ?4, ?5, 0, 0, ?6, 0, 0, 0, 0, 1, ?7)",
                 params![now, q.what, c.service, m.id, c.model, s.unit, expected],
             )?;
-            Ok(Ok(Some(tx.last_insert_rowid())))
+            let call = tx.last_insert_rowid();
+            model_usage::link(tx, call, now, at, q.source)?;
+            Ok(Ok(Some(call)))
         });
         r.map_err(RequestError::failed)?.map_err(|m| {
             let m = format!("模型服务“{}”{m}；可以在模型服务的设置里调高", s.title);
@@ -963,6 +969,7 @@ impl Core {
                 own;
             let q = Question {
                 what: &what,
+                source: None,
                 instructions: &instructions,
                 content: content.as_deref(),
                 images: &images,
@@ -985,11 +992,13 @@ impl Core {
             let _ = sender.send(Step::Done(Box::new(r)));
         });
         let mut sent = false;
+        let mut stopped = false;
         let result = loop {
             match steps.recv_timeout(Duration::from_millis(50)) {
                 Ok(Step::Done(r)) => break *r,
                 Ok(Step::Send) => {
                     if let Some(why) = cancelled() {
+                        stopped = true;
                         break Err(fail(ErrorCode::Denied, why));
                     }
                     sent = true;
@@ -998,7 +1007,10 @@ impl Core {
                 Err(e) => {
                     let why = match e {
                         mpsc::RecvTimeoutError::Timeout => match (cancelled(), line.overdue()) {
-                            (Some(why), _) => fail(ErrorCode::Denied, why),
+                            (Some(why), _) => {
+                                stopped = true;
+                                fail(ErrorCode::Denied, why)
+                            }
                             _ if start.elapsed() >= timeout + GRACE => late(q.timeout),
                             (_, None) => continue,
                             (_, Some(Overdue::Ending)) => {
@@ -1039,13 +1051,14 @@ impl Core {
         let now = self.now();
         let (input, output) = match &result {
             Ok(a) => (a.input_tokens, a.output_tokens),
-            Err(_) => (0, 0),
+            Err(_) => tokens,
         };
         self.store
             .tx(|tx| {
+                let at = now;
                 let now = now + crate::clock::ahead(tx)?;
                 if !sent {
-                    return tx.execute("DELETE FROM model_calls WHERE rowid = ?1", [call]);
+                    return model_usage::forget(tx, call);
                 }
                 tx.execute(
                     "UPDATE model_calls SET running = 0, time = ?2, input = ?3, output = ?4, cost = ?5,
@@ -1061,7 +1074,8 @@ impl Core {
                         ms as i64,
                         result.is_err()
                     ],
-                )
+                )?;
+                model_usage::settle(tx, call, now, at, stopped)
             })
             .map_err(RequestError::failed)?;
         match result {

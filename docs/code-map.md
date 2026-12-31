@@ -41,7 +41,7 @@
 
 ## 模型和许愿
 
-- 模型：`models.rs`（模型服务、模型配置、用途）、`model_call.rs`（发请求），`model_stream.rs`（边出边收），`model_hints.rs`（选模型时的提示），能力 `llm.ask` 在 `builtin/llm.rs`，试问在 `trial.rs`。
+- 模型：`models.rs`（模型服务、模型配置、用途）、`model_call.rs`（发请求），`model_stream.rs`（边出边收），`model_hints.rs`（选模型时的提示），能力 `llm.ask` 在 `builtin/llm.rs`，试问在 `trial.rs`。使用记录在 `model_usage.rs`（合计、每一次、是哪条记录问的），网页在 `costs.js`。
 - 许愿：`wish/mod.rs`，提示词在 `wish/prompt.rs`。
 - 让模型修：`failure.rs`（推测是不是代码的错）、`wish/fix.rs`（材料、核对、证明），网页在 `fix.js`。
 - 解释应用：`explain/`（提示词在 `explain/prompt.rs`）。

@@ -388,6 +388,7 @@ fn with_devices(before: &Dump) -> Dump {
     after.insert("device_links".into(), vec![]);
     after.insert("device_helps".into(), vec![]);
     after.insert("relay_days".into(), vec![]);
+    after.insert("model_call_links".into(), vec![]);
     after
 }
 

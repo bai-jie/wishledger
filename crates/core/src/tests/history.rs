@@ -78,7 +78,19 @@ fn walks_everything(plan: &str) -> bool {
     let table = plan.strip_prefix("SCAN ").map(|t| t.split(' ').next());
     matches!(
         table,
-        Some(Some("records" | "r" | "s" | "q" | "e" | "o" | "c"))
+        Some(Some(
+            "records"
+                | "r"
+                | "s"
+                | "q"
+                | "e"
+                | "o"
+                | "c"
+                | "model_calls"
+                | "model_call_links"
+                | "m"
+                | "l"
+        ))
     ) || plan.contains("records_type (type=?)")
 }
 
@@ -104,6 +116,9 @@ fn everyday_queries_do_not_walk_the_whole_history() {
         e.run(Command::Apps {});
         e.run(Command::Approvals {});
         e.run(Command::Storage {});
+        e.run(Command::ModelUsage { days: 30 });
+        let before = Some(crate::model_usage::CallCursor { steady: T0, id: 1 });
+        e.run(Command::ModelCalls { days: 30, before });
         e.sys().last_record().unwrap();
         e.sys().tick().unwrap();
         e.trigger("user");
@@ -284,6 +299,8 @@ fn a_wrong_clock_does_not_purge() {
     assert_eq!((s.contents, s.waits_until), (n, None));
     let spent = e.sys().core().model_usage("service", "s").unwrap();
     assert_eq!((spent.calls, spent.costs[0].amount), (1, 0.5));
+    let all = e.sys().core().model_usage_by_source(1).unwrap().total;
+    assert_eq!((all.calls, all.costs[0].amount), (1, 0.5));
     // 真的过了这么久：等一天再清理
     jump(&mut e, T0 + 60 * DAY);
     jump(&mut e, T0 + 60 * DAY + 23 * H);

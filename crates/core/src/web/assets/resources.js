@@ -1,7 +1,8 @@
-// 模型页：各用途用哪套、模型配置、模型服务；下面的花费和密钥各有一页。
+// 模型页：各用途用哪套、模型配置、模型服务；下面的密钥有一页，花费在 costs.js。
 
 import { ApiError, run } from "/api.js";
 import { action, button, confirm, empty, exact, field, fill, h, handIn, message, named, refill, thenGo, toast, turns, u } from "/dom.js";
+import { costs } from "/costs.js";
 import { may } from "/guest.js";
 import { icon } from "/icons.js";
 import { replace } from "/moves.js";
@@ -9,7 +10,7 @@ import { kept, storing } from "/secret.js";
 import { money, tag, total } from "/words.js";
 
 const COMMAND = "command";
-const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
+export const page = (path, query) => `#/resources${path ? `/${path}` : ""}${query ? `?${new URLSearchParams(query)}` : ""}`;
 const invalid = (text) => new ApiError("invalid", text);
 const load = async () => ({ ...(await run("models")), secrets: await run("secrets"), store: await run("secret_store") });
 
@@ -22,7 +23,7 @@ export function show(root, p) {
   if (kind === "service") return servicePage(root, id);
   if (kind === "config") return configPage(root, id);
   if (kind === "secrets") return live(root, "密钥", secrets);
-  if (kind === "costs") return live(root, "花费", costs);
+  if (kind === "costs") return costs(root);
   return overview(root);
 }
 
@@ -79,7 +80,7 @@ const overview = (root) => live(root, "模型", (data, redraw) => {
 });
 
 /** 点了去它自己那一页的一行。 */
-const line = ({ name, about, value, bad, href, label }) => h("li", {}, h("a", { class: "row", href, "aria-label": label },
+export const line = ({ name, about, value, bad, href, label }) => h("li", {}, h("a", { class: "row", href, "aria-label": label },
   h("span", { class: "row-main" }, h("strong", {}, name), about && h("p", {}, about)),
   value && h("span", { class: `row-value ${bad ? "warn" : ""}` }, value), icon("next")));
 /** 段标题，右边是“添加”。 */
@@ -90,21 +91,6 @@ const heading = (id, text, href, needs) => h("div", { class: "heading" }, h("h2"
 const keep = (name, form) => h("div", { "data-keep": name }, form);
 /** 存好了：不再是填了一半的。 */
 const saved = (form) => form.removeAttribute("data-changed");
-
-/** 24 小时内一共用了几次、花了多少；每种单位一项。 */
-export function costsOf(services) {
-  const calls = services.reduce((n, s) => n + s.usage.calls, 0);
-  const costs = [];
-  for (const c of services.flatMap((s) => s.usage.costs)) {
-    const same = costs.find((x) => x.unit === c.unit);
-    if (same) {
-      same.amount += c.amount;
-      same.estimated ||= c.estimated;
-      same.partial ||= c.partial;
-    } else costs.push({ ...c });
-  }
-  return { calls, costs };
-}
 
 const of = (data, key) => data.uses.find((x) => x.key === key);
 const title = (data, id) => {
@@ -120,7 +106,7 @@ const host = (url) => {
 };
 
 /** `priced`：不知道花费的，点开能填单价。 */
-function usage(x, priced) {
+export function usage(x, priced) {
   if (x.calls === 0) return "24 小时内没有用过";
   return [`24 小时内 ${x.calls} 次`, x.costs.length > 0 && ["，", total(x.costs)],
     x.unknown_cost > 0 && [`（${x.unknown_cost} 次不知道${x.costs.some((c) => c.partial) ? "全部" : ""}花费`, priced && "，点开填单价", "）"],
@@ -762,25 +748,6 @@ function keyInput(old, all, site) {
       return { secret: mine(), key: value };
     },
   };
-}
-
-// ---------- 花费 ----------
-
-function costs(data) {
-  const { calls, costs: all } = costsOf(data.services);
-  return [h("h1", {}, "花费"),
-    h("p", { class: "lead" }, calls === 0 ? "24 小时内没有用过模型。" : [`24 小时内一共问了 ${calls} 次`, all.length > 0 && ["，花了", total(all)], "。"]),
-    data.services.length > 0 && h("section", {}, h("h2", {}, "按模型服务"),
-      h("ul", { class: "rows" }, data.services.map((s) => line({
-        name: u(s.title), about: usage(s.usage), value: [`上限 ${s.daily_cost} `, u(s.unit)], href: page(`service/${s.id}`), label: `修改${s.title}`,
-      }))),
-      h("p", { class: "hint" }, "到了 24 小时的上限就不再请求；点开能改。")),
-    data.configs.length > 0 && h("section", {}, h("h2", {}, "按模型配置"),
-      h("ul", { class: "rows" }, data.configs.map((c) => line({
-        name: u(c.title), href: page(`config/${c.id}`), label: `修改${c.title}`,
-        about: usage(c.usage, !data.services.find((s) => s.id === c.service)?.prices?.[c.model]),
-      })))),
-    data.services.length === 0 && h("div", { class: "buttons" }, h("a", { class: "button", href: page() }, "去添加模型"))];
 }
 
 // ---------- 密钥 ----------

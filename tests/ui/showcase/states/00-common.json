@@ -129,6 +129,11 @@
       ]
     },
     "secret": { "id": "router-example-com", "title": "router.example.com 的密钥", "send_to": "router.example.com", "used_by": [], "services": ["router.example.com"], "missing": false },
+    "spent": { "calls": 4, "costs": [{ "$like": "cost", "amount": 0.0021 }], "unknown_cost": 0, "failed": 0, "stopped": 0, "input_tokens": 1240, "output_tokens": 212 },
+    "used": { "$like": "spent", "kind": "app", "app": "page-digest", "name": "网页总结", "uninstalled": false },
+    "called": { "id": 12, "time": "@-20m", "kind": "app", "app": "page-digest", "name": "网页总结", "uninstalled": false, "model": "acme/quick-4", "by_command": false, "input_tokens": 312, "output_tokens": 41, "cost": { "$like": "cost", "amount": 0.0004 }, "status": "done", "place": { "run": 103 }, "unlinked": false, "deleted": false, "erased": false },
+    "used.all": { "days": 1, "total": { "$like": "spent", "calls": 7, "costs": [{ "$like": "cost", "amount": 0.0372, "estimated": true }], "input_tokens": 41240, "output_tokens": 9212 }, "used_by": [{ "$like": "used" }, { "$like": "used", "kind": "wish", "app": null, "name": null, "calls": 3, "costs": [{ "$like": "cost", "amount": 0.0351, "estimated": true }], "input_tokens": 40000, "output_tokens": 9000 }], "by_command": 0, "by_removed": 0 },
+    "called.all": { "calls": [{ "$like": "called" }, { "$like": "called", "id": 11, "time": "@-3h", "kind": "wish", "app": null, "name": null, "model": "acme/deep-4", "input_tokens": 13400, "output_tokens": 3000, "cost": { "$like": "cost", "amount": 0.0117, "estimated": true }, "place": { "wish": 88 } }], "next": null },
     "report": { "runs": 1, "requests": 5, "wishes": 0, "explanations": 0, "looks": 0, "records": 14, "bytes": 18432, "undoable": 0, "event_runs": 0, "requested": 0, "skipped_total": 0, "skipped": [] }
   },
   "answers": {
@@ -175,6 +180,8 @@
     "versions": [{ "$like": "version" }],
     "package": { "$like": "package" },
     "models": { "$like": "models" },
+    "model_usage": { "$like": "used.all" },
+    "model_calls": { "$like": "called.all" },
     "secrets": [{ "$like": "secret" }],
     "secret_store": { "place": "keyring", "why": null, "trouble": null, "lost": [], "sealed": [] },
     "rules": [],

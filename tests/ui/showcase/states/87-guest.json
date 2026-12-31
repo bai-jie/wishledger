@@ -32,6 +32,7 @@
     {"id": "guest-rules", "title": "只能操作：规则", "page": "#/rules", "like": "rules", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-auto", "title": "只能操作：自动同意", "page": "#/auto", "like": "auto", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-resources", "title": "只能操作：模型", "page": "#/resources", "like": "resources", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
+    {"id": "guest-costs", "title": "只能操作：花费", "page": "#/resources/costs", "like": "costs-many-day", "answers": {"guest": {"rights": "operate", "pages": "0"}}},
     {"id": "guest-config", "title": "只能操作：一套模型配置", "page": "#/resources/config/careful", "like": "resources-config", "answers": {"guest": {"rights": "operate", "pages": "0"}}, "steps": []},
     {"id": "guest-secrets", "title": "能批准：密钥，钥匙串锁着", "page": "#/resources", "like": "resources-secrets-locked", "answers": {"guest": {"rights": "approve", "pages": "0"}}},
     {"id": "guest-settings", "title": "只能操作：记录", "page": "#/settings", "like": "settings", "answers": {"guest": {"rights": "operate", "pages": "0"}}},

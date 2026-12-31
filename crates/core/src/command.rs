@@ -34,6 +34,7 @@ use crate::{
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
     manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
+    model_usage::{CallCursor, ModelCalls, ModelUsage},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
@@ -398,6 +399,17 @@ pub enum Command {
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
+    /// 最近几天谁用了模型、花了多少
+    ModelUsage {
+        days: u32,
+    },
+    /// 最近几天每一次问模型，新的在前，一次取一段；没有内容
+    ModelCalls {
+        days: u32,
+        /// 从上一段的 `next` 往更早取
+        #[serde(default)]
+        before: Option<CallCursor>,
+    },
     /// 新建模型服务（不写 `id`），或修改已有的
     SetModelService {
         #[serde(default)]
@@ -1243,6 +1255,8 @@ pub enum Response {
     Approvals(Vec<PendingApproval>),
     Unanswered(Vec<Unanswered>),
     Models(ModelsInfo),
+    ModelUsage(ModelUsage),
+    ModelCalls(ModelCalls),
     ModelService(ServiceInfo),
     ModelConfig {
         id: String,
