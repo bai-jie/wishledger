@@ -230,7 +230,7 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 ### 帮其他设备互相连接
 
-设备不在同一个 Wi-Fi 下时，要有一台一直开着、从外面连得到的帮忙，比如 VPS，或家里有公网地址的电脑。照 [docs/helping.md](docs/helping.md) 做。
+设备不在同一个 Wi-Fi 下时，要有一台一直开着、从外面连得到的帮忙，比如 VPS，或家里有公网地址的电脑。照 [docs/relay-setup.md](docs/relay-setup.md) 做。
 
 ### 安装（Mac）
 
