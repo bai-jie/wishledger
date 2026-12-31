@@ -8,7 +8,9 @@ mod net;
 mod relay;
 
 use std::{
+    mem::ManuallyDrop,
     os::{fd::FromRawFd, unix::net::UnixStream},
+    panic::Location,
     sync::Arc,
     time::Duration,
 };
@@ -88,12 +90,24 @@ fn exit() -> ! {
 fn stop_on_panic() {
     std::panic::set_hook(Box::new(|p| {
         // 安卓上 netdev 会故意碰一次这个再接住，因为这里没有 Java 虚拟机
-        let expected = p
-            .location()
-            .is_some_and(|l| l.file().contains("ndk-context"));
-        if !expected {
-            // SAFETY: 同上
-            unsafe { libc::_exit(101) }
+        let at = p.location();
+        if at.is_some_and(|l| l.file().contains("ndk-context")) {
+            return;
         }
+        // 只说崩在哪一行：崩的时候说的话里，可能有陌生人发来的东西
+        let why = format!("网络进程崩了：{}", at.map(place).unwrap_or_default());
+        // SAFETY: 0 号一直是核心给的 socket；用完不在这里关
+        let core = ManuallyDrop::new(unsafe { UnixStream::from_raw_fd(0) });
+        let _ = say(&core, &FromNetwork::Broken(why));
+        // SAFETY: 同上
+        unsafe { libc::_exit(101) }
     }));
+}
+
+/// 哪个包的哪个文件哪一行，不带编译那台机器上的路径。
+fn place(l: &Location) -> String {
+    let parts: Vec<_> = l.file().split('/').collect();
+    let src = parts.iter().rposition(|p| *p == "src");
+    let from = src.unwrap_or(parts.len() - 1).saturating_sub(1);
+    format!("{}:{}", parts[from..].join("/"), l.line())
 }
