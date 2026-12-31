@@ -970,7 +970,7 @@ impl Core {
             }
             s.out.insert(*device, out);
         }
-        let r = self.say(device, OFFER, &list, true);
+        let r = self.ask_line(device, OFFER, &list, true);
         let mut s = self.linking.giving.state();
         let Some(o) = s.out.get_mut(device).filter(|o| o.id == id) else {
             return Err(stale("这一份已经取消了"));
@@ -1021,7 +1021,7 @@ impl Core {
     }
 
     /// 送一句，没连着就先连上。只有肯定没有做的才再试；`repeats`：说几遍都一样的，不知道的也再试。
-    fn say(
+    fn ask_line(
         &self,
         who: &DeviceKey,
         path: &str,
@@ -1361,7 +1361,7 @@ impl Core {
             sum: sum.into(),
             secrets,
         };
-        let r = self.say(device, AGREE, &json_of(&agree), false);
+        let r = self.ask_line(device, AGREE, &json_of(&agree), false);
         // 不知道它听到没有的，也等：它可能正在给过来
         let (why, again) = match r {
             Ok(a) if a.status == 200 => return self.wait_for_values(device, &id),

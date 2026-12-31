@@ -11965,6 +11965,252 @@
         "properties": {
           "command": {
             "type": "string",
+            "const": "giving"
+          }
+        },
+        "required": [
+          "command"
+        ],
+        "description": "把密钥给自己的另一台：能给什么、给谁，别的设备要给什么，给过哪些，见 linking/giving.rs"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "give_secrets"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "default": []
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "模型服务，要连它的密钥一起给",
+            "default": []
+          },
+          "configs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "模型配置，要连它的模型服务一起给",
+            "default": []
+          },
+          "exposed": {
+            "type": "boolean",
+            "description": "它帮忙连接、从外面连得到，用户另外勾了也给",
+            "default": false
+          }
+        },
+        "required": [
+          "command",
+          "device"
+        ],
+        "description": "用户在这一台上选好、确认了，要把这些给一台自己的设备。都是编号；那台上同意以后值才离开这一台"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "stop_giving"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          }
+        },
+        "required": [
+          "command",
+          "device"
+        ],
+        "description": "那台还没有同意，不给了"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "take_secrets"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "checksum": {
+            "type": "string",
+            "description": "看的是哪一份，见 `Offered::checksum`"
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "description": "收下一条密钥。",
+              "type": "object",
+              "properties": {
+                "item": {
+                  "description": "单子里的第几条，从 0 起",
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0
+                },
+                "replace": {
+                  "description": "换掉这一条的值；没有就是新的一条",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "title": {
+                  "description": "新的一条叫什么",
+                  "type": "string",
+                  "default": ""
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "item"
+              ]
+            },
+            "default": []
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "description": "收下一个模型服务。",
+              "type": "object",
+              "properties": {
+                "item": {
+                  "type": "integer",
+                  "format": "uint",
+                  "minimum": 0
+                },
+                "existing": {
+                  "description": "就用这一台已经有的这个，它的设置不变；没有就是新的一个",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "default": null
+                },
+                "title": {
+                  "type": "string",
+                  "default": ""
+                },
+                "daily_cost": {
+                  "description": "24 小时内的上限，新的才看",
+                  "type": "number",
+                  "format": "double"
+                },
+                "daily_calls": {
+                  "type": "integer",
+                  "format": "uint32",
+                  "minimum": 0
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "item",
+                "daily_cost",
+                "daily_calls"
+              ]
+            },
+            "default": []
+          },
+          "configs": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "format": "uint",
+              "minimum": 0
+            },
+            "description": "单子里的第几套模型配置，从 0 起",
+            "default": []
+          },
+          "default": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "uint",
+            "minimum": 0,
+            "description": "这一套设成默认的；这一台一套都没有时才行",
+            "default": null
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "checksum"
+        ],
+        "description": "同意收下一台给的。没写的就是不收。存好了才返回，可能要一分钟"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "decline_secrets"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "checksum": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "checksum"
+        ],
+        "description": "不收一台给的"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
+            "const": "forget_given"
+          },
+          "device": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "secret": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "device",
+          "secret"
+        ],
+        "description": "移除了的一台手里的这条，用户已经去网站上换过了，不用再提醒"
+      },
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "command": {
+            "type": "string",
             "const": "stop_pairing"
           }
         },
@@ -54529,6 +54775,682 @@
           "result",
           "data"
         ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "giving"
+          },
+          "data": {
+            "description": "给别的设备密钥那几页要的。",
+            "type": "object",
+            "properties": {
+              "secrets": {
+                "description": "这一台能给的。整个网址都是密钥的、邮箱的授权码不能给",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "site": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "site"
+                  ]
+                }
+              },
+              "services": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "base_url": {
+                      "type": "string"
+                    },
+                    "secret": {
+                      "description": "要连这条密钥一起给",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "local": {
+                      "description": "在这台电脑或本地网络里，另一台多半用不了",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "base_url",
+                    "local"
+                  ]
+                }
+              },
+              "configs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "service": {
+                      "description": "要连这个模型服务一起给",
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "title",
+                    "service",
+                    "model"
+                  ]
+                }
+              },
+              "to": {
+                "description": "自己的几台设备，能不能给",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "why_not": {
+                      "description": "不能给的原因",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "exposed": {
+                      "description": "它帮忙连接，或帮过：从外面连得到，要另外勾一下才给",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "device",
+                    "name",
+                    "exposed"
+                  ]
+                }
+              },
+              "giving": {
+                "description": "这一台正在给的，和刚给完的",
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "titles": {
+                      "description": "给的几项叫什么",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "now": {
+                      "description": "给的一份到哪一步了。",
+                      "oneOf": [
+                        {
+                          "description": "正在告诉那台",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "telling"
+                            }
+                          },
+                          "required": [
+                            "is"
+                          ]
+                        },
+                        {
+                          "description": "等那台上的用户同意；值还没有离开这一台",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "waiting"
+                            },
+                            "seconds": {
+                              "description": "还有多少秒作废",
+                              "type": "integer",
+                              "format": "uint64",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "is",
+                            "seconds"
+                          ]
+                        },
+                        {
+                          "description": "那台同意了，正在把值给它",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "sending"
+                            }
+                          },
+                          "required": [
+                            "is"
+                          ]
+                        },
+                        {
+                          "description": "那台说存好了",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "given"
+                            }
+                          },
+                          "required": [
+                            "is"
+                          ]
+                        },
+                        {
+                          "description": "没听到答复，可能已经给到",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "unknown"
+                            }
+                          },
+                          "required": [
+                            "is"
+                          ]
+                        },
+                        {
+                          "description": "那台说没有存下",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "not_stored"
+                            }
+                          },
+                          "required": [
+                            "is"
+                          ]
+                        },
+                        {
+                          "description": "作废了，值没有离开这一台",
+                          "type": "object",
+                          "properties": {
+                            "is": {
+                              "type": "string",
+                              "const": "void"
+                            },
+                            "why": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "is",
+                            "why"
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "device",
+                    "name",
+                    "titles",
+                    "now"
+                  ]
+                }
+              },
+              "offered": {
+                "description": "别的设备要给这一台、等用户同意的",
+                "type": "array",
+                "items": {
+                  "description": "别的设备要给这一台的一份。名称是那台上写的。",
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "在这一台上叫它什么",
+                      "type": "string"
+                    },
+                    "checksum": {
+                      "description": "同意时交回来：只对这一份算数",
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "seconds": {
+                      "description": "还有多少秒作废",
+                      "type": "integer",
+                      "format": "uint64",
+                      "minimum": 0
+                    },
+                    "taking": {
+                      "description": "已经同意，正在等值来",
+                      "type": "boolean"
+                    },
+                    "secrets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "site": {
+                            "description": "只会发给它",
+                            "type": "string"
+                          },
+                          "same": {
+                            "description": "这一台已经有的、可以换掉的几条",
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "apps": {
+                                  "description": "现在哪些应用在用，写它们的名称",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "services": {
+                                  "description": "哪些模型服务在用",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title",
+                                "apps",
+                                "services"
+                              ]
+                            }
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "site",
+                          "same"
+                        ]
+                      }
+                    },
+                    "services": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "base_url": {
+                            "type": "string"
+                          },
+                          "site": {
+                            "description": "内容会发到哪个网站",
+                            "type": "string"
+                          },
+                          "secret": {
+                            "description": "用 `secrets` 里的第几条",
+                            "type": [
+                              "integer",
+                              "null"
+                            ],
+                            "format": "uint",
+                            "minimum": 0
+                          },
+                          "unit": {
+                            "type": "string"
+                          },
+                          "prices": {
+                            "description": "填过几个模型的单价",
+                            "type": "integer",
+                            "format": "uint",
+                            "minimum": 0
+                          },
+                          "local": {
+                            "type": "boolean"
+                          },
+                          "usual": {
+                            "description": "是常见的一家；不是的要在醒目处写明内容会发到那里",
+                            "type": "boolean"
+                          },
+                          "same": {
+                            "description": "这一台已经有的、地址一样的",
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ]
+                          },
+                          "daily_cost": {
+                            "description": "先填上的每天的上限，由收的一台自己定",
+                            "type": "number",
+                            "format": "double"
+                          },
+                          "daily_calls": {
+                            "type": "integer",
+                            "format": "uint32",
+                            "minimum": 0
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "base_url",
+                          "site",
+                          "unit",
+                          "prices",
+                          "local",
+                          "usual",
+                          "daily_cost",
+                          "daily_calls"
+                        ]
+                      }
+                    },
+                    "configs": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "title": {
+                            "type": "string"
+                          },
+                          "service": {
+                            "description": "`services` 里的第几个",
+                            "type": "integer",
+                            "format": "uint",
+                            "minimum": 0
+                          },
+                          "model": {
+                            "type": "string"
+                          },
+                          "params": {
+                            "description": "发给模型的参数。没写的由模型服务决定。",
+                            "type": "object",
+                            "properties": {
+                              "effort": {
+                                "description": "思考强度，如 `none`、`low`、`high`；有哪些看模型",
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "temperature": {
+                                "description": "0 到 2：越低越稳定，越高越多变",
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "format": "double"
+                              },
+                              "top_p": {
+                                "description": "0 到 1，一般不用动",
+                                "type": [
+                                  "number",
+                                  "null"
+                                ],
+                                "format": "double"
+                              },
+                              "other": {
+                                "description": "其他参数，原样发给模型服务",
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            },
+                            "additionalProperties": false
+                          }
+                        },
+                        "required": [
+                          "title",
+                          "service",
+                          "model",
+                          "params"
+                        ]
+                      }
+                    },
+                    "can_be_default": {
+                      "description": "这一台一套模型配置都没有：可以设成默认的",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "device",
+                    "name",
+                    "checksum",
+                    "time",
+                    "seconds",
+                    "taking",
+                    "secrets",
+                    "services",
+                    "configs",
+                    "can_be_default"
+                  ]
+                }
+              },
+              "given": {
+                "description": "给过、可能给过别的设备的，后给的在前",
+                "type": "array",
+                "items": {
+                  "description": "给过、可能给过一台设备的一条。",
+                  "type": "object",
+                  "properties": {
+                    "device": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "在这一台上叫它什么",
+                      "type": "string"
+                    },
+                    "secret": {
+                      "description": "密钥库里的名字；那条可能已经删了",
+                      "type": "string"
+                    },
+                    "title": {
+                      "description": "给的时候的名称；用户删除内容以后没有",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "time": {
+                      "type": "integer",
+                      "format": "int64"
+                    },
+                    "stored": {
+                      "description": "那台说过存好了；否则只知道可能给到了",
+                      "type": "boolean"
+                    },
+                    "changed": {
+                      "description": "给过以后，这里换过值，或删了",
+                      "type": "boolean"
+                    },
+                    "lost": {
+                      "description": "那台移除了：要去那个网站换掉",
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "device",
+                    "name",
+                    "secret",
+                    "site",
+                    "time",
+                    "stored",
+                    "changed",
+                    "lost"
+                  ]
+                }
+              },
+              "store": {
+                "description": "这一台的密钥存在哪里：同意以前要写明",
+                "type": "object",
+                "properties": {
+                  "place": {
+                    "description": "没有就是还没存过，第一次存时决定",
+                    "anyOf": [
+                      {
+                        "description": "密钥的值怎么存。",
+                        "oneOf": [
+                          {
+                            "description": "加密，主密钥在系统的钥匙串里",
+                            "type": "string",
+                            "const": "keyring"
+                          },
+                          {
+                            "description": "明文，只有用户自己的账号能读",
+                            "type": "string",
+                            "const": "file"
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "why": {
+                    "description": "存明文时：为什么没有用钥匙串。没有就是用户选的",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "trouble": {
+                    "description": "有加密的，但现在取不到主密钥的原因；还在等用户解锁也算",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "lost": {
+                    "description": "打不开的那几条：钥匙串里没有它的主密钥，或内容对不上。用过一次才知道",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "sealed": {
+                    "description": "改成存明文后，还加密着的那几条（不含 `lost`）",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "lost",
+                  "sealed"
+                ]
+              }
+            },
+            "required": [
+              "secrets",
+              "services",
+              "configs",
+              "to",
+              "giving",
+              "offered",
+              "given",
+              "store"
+            ]
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ]
+      },
+      {
+        "type": "object",
+        "properties": {
+          "result": {
+            "type": "string",
+            "const": "taken"
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "notice": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        },
+        "required": [
+          "result",
+          "data"
+        ],
+        "description": "收下了；`notice`：要告诉用户的，如存成了明文"
       },
       {
         "type": "object",
