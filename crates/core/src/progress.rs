@@ -21,11 +21,14 @@ use crate::{
     explain::{self, Said},
     ledger::DbResult,
     manifest::Package,
-    model_stream::{AnswerProgress, Live},
+    model_stream::{AnswerProgress, Called, Live, Seen},
     models::{Model, ModelParams, WISH},
     partial::complete,
     text::clip,
-    wish::{Wish, WishStage, WishStatus},
+    wish::{
+        Wish, WishStage, WishStatus,
+        draft::{EXAMPLES as EXAMPLES_FILE, MANIFEST as MANIFEST_FILE, SOURCE as SOURCE_FILE},
+    },
 };
 
 /// 看前几次的用时。
@@ -69,6 +72,12 @@ pub enum StepKind {
     TryExamples,
     /// 修一次运行时：用旧代码跑新例子，看是不是真的修好了
     Prove,
+    /// 查说明
+    Guide,
+    /// 看写到现在的样子
+    Read,
+    /// 换掉一段；`size` 是第几处
+    Edit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -290,8 +299,17 @@ struct Tracker {
     before: Vec<Attempt>,
     /// 上一次写的代码，和为什么没通过
     last: Option<Arc<Last>>,
+    /// 用工具改草稿时：草稿里的代码
+    draft: Option<Arc<Now>>,
     /// 现在写的这一次
     round: Round,
+}
+
+/// 草稿里现在的代码。
+struct Now {
+    source: String,
+    /// 换过几次；0 是还没有动过，不给看
+    times: u32,
 }
 
 struct Last {
@@ -304,6 +322,12 @@ struct Round {
     began: Instant,
     /// 没有表示用外部命令，或还没有准备好
     live: Option<Arc<Live>>,
+    /// 用工具改草稿时，要问好几轮：前几轮做过的
+    past: Vec<Step>,
+    /// 前几轮一共换了几处
+    edits: u64,
+    /// 这一轮开始时，草稿里的代码换过几次
+    times: u32,
     external: bool,
     recent_ms: Option<(u64, u64)>,
     types: Option<Instant>,
@@ -322,6 +346,9 @@ impl Round {
         Self {
             began: Instant::now(),
             live: None,
+            past: vec![],
+            edits: 0,
+            times: 0,
             external: false,
             recent_ms: None,
             types: None,
@@ -352,6 +379,7 @@ impl Board {
             began: now,
             before: vec![],
             last: None,
+            draft: None,
             round: Round::new(),
         });
         match w.stage {
@@ -368,7 +396,10 @@ impl Board {
                 });
                 let why = w.calls.last().map_or(&[][..], |c| &c.problems);
                 t.last = Some(Arc::new(Last {
-                    source: t.round.live.as_deref().and_then(source_of),
+                    source: match &t.draft {
+                        Some(d) => Some(d.source.clone()),
+                        None => t.round.live.as_deref().and_then(source_of),
+                    },
                     why: (why.iter().take(MAX_WHY))
                         .map(|p| clip(p, MAX_WHY_TEXT))
                         .collect(),
@@ -383,6 +414,25 @@ impl Board {
     pub(crate) fn wish_external(&self, id: i64) {
         if let Some(t) = lock(&self.wishes).get_mut(&id) {
             t.round.external = true;
+        }
+    }
+
+    /// 用工具改草稿：开始时，和每次改了代码以后，草稿里的代码。`seen`：可以给用户看了。
+    pub(crate) fn wish_draft(&self, id: i64, source: &str, seen: bool) {
+        if let Some(t) = lock(&self.wishes).get_mut(&id) {
+            let times = t.draft.as_ref().map_or(0, |d| d.times) + u32::from(seen);
+            t.draft = Some(Arc::new(Now {
+                source: source.into(),
+                times,
+            }));
+        }
+    }
+
+    /// 模型用不了工具，改为整份写，从头记起。
+    pub(crate) fn wish_whole(&self, id: i64) {
+        if let Some(t) = lock(&self.wishes).get_mut(&id) {
+            t.draft = None;
+            t.round = Round::new();
         }
     }
 
@@ -493,8 +543,21 @@ impl Core {
         let recent = self.recent_ms(m)?;
         let live = Arc::new(Live::default());
         if let Some(t) = lock(&self.progress.wishes).get_mut(&id) {
+            if let Some(d) = &t.draft {
+                // 一轮长短差很多，和以前的比不出什么
+                if let Some(old) = &t.round.live {
+                    let edits = old.seen().calls.iter().filter(|c| c.name == "edit").count();
+                    t.round.past = steps(&t.round, Instant::now());
+                    // 很快就有回音的不必留着
+                    let wait = |k| matches!(k, StepKind::Queued | StepKind::Waiting);
+                    t.round.past.retain(|s| !wait(s.kind) || s.ms > 3000);
+                    t.round.edits += edits as u64;
+                }
+                t.round.times = d.times;
+            } else {
+                t.round.recent_ms = recent;
+            }
             t.round.live = Some(live.clone());
-            t.round.recent_ms = recent;
         }
         Ok(live)
     }
@@ -526,7 +589,9 @@ impl Core {
         let now = Instant::now();
         let live = t.round.live.as_deref();
         let message = live.and_then(|l| {
-            let v = complete(&l.text())?;
+            let calls = l.seen().calls;
+            let told = (calls.iter().rev()).find(|c| c.name == "check" || c.name == "reply");
+            let v = complete(&told.map_or_else(|| l.text(), |c| c.arguments.clone()))?;
             let m = v["message"].as_str()?.trim();
             (!m.is_empty()).then(|| clip(m, MAX_MESSAGE))
         });
@@ -550,12 +615,28 @@ impl Core {
     fn code_progress(&self, id: i64, t: &Tracker, seen: &CodeSeen) -> Option<CodeProgress> {
         let live = t.round.live.as_deref()?;
         let now = live.seen();
-        let source = source_of(live).unwrap_or_default();
-        let mark = format!("{}.{}", t.before.len(), now.times);
-        // 后面又写了别的字段，或已经在检查，代码就是写完了
-        let whole = t.round.types.is_some()
-            || (now.fields.iter().position(|(f, _)| f.name == SOURCE))
-                .is_some_and(|i| i + 1 < now.fields.len());
+        let (source, mark, whole) = match &t.draft {
+            Some(d) => match writing(&now).filter(|_| d.times == t.round.times) {
+                // 换上以后就是下一次的，看的人接着看，不用重来
+                Some((s, whole)) => (s, format!("{}.{}", d.times + 1, now.times), whole),
+                None => {
+                    let s = match d.times {
+                        0 => String::new(),
+                        _ => d.source.clone(),
+                    };
+                    (s, format!("{}.1", d.times), d.times > 0)
+                }
+            },
+            None => (
+                source_of(live).unwrap_or_default(),
+                now.times.to_string(),
+                // 后面又写了别的字段，代码就是写完了
+                (now.fields.iter().position(|(f, _)| f.name == SOURCE))
+                    .is_some_and(|i| i + 1 < now.fields.len()),
+            ),
+        };
+        let mark = format!("{}.{mark}", t.before.len());
+        let whole = whole || t.round.types.is_some();
         let all = upto(&source, MAX_CODE);
         let from = match seen.mark == mark && all.is_char_boundary(seen.from) {
             true => seen.from,
@@ -691,6 +772,40 @@ fn source_of(live: &Live) -> Option<String> {
     }
 }
 
+/// 正在用 `write` 写的代码，和写完了没有。
+fn writing(now: &Seen) -> Option<(String, bool)> {
+    let at = (now.calls.iter())
+        .rposition(|c| c.name == "write" && file_of(c) == Some(StepKind::Code))?;
+    let mut v = complete(&now.calls[at].arguments)?;
+    match v["content"].take() {
+        Value::String(s) if !s.is_empty() => Some((s, at + 1 < now.calls.len())),
+        _ => None,
+    }
+}
+
+/// 写到一半的参数里说的是哪个文件：只认草稿里的三个。
+fn file_of(c: &Called) -> Option<StepKind> {
+    let v = complete(&c.arguments)?;
+    Some(match v["file_path"].as_str()? {
+        MANIFEST_FILE => StepKind::Manifest,
+        SOURCE_FILE => StepKind::Code,
+        EXAMPLES_FILE => StepKind::Examples,
+        _ => return None,
+    })
+}
+
+/// 一次工具调用算哪一步。
+fn step_of(c: &Called) -> Option<StepKind> {
+    Some(match c.name.as_str() {
+        "guide" => StepKind::Guide,
+        "read" => StepKind::Read,
+        "edit" => StepKind::Edit,
+        "write" => file_of(c)?,
+        "check" | "reply" => StepKind::Message,
+        _ => return None,
+    })
+}
+
 /// 开头最多这么多字节，不切开一个字。
 fn upto(s: &str, max: usize) -> &str {
     &s[..s.floor_char_boundary(max)]
@@ -742,19 +857,38 @@ fn steps(r: &Round, now: Instant) -> Vec<Step> {
             }
         }
     }
+    if let Some(l) = &r.live {
+        let mut edits = r.edits;
+        for c in l.seen().calls {
+            let Some(kind) = step_of(&c) else { continue };
+            let size = match kind {
+                StepKind::Edit => {
+                    edits += 1;
+                    Some(edits)
+                }
+                StepKind::Code => complete(&c.arguments)
+                    .and_then(|v| Some(v["content"].as_str()?.lines().count() as u64)),
+                _ => None,
+            };
+            // 接连几处算一步
+            match all.last_mut().filter(|(k, ..)| *k == kind) {
+                Some(last) => last.2 = size,
+                None => all.push((kind, c.began, size)),
+            }
+        }
+    }
     all.extend(r.types.map(|t| (StepKind::Types, t, None)));
     all.extend(r.examples.map(|t| (StepKind::TryExamples, t, None)));
     all.extend(r.prove.map(|t| (StepKind::Prove, t, None)));
     let ends: Vec<_> = (all.iter().skip(1).map(|(_, t, _)| *t))
         .chain([now])
         .collect();
-    (all.iter().zip(ends))
-        .map(|((kind, from, size), to)| Step {
-            kind: *kind,
-            ms: ms(*from, to),
-            size: *size,
-        })
-        .collect()
+    let now = (all.iter().zip(ends)).map(|((kind, from, size), to)| Step {
+        kind: *kind,
+        ms: ms(*from, to),
+        size: *size,
+    });
+    (r.past.iter().cloned()).chain(now).collect()
 }
 
 #[cfg(test)]

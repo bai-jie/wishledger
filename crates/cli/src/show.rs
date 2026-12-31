@@ -1370,6 +1370,9 @@ fn wish_step(p: &WishProgress, before: Option<usize>) -> Vec<String> {
         Some(StepKind::Examples) => "在写例子…",
         Some(StepKind::Types) => "正在检查类型…",
         Some(StepKind::TryExamples) => "正在跑例子…",
+        Some(StepKind::Guide) => "在看说明…",
+        Some(StepKind::Read) => "在看写到现在的样子…",
+        Some(StepKind::Edit) => "在改要变的地方…",
         Some(StepKind::Prove) => "正在用旧代码跑新例子，看是不是真的修好了…",
     };
     out.push(now.into());
@@ -1410,7 +1413,7 @@ pub fn wish(w: &Wish) -> String {
     }
     for (i, c) in w.calls.iter().enumerate() {
         let model = esc(c.model.as_deref().unwrap_or("未知模型"));
-        let _ = write!(out, "\n第 {} 次写（{model}", i + 1);
+        let _ = write!(out, "\n第 {} 次问模型（{model}", i + 1);
         if let Some(c) = &c.cost {
             let _ = write!(out, "，{}", crate::models::cost(c, "估算"));
         }
@@ -1448,6 +1451,9 @@ pub fn wish(w: &Wish) -> String {
     let told = |why: &&String| w.error.as_ref().is_some_and(|e| e.contains(*why));
     if let Some(why) = w.stuck.as_ref().filter(|why| !told(why)) {
         let _ = write!(out, "\n接不下去了：{}", esc(why));
+    }
+    if let Some(k) = &w.kept {
+        let _ = write!(out, "\n{}", esc(k));
     }
     let next = match w.status {
         _ if w.erased || w.uninstalled || w.stuck.is_some() => None,

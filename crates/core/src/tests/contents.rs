@@ -434,6 +434,7 @@ fn wishes_keep_their_input_and_can_be_erased() {
         panic!()
     };
     e.run(Command::AcceptWishNotice { to: n.to });
+    e.sys().core().pretend_no_tools();
     e.run(Command::SetRecordInput {
         app: None,
         on: true,

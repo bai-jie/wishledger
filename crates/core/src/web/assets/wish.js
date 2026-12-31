@@ -185,7 +185,7 @@ async function one(root, { id }) {
     // 正看着时做好了、有界面可看的，换到旁边接着改的那一页；以后再来看这一页的留在这里
     if (watched && w.status === "installed" && made?.ui) return replace(`#/bench/${wish}`);
     // 做好以后启用、停用、换了版本，这一页也跟着变
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, review,
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, review,
       made && [made.name, made.status, made.active?.version, made.pending?.version]]);
     if (stopped || turn.late() || drawn === seen) return;
     seen = drawn;
@@ -207,6 +207,7 @@ async function one(root, { id }) {
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
         told ? afresh : !w.stuck && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
       w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
+      w.kept && h("p", { class: "hint" }, `${w.kept}。`),
       again(w),
       w.result && result(w, review, made),
       extras(w, review, action("删除这次许愿的内容…", async () => {
@@ -292,9 +293,9 @@ function extras(w, review, remove) {
 
 function calls(w) {
   if (w.calls.length === 0) return null;
-  return h("details", {}, h("summary", {}, h("span", {}, `写了 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)])),
+  return h("details", {}, h("summary", {}, h("span", {}, `问了模型 ${w.calls.length} 次`, w.costs.length > 0 && ["，共", total(w.costs)])),
     h("ol", { class: "plain calls" }, w.calls.map((c) => h("li", {}, time(c.time), " ", u(c.model ?? "未知模型"),
-      c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : w.erased ? "" : "：没有问题"))),
+      c.problems.length ? [`：检查出 ${c.problems.length} 个问题`, block(c.problems.join("\n"), { max: 20 })] : ""))),
     !w.erased && sent("看每次发出去的和模型写的", () => run("wish_calls", { wish: w.id })));
 }
 

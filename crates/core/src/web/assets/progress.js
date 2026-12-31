@@ -75,6 +75,9 @@ const steps = {
   types: ["检查代码"],
   try_examples: ["自己试用一遍"],
   prove: ["和旧代码对比，看是不是真的修好了"],
+  guide: ["看说明"],
+  read: ["看写到现在的样子"],
+  edit: ["改要变的地方", (n) => `第 ${n} 处`],
 };
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
@@ -231,7 +234,7 @@ export function codeNow() {
       }
       set(note, !c ? (p.steps.some((s) => s.kind === "external") ? "这次用外部命令写，写完才看得到代码。" : "还没有开始写。")
         : have === "" ? "还没有写到代码。"
-        : `${nth > 1 ? `第 ${nth} 次写，` : ""}${c.whole ? "代码写完了，还没有检查完。" : "正在写。"}${c.cut ? "太长了，后面的不显示。" : ""}`);
+        : `${nth > 1 ? `第 ${nth} 次写，` : ""}${!c.whole ? "正在写。" : p.steps.some((s) => s.kind === "edit") ? "已经改好的都在这里，还没有检查完。" : "代码写完了，还没有检查完。"}${c.cut ? "太长了，后面的不显示。" : ""}`);
       const blame = JSON.stringify(c?.why ?? []);
       if (blame !== blamed) {
         blamed = blame;

@@ -31234,6 +31234,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "kept": {
+                "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -32550,6 +32557,13 @@
                 },
                 "stuck": {
                   "description": "不能再回答、不能接着做的原因，如应用换了版本。读的时候算出来，不存",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "kept": {
+                  "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
                   "type": [
                     "string",
                     "null"
@@ -33887,6 +33901,13 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "kept": {
+                      "description": "停下时写到一半的还留着，接着做会从那里改：一句话说写了多少。读的时候算出来，不存，\n系统退出就没有了",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -34289,6 +34310,21 @@
                           "description": "修一次运行时：用旧代码跑新例子，看是不是真的修好了",
                           "type": "string",
                           "const": "prove"
+                        },
+                        {
+                          "description": "查说明",
+                          "type": "string",
+                          "const": "guide"
+                        },
+                        {
+                          "description": "看写到现在的样子",
+                          "type": "string",
+                          "const": "read"
+                        },
+                        {
+                          "description": "换掉一段；`size` 是第几处",
+                          "type": "string",
+                          "const": "edit"
                         }
                       ]
                     },

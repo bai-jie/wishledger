@@ -793,6 +793,7 @@ fn wishes_can_use_a_model_config() {
         }
     };
     e.run(Command::AcceptWishNotice { to: n.to });
+    e.sys().core().pretend_no_tools();
     let example = |name: &str| {
         json!({"name": name, "requests": [
             {"capability": "notify", "args": {"title": "好", "body": "你好"}, "reply": {"ok": {"delivered": true}}}
@@ -988,6 +989,7 @@ fn wishes_do_not_compare_other_units_with_the_dollar_limit() {
         panic!()
     };
     e.run(Command::AcceptWishNotice { to: n.to });
+    e.sys().core().pretend_no_tools();
     let wish = || -> Wish {
         let r = e.run(Command::Wish {
             text: "跟我打招呼".into(),

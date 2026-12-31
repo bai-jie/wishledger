@@ -314,7 +314,9 @@ impl Core {
             .filter(|c| Some(*c) != by)
             .collect();
         let now = self.now();
-        self.store.tx(|tx| erase_in(tx, what, by, now, running))?
+        let r = self.store.tx(|tx| erase_in(tx, what, by, now, running))?;
+        self.forget_drafts();
+        r
     }
 }
 

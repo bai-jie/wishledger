@@ -169,6 +169,7 @@ export async function show(root, { id, query }) {
       said?.by === "llm" && h("div", { class: "bench-said" }, h("small", {}, "模型说"), inlineOrBlock(said.text)),
       w.error && inlineOrBlock(w.error),
       w.stuck && h("p", { class: "hint" }, u(w.stuck)),
+      w.kept && h("p", { class: "hint" }, `${w.kept}。`),
       w.status !== "question" && !w.stuck && !w.erased && !w.uninstalled && h("div", { class: "buttons" }, action("再试一次", async () => {
         if (!(await agree())) return;
         await run("reply_wish", { wish: w.id, text: "" });

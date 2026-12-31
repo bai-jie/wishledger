@@ -750,6 +750,7 @@ impl World {
             panic!()
         };
         e.run(Command::AcceptWishNotice { to: n.to });
+        e.sys().core().pretend_no_tools();
         f.says(&json!({"outcome": "question", "message": mark("wish-question")}).to_string());
         f.says(&json!({"outcome": "impossible", "message": mark("wish-impossible")}).to_string());
         let text = mark("wish-text") + &big("wish-text-big");

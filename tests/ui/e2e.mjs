@@ -1028,7 +1028,7 @@ async function wishes() {
   await click("代码，", ".source", false);
   await see("await notify");
   await shot("许愿结果");
-  await click("写了 2 次", undefined, false);
+  await click("问了模型 2 次", undefined, false);
   await click("看每次发出去的和模型写的");
   await click("发出去的内容", "ol li:first-child");
   await shot("许愿-发出去的", { only: ["", "-手机"] });
