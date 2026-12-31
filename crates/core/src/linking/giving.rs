@@ -12,7 +12,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    sync::{Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -21,14 +21,17 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::{introduce::was_introduced, not_ready, words::has_helped};
+use super::{hello, introduce::was_introduced, not_ready, words::has_helped};
 use crate::{
     builtin::changes::{hex, sha256},
     command::{CommandError, CommandErrorCode, CommandResult},
     core::Core,
     devices::{Device, DeviceKey, devices_in, tidy},
     ledger::{DbResult, NewRecord, RecordType, append},
-    link::ask::{Answer, Unanswered},
+    link::{
+        ask::{Answer, Unanswered},
+        links::Line,
+    },
     models::{
         ModelConfig, ModelParams, ModelService, Price, add_config, add_service, check_given_config,
         check_given_service, configs_in, services_in, use_by_default,
@@ -57,6 +60,8 @@ const LASTS: Duration = Duration::from_secs(600);
 const WAITS: Duration = Duration::from_secs(60);
 /// 送一句，连不上时试多久。
 const TRIES: Duration = Duration::from_secs(20);
+/// 没有说成，歇多久再试。
+const PAUSE: Duration = Duration::from_millis(200);
 /// 没听到答复的，多久去问一次。
 const ASKS: Duration = Duration::from_secs(15);
 /// 一台设备在 [`DAY`] 里最多为它弹几次通知；再多的只在页面上看得到。
@@ -965,7 +970,7 @@ impl Core {
             }
             s.out.insert(*device, out);
         }
-        let r = self.say(device, OFFER, &list);
+        let r = self.say(device, OFFER, &list, true);
         let mut s = self.linking.giving.state();
         let Some(o) = s.out.get_mut(device).filter(|o| o.id == id) else {
             return Err(stale("这一份已经取消了"));
@@ -992,21 +997,49 @@ impl Core {
         Ok(())
     }
 
-    /// 送一句；没连着就先连上。只有肯定没有做的才再试。
-    fn say(&self, who: &DeviceKey, path: &str, body: &[u8]) -> Result<Answer, Unanswered> {
-        let end = Instant::now() + TRIES;
+    /// 先打个招呼：留着的流可能早就断了，要问过才知道。招呼打几遍都一样，要紧的那一句不拿来试。
+    fn meet(&self, who: &DeviceKey, end: Instant) -> Result<Arc<Line>, Unanswered> {
         loop {
             let line = self.link_to(who).map_err(Unanswered::NotDone)?;
+            let own = self.hello_to(who).ok().flatten();
+            let own = own.ok_or_else(|| Unanswered::NotDone("不认得这台设备了".into()))?;
             let r = match line.now().up {
-                true => Some(line.ask(path, body)),
-                false => line.reach(path, body),
+                true => Some(line.ask(hello::PATH, &own)),
+                false => line.reach(hello::PATH, &own),
             };
-            match r {
-                Some(Err(Unanswered::NotDone(_))) | None if Instant::now() < end => {}
-                Some(r) => return r,
-                None => return Err(Unanswered::NotDone("一直没有连上".into())),
+            let why = match r {
+                Some(Ok(_)) => return Ok(line),
+                Some(Err(e @ Unanswered::Refused(_))) => return Err(e),
+                Some(Err(e)) => e.why(),
+                None => "一直没有连上".into(),
+            };
+            if Instant::now() >= end || self.is_closing() {
+                return Err(Unanswered::NotDone(why));
             }
-            std::thread::sleep(Duration::from_millis(200));
+            std::thread::sleep(PAUSE);
+        }
+    }
+
+    /// 送一句，没连着就先连上。只有肯定没有做的才再试；`repeats`：说几遍都一样的，不知道的也再试。
+    fn say(
+        &self,
+        who: &DeviceKey,
+        path: &str,
+        body: &[u8],
+        repeats: bool,
+    ) -> Result<Answer, Unanswered> {
+        let end = Instant::now() + TRIES;
+        loop {
+            let r = self.meet(who, end)?.ask(path, body);
+            let again = match &r {
+                Err(Unanswered::NotDone(_)) => true,
+                Err(Unanswered::Unknown(_)) => repeats,
+                _ => false,
+            };
+            if !again || Instant::now() >= end {
+                return r;
+            }
+            std::thread::sleep(PAUSE);
         }
     }
 
@@ -1100,74 +1133,73 @@ impl Core {
         }
     }
 
-    /// **发值**：先记下“可能给过”，再发，只发给连着的那台，听到“存好了”才算给过。
+    /// **发值**：连上以后先记下“可能给过”，马上再发；听到“存好了”才算给过。
     /// 肯定没有做的可以再发；不知道做了没有的绝不再发。
     fn send_values(&self, who: &DeviceKey, out: &Out, v: Values) {
         let which: Vec<_> = v.values.iter().map(|(i, _)| *i).collect();
-        let set = |now| self.linking.giving.set(who, &out.id, now);
+        // 一次写好，免得变长时留下旧的副本
+        let mut body = Vec::with_capacity(MOST_VALUES + 1024);
+        serde_json::to_writer(&mut body, &v).expect("能写成 JSON");
+        drop(v);
+        let now = self.send_body(who, out, &which, &body);
+        wipe(&mut body);
+        self.linking.giving.set(who, &out.id, now);
+    }
+
+    fn send_body(&self, who: &DeviceKey, out: &Out, which: &[usize], body: &[u8]) -> Now {
+        let (end, mut noted) = (Instant::now() + TRIES, false);
+        let r = loop {
+            let line = match self.meet(who, end) {
+                Ok(line) => line,
+                // 前面可能发出去了一半，不能说没有给过
+                Err(_) if noted => return Now::Unknown,
+                Err(_) => return Now::Void("那台断开了，没有给它".into()),
+            };
+            if !noted {
+                match self.note_giving(who, out, which) {
+                    Ok(true) => noted = true,
+                    Ok(false) => return Now::Void("它已经不是能给的设备了".into()),
+                    Err(e) => {
+                        eprintln!("记不下给了哪些密钥，没有给：{e}");
+                        return Now::Void("记不进账本，没有给".into());
+                    }
+                }
+            }
+            match line.ask(VALUES, body) {
+                Err(Unanswered::NotDone(_)) if Instant::now() < end => std::thread::sleep(PAUSE),
+                r => break r,
+            }
+        };
+        let (now, stored) = match &r {
+            Ok(a) if a.status == 200 => (Now::Given, true),
+            // 它说没有存下，但值已经到过它手里
+            Ok(_) => (Now::NotStored, false),
+            // 留着，连上以后问一句
+            Err(_) => return Now::Unknown,
+        };
         let noted = self.store.tx(|tx| {
-            // 和记下来在同一个事务里再查一次：刚移除的不给
+            let sql = "UPDATE given_secrets SET stored = ?2, ask = 0 WHERE gift = ?1";
+            tx.execute(sql, params![out.id, stored])
+        });
+        if let Err(e) = noted {
+            eprintln!("记不下那台存好了没有：{e}");
+        }
+        now
+    }
+
+    /// 就要给了：和记下来在同一个事务里再查一次，刚移除的不给。
+    fn note_giving(&self, who: &DeviceKey, out: &Out, which: &[usize]) -> DbResult<bool> {
+        let noted = self.store.tx(|tx| {
             let d = match may_share(tx, who)? {
                 Ok((d, helps)) if !helps || out.exposed => d,
                 _ => return Ok(false),
             };
             let l = serde_json::from_slice(&out.list).expect("自己写的");
-            hand_over(tx, self.now(), &d, out, &l, &which)?;
+            hand_over(tx, self.now(), &d, out, &l, which)?;
             Ok(true)
-        });
-        match noted {
-            Ok(true) => {}
-            Ok(false) => return set(Now::Void("它已经不是能给的设备了".into())),
-            Err(e) => {
-                eprintln!("记不下给了哪些密钥，没有给：{e}");
-                return set(Now::Void("记不进账本，没有给".into()));
-            }
-        }
+        })?;
         self.linking.giving.state().quiet = false;
-        // 一次写好，免得变长时留下旧的副本
-        let mut body = Vec::with_capacity(MOST_VALUES + 1024);
-        serde_json::to_writer(&mut body, &v).expect("能写成 JSON");
-        drop(v);
-        let (end, mut tried, mut r) = (Instant::now() + TRIES, false, None);
-        while Instant::now() < end && !self.is_closing() {
-            let Ok(line) = self.link_to(who) else { break };
-            if line.now().up {
-                match line.ask(VALUES, &body) {
-                    // 可能发了一半：还是算可能给过
-                    Err(Unanswered::NotDone(_)) => tried = true,
-                    done => {
-                        r = Some(done);
-                        break;
-                    }
-                }
-            } else {
-                // 先打个招呼连上，值不拿来试
-                self.greet(who, Duration::ZERO);
-            }
-            std::thread::sleep(Duration::from_millis(200));
-        }
-        wipe(&mut body);
-        let (now, sql) = match &r {
-            Some(Ok(a)) if a.status == 200 => (
-                Now::Given,
-                "UPDATE given_secrets SET stored = 1, ask = 0 WHERE gift = ?1",
-            ),
-            // 它说没有存下，但值已经到过它手里
-            Some(Ok(_)) => (
-                Now::NotStored,
-                "UPDATE given_secrets SET ask = 0 WHERE gift = ?1",
-            ),
-            None if !tried => (
-                Now::Void("那台断开了，没有给它".into()),
-                "DELETE FROM given_secrets WHERE gift = ?1",
-            ),
-            // 留着，连上以后问一句
-            _ => return set(Now::Unknown),
-        };
-        if let Err(e) = self.store.tx(|tx| tx.execute(sql, [&out.id])) {
-            eprintln!("记不下那台存好了没有：{e}");
-        }
-        set(now);
+        Ok(noted)
     }
 
     /// 没听到答复的，连上以后问一句存好了没有。那台没有存的，从此不收这一份。常驻进程每秒调用一次。
@@ -1242,8 +1274,13 @@ impl Core {
             if s.inn.get(who).is_some_and(|x| x.take.is_some()) {
                 return Answer::text(429, "正在收上一份");
             }
+            // 那台没听到答复，又说了一遍
+            let sum = checksum(who, &me, body);
+            if s.inn.get(who).is_some_and(|x| x.sum == sum) {
+                return Answer::text(200, "等用户同意");
+            }
             let new = In {
-                sum: checksum(who, &me, body),
+                sum,
                 until: Instant::now() + LASTS,
                 time: self.now(),
                 list: l,
@@ -1324,7 +1361,7 @@ impl Core {
             sum: sum.into(),
             secrets,
         };
-        let r = self.say(device, AGREE, &json_of(&agree));
+        let r = self.say(device, AGREE, &json_of(&agree), false);
         // 不知道它听到没有的，也等：它可能正在给过来
         let (why, again) = match r {
             Ok(a) if a.status == 200 => return self.wait_for_values(device, &id),

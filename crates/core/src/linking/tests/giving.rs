@@ -693,6 +693,55 @@ fn cut_anywhere_nothing_is_given_without_a_note() {
     }
 }
 
+/// 线很慢，正好在路上断开：值在路上丢了，和存好了、答复丢了。两种书房都只知道“可能给过”，不再发，
+/// 连上以后问一句就分得清。
+#[test]
+fn lost_on_the_way_is_told_apart_later() {
+    let net = Net::new();
+    let [desk, phone] = pair(&net);
+    for stored in [false, true] {
+        let title = if stored { "存好了" } else { "丢了" };
+        let id = desk.secret(title, SITE, &format!("{KEY}-{stored}")).id;
+        desk.run(desk.gives(&phone, &[&id]));
+        let c = take_all(&phone.offered());
+        phone.core().linking.giving.hurry(Duration::from_secs(5));
+        net.wires.slow(Duration::from_millis(150));
+        let sys = phone.sys().clone();
+        let taking = std::thread::spawn(move || sys.execute(c).is_ok());
+        let has = || phone.giving().secrets.iter().any(|s| s.title == title);
+        let row = || desk.giving().given.into_iter().find(|g| g.secret == id);
+        if stored {
+            until("存好", || is(has()));
+        } else {
+            until("记下可能给过", row);
+            // 让它全发出去，还在路上
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        net.wires.cut();
+        until("没听到答复", || is(desk.state() == GivingNow::Unknown));
+        assert!(!row().unwrap().stored);
+        net.wires.slow(Duration::ZERO);
+        let want = if stored {
+            GivingNow::Given
+        } else {
+            GivingNow::NotStored
+        };
+        until("问到了", || {
+            for one in [&desk, &phone] {
+                one.core().linking.giving.ask_now();
+                one.core().linking.state().greeted.clear();
+                one.sys().tick().unwrap();
+            }
+            is(desk.state() == want)
+        });
+        assert_eq!((taking.join().unwrap(), has()), (stored, stored));
+        // 说没有存的，也还是算可能给过
+        assert_eq!(row().unwrap().stored, stored);
+    }
+    desk.leaks_nothing(KEY);
+    phone.leaks_nothing(KEY);
+}
+
 /// 值到了、答复丢了：不再发，问一句就知道；问过说没有的，晚到的不收。
 #[test]
 fn an_unheard_answer_is_asked_about_once_connected() {

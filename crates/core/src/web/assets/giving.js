@@ -35,14 +35,14 @@ export function toChange(all, redraw) {
   return lost.length > 0 && h("section", {}, h("h2", {}, "要换掉的密钥"),
     h("p", {}, "移除设备不能把它手里的密钥删掉，它也可能又给了别的设备。到下面的网站作废旧的、换成新的，再点“换过了”。"),
     h("ul", { class: "rows" }, lost.map((x) => h("li", {}, h("div", { class: "row" },
-      h("span", { class: "row-main" }, h("strong", {}, u(x.site)), h("p", {}, x.title && [u(x.title), "，"], history(x), "给“", u(x.name), "”")),
+      h("span", { class: "row-main" }, h("strong", {}, u(x.site)), h("p", {}, x.title && [u(x.title), "，"], history(x), "“", u(x.name), "”")),
       action("换过了", async () => {
         await run("forget_given", { device: x.device, secret: x.secret });
         await redraw(true);
       }))))));
 }
 
-const history = (x) => [time(x.time), x.stored ? "给过" : "可能给过"];
+const history = (x) => [time(x.time), x.stored ? "，给过" : "，可能给过"];
 
 /** 一台设备那一页上的：去给它，和给过它什么。 */
 export function giveIt(g, x) {
@@ -94,7 +94,7 @@ function progress(x, redraw) {
     void: ["没有给", [u(x.now.why ?? ""), "。密钥没有离开这一台。"]],
   }[x.now.is];
   const bad = ["unknown", "not_stored", "void"].includes(x.now.is);
-  return h("div", { class: bad ? "attention" : "resource", role: "status" }, h("strong", {}, say[0]), h("p", {}, say[1]), h("p", { class: "hint" }, names),
+  return h("div", { class: bad ? "attention" : "resource", role: "status" }, h("div", { class: "app-main" }, h("strong", {}, say[0]), h("p", {}, say[1]), h("p", { class: "hint" }, names)),
     x.now.is === "waiting" && h("div", { class: "buttons" }, action("不给了", async () => {
       await run("stop_giving", { device: x.device });
       await redraw();
@@ -205,7 +205,7 @@ export async function take(root, key) {
 /** 收不收、怎么收一样。`ways`：`[值, 字, 选了才显示的]`；第一种是先选上的。 */
 function way(name, title, about, ways) {
   let now = ways[0][0];
-  const more = h("div", { "aria-live": "polite" });
+  const more = h("div", { class: "more", "aria-live": "polite" });
   const say = () => fill(more, ways.find(([v]) => v === now)[2]);
   const box = h("fieldset", { class: "terms" }, h("legend", {}, title), about,
     ways.map(([v, text], i) => h("label", { class: "check" },
@@ -263,7 +263,7 @@ function taking(x, done) {
     if (x.can_be_default && byDefault.checked && wanted.length > 0) c.default = x.configs.length > 1 ? Number(which.value) : wanted[0];
     await done(c);
   };
-  const k = keeping(`gift-${x.checksum}`, {}, secrets.map((s) => s.box), services.map((s) => s.box),
+  const k = keeping(`gift-${x.checksum}`, { class: "gift" }, secrets.map((s) => s.box), services.map((s) => s.box),
     configs.length > 0 && h("fieldset", { class: "terms" }, h("legend", {}, "模型配置"), configs.map((c) => c.box)),
     x.can_be_default && configs.length > 0 && h("label", { class: "check" }, byDefault, h("span", {}, "设成默认模型：这一台还没有别的模型，许愿、解释和应用都会用它")),
     x.can_be_default && configs.length > 1 && which,
