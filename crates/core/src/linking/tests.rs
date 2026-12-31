@@ -402,6 +402,10 @@ fn a_broken_stream_does_not_break_the_pairing() {
     let (desk, phone) = (net.one("书房"), net.one("手机"));
     let answer = phone.join(&desk.code());
     let first = desk.guest();
+    // 手机也知道连上了再断：一次也没有连上过的，它不会再试
+    until("手机也连上", || {
+        is(matches!(phone.now(), PairingNow::Waiting { .. }))
+    });
     net.wires.cut();
     let now = until("发现断了，又回来", || {
         let g = desk.guest();
