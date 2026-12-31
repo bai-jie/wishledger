@@ -319,12 +319,22 @@ case $kind in
     never '经中转'
     ;;
   removed)
-    # 从名单里拿掉，正在用的马上断；放回去又能用
-    { sleep 5; echo '-- 拿掉'; cat "$log/computer.pub" >"$log/allow"; sleep 8; echo '-- 放回'; cat "$log/phone.pub" >>"$log/allow"; } &
+    # 从名单里拿掉，正在用的 3 秒内断；放回去又能用
+    {
+      sleep 5; echo '-- 拿掉'; cat "$log/computer.pub" >"$log/allow"
+      for _ in $(seq 30); do
+        sed -n '/^名单里有 1 台/,$p' "$log/relay" | grep -q '^连着 1 台' && { : >"$log/cut"; break; }
+        sleep 0.1
+      done
+      sleep 8; echo '-- 放回'; cat "$log/phone.pub" >>"$log/allow"
+    } &
     to --seconds 45 --megabytes 0
     grep -A1 名单里有 "$log/relay"
+    [ -e "$log/cut" ] || { echo "拿掉以后没有马上断"; cat "$log/relay"; exit 1; }
     says '经中转'
-    says '又连上了'
+    # 断着时问的那一次有时一直等到放回去才答，就没有“断了”可说：答成了的里面有一次等过了断着的那 8 秒，也算又能用
+    slowest=$(sed -n 's/.*最慢 \([0-9]*\).*/\1/p' "$log/to")
+    [ "${slowest:-0}" -ge 8000 ] || says '又连上了'
     ;;
   flood)
     command -v python3 >/dev/null || { echo "跳过：没有 python3"; exit 0; }

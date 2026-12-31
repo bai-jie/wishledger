@@ -867,7 +867,7 @@ mod tests {
 
     #[test]
     fn waiting_for_permission_does_not_pile_up_old_notices() {
-        let (a, b) = (Key::Waiting(1), Key::MoreWaiting);
+        let (a, b) = (Key::Waiting("1".into()), Key::MoreWaiting);
         let update = Do::Update {
             key: b.clone(),
             title: "3 个".into(),

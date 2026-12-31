@@ -17,6 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use ::aws_lc_rs::signature::Ed25519KeyPair;
 use rustls::{
     ClientConfig, ClientConnection, Connection, DigitallySignedStruct, DistinguishedName, Error,
     ServerConfig, ServerConnection, SignatureScheme,
@@ -62,6 +63,7 @@ impl DeviceKey {
 pub struct Identity {
     key: DeviceKey,
     shown: Arc<CertifiedKey>,
+    signer: Ed25519KeyPair,
     provider: Arc<CryptoProvider>,
 }
 
@@ -69,8 +71,7 @@ impl Identity {
     /// 新的一把，返回要存进密钥库的私钥（PKCS#8）。
     pub fn generate() -> Result<(Vec<u8>, Self), String> {
         let random = ::aws_lc_rs::rand::SystemRandom::new();
-        let private = ::aws_lc_rs::signature::Ed25519KeyPair::generate_pkcs8(&random)
-            .map_err(|_| "生成不了设备的私钥")?;
+        let private = Ed25519KeyPair::generate_pkcs8(&random).map_err(|_| "生成不了设备的私钥")?;
         let private = private.as_ref().to_vec();
         let me = Self::load(&private)?;
         Ok((private, me))
@@ -83,6 +84,7 @@ impl Identity {
             .map_err(|_| bad())?;
         let spki = key.public_key().ok_or_else(bad)?;
         let public = DeviceKey::from_spki(&spki).ok_or_else(bad)?;
+        let signer = Ed25519KeyPair::from_pkcs8(private).map_err(|_| bad())?;
         // 前一种能防以后的量子计算机，两边都有，所以平常就用它
         let kx_groups = vec![
             aws_lc_rs::kx_group::X25519MLKEM768,
@@ -90,6 +92,7 @@ impl Identity {
         ];
         Ok(Self {
             key: public,
+            signer,
             shown: Arc::new(CertifiedKey::new(vec![spki.to_vec().into()], key.clone())),
             provider: Arc::new(CryptoProvider {
                 kx_groups,
@@ -100,6 +103,11 @@ impl Identity {
 
     pub fn key(&self) -> DeviceKey {
         self.key
+    }
+
+    /// 用设备私钥签名。只给 word.rs 用：签的内容开头要写死用途，见那里。
+    pub(super) fn sign(&self, message: &[u8]) -> Vec<u8> {
+        self.signer.sign(message).as_ref().to_vec()
     }
 
     /// 出示 `key`，却没有它的私钥，用另一把签名。
@@ -268,7 +276,9 @@ impl ClientCertVerifier for Shown {
 pub enum Unsafe {
     /// 那一头不是要连的那台设备：地址换了主人，或有人冒充
     WrongDevice,
-    /// 断了、太慢、不出示公钥，或证明不了
+    /// 接了，没有谈完就断了
+    Cut,
+    /// 太慢、不出示公钥，或证明不了
     Failed(String),
 }
 
@@ -276,6 +286,7 @@ impl std::fmt::Display for Unsafe {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         match self {
             Self::WrongDevice => f.write_str("连到的不是要找的那台设备"),
+            Self::Cut => f.write_str("对方断开了"),
             Self::Failed(why) => f.write_str(why),
         }
     }
@@ -290,11 +301,15 @@ impl From<io::Error> for Unsafe {
                 e => Self::Failed(format!("安全连接建不起来：{e}")),
             };
         }
-        Self::Failed(match e.kind() {
-            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => "对方太久没有回应".into(),
-            io::ErrorKind::UnexpectedEof => "对方断开了".into(),
-            _ => format!("安全连接建不起来：{e}"),
-        })
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+                Self::Failed("对方太久没有回应".into())
+            }
+            io::ErrorKind::UnexpectedEof
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe => Self::Cut,
+            _ => Self::Failed(format!("安全连接建不起来：{e}")),
+        }
     }
 }
 

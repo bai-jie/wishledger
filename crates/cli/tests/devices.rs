@@ -10,7 +10,7 @@ use std::{
 use wishledger_core::{
     Command, Response,
     devices::DeviceRights,
-    linking::{DevicesInfo, Guest, LinkState, PairingNow},
+    linking::{DeviceNow, DevicesInfo, Guest, LinkState, PairingNow},
     secrets::SecretValue,
     server,
 };
@@ -197,5 +197,78 @@ fn relay_from_the_command_line() {
     assert!(ok && said.contains("没有打开"), "{said}");
     until("放开端口", || {
         std::net::TcpStream::connect(here).is_err().then_some(())
+    });
+}
+
+/// 和同一台都当面配对过的两台，经它介绍，各同意一次就连得上；在它那里移除一台，另一台也不再认得。
+#[test]
+fn three_real_daemons_introduce_each_other() {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let [desk, phone, laptop] = ["书房电脑", "手机", "笔记本"].map(|name| {
+        let d = Daemon::start(root.join(name));
+        d.name(name);
+        d
+    });
+    for other in [&phone, &laptop] {
+        let PairingNow::Showing { code, .. } = desk.pairing(&Command::StartPairing {}) else {
+            panic!()
+        };
+        std::thread::scope(|s| {
+            let joining = s.spawn(|| other.cli(&["devices", "join", &code]));
+            let guest = until("人来", || match desk.pairing(&Command::Pairing {}) {
+                PairingNow::Asking { guest, .. } => Some(guest),
+                _ => None,
+            });
+            let accept = Command::AcceptPairing {
+                device: guest.key,
+                name: guest.name,
+                mine: true,
+                rights: DeviceRights::Operate,
+            };
+            desk.send(&accept).unwrap();
+            assert!(joining.join().unwrap().0);
+        });
+    }
+    let heard = |d: &Daemon| until("介绍来的", || d.info().introduced.into_iter().next());
+    let (x, y) = (heard(&phone), heard(&laptop));
+    assert_eq!((&*x.said, &*y.said), ("笔记本", "手机"));
+    assert_eq!(x.number, y.number);
+    let (ok, said) = phone.cli(&["devices"]);
+    assert!(
+        ok && said.contains("等你同意") && said.contains("笔记本"),
+        "{said}"
+    );
+    // 不在终端里不能同意
+    let (ok, said) = phone.cli(&["devices", "accept"]);
+    assert!(!ok && said.contains("终端"), "{said}");
+    for (d, x) in [(&phone, x), (&laptop, y)] {
+        let accept = Command::AcceptIntroduced {
+            device: x.key,
+            name: x.name,
+        };
+        d.send(&accept).unwrap();
+    }
+    let up = |d: &Daemon| {
+        let all = d.info().devices;
+        all.len() == 2
+            && all
+                .iter()
+                .all(|d| matches!(d.state, Some(LinkState::Up { .. })))
+    };
+    until("都连上", || (up(&phone) && up(&laptop)).then_some(()));
+
+    // 在一台上移除，另一台也断开它
+    let (ok, said) = desk.cli(&["devices", "remove", "笔记本"]);
+    assert!(ok, "{said}");
+    until("手机也移除", || {
+        (phone.info().devices.len() == 1).then_some(())
+    });
+    let (_, said) = phone.cli(&["devices"]);
+    assert!(said.contains("“书房电脑”说移除了“笔记本”"), "{said}");
+    until("笔记本连不上手机", || {
+        let all = laptop.info().devices;
+        let refused = |d: &DeviceNow| matches!(d.state, Some(LinkState::Refused { .. }));
+        all.iter().all(refused).then_some(())
     });
 }

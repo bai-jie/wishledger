@@ -24,7 +24,7 @@ OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
 # “设备”那一份里的另外两台，各有自己的 home/ 和 data/
-FAR, BAD = OUT / "far", OUT / "bad"
+FAR, BAD, PAD = OUT / "far", OUT / "bad", OUT / "pad"
 
 # 假的模型：按需求里的字决定怎么回答
 LLM = r'''
@@ -48,6 +48,17 @@ def songs(source, permissions, *names):
     return {"outcome": "app", "message": "有的文件名里没有“ - ”，旧代码拿不到歌名就停了。\n现在跳过这样的文件，并说明跳过了几个。",
         "manifest": {"id": "songs", "name": "歌单", "triggers": [{"event": "manual", "actor": "main"}], "permissions": {"fs.list": ["~/Songs"], **permissions}},
         "source": source, "examples": [example("一首歌", ["甲 - 乙.mp3"]), example("文件名没有横线", ["甲.mp3"])]}
+def tally(more="", permissions={}):
+    return {"outcome": "app", "message": "照你说的改了。<b>已经启用</b>", "manifest": {"id": "tally", "name": "数数", "triggers": [], "ui": {"actor": "main"}, "permissions": {"state": True, **permissions}},
+        "source": "export async function view(): Promise<View> {\n  const n = Number((await state.get({ key: 'n' })).value ?? 0);\n  return { type: 'column', children: [\n    { type: 'stat', label: '一共', value: `数到 ${n}` },\n    { type: 'button', label: '加一', action: { name: 'add' } },\n" + more
+            + "  ] };\n}\nexport async function act(a: UiAction) {\n  const n = Number((await state.get({ key: 'n' })).value ?? 0);\n  await state.set({ key: 'n', value: a.name === 'add' ? n + 1 : 0 });\n" + ("  if (n > 99) await notify({ title: '数数', body: '过百了' });\n" if permissions else "") + "}\n",
+        "examples": [{"name": "从零开始", "steps": [{"shows": ["数到 0"]}]}, {"name": "加一", "steps": [{"act": {"name": "add"}, "shows": ["数到 1"]}]}]}
+def pressed(label): return "    { type: 'button', label: '" + label + "', action: { name: 'zero' } },\n"
+if "过百告诉我" in p: out(tally(pressed("清零") + pressed("归零"), {"notify": True}))
+if "再加归零" in p: out(tally(pressed("清零") + pressed("归零")))
+if "慢一点改" in p: time.sleep(15); out(tally(pressed("清零") + "    { type: 'text', text: '慢慢数' },\n"))
+if "能清零" in p: out(tally(pressed("清零")))
+if "帮我数数" in p: out(tally())
 if "你帮用户换 wishledger" in p:
     out({"change": {"font_size": 19, "radius": 99, "css": "x"}, "message": "字大了<b>两号</b>", "cannot": "换不了<i>字体</i>"})
 if "## 要修的失败" in p:
@@ -650,7 +661,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                 return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
                 app = '{"outcome": "app", "message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了", "manifest": {"id": "x"}, "source": "'
-                lines = (("content", f"line{i}();\\n", 0.2) for i in range(300))
+                odd = {1: "<b>line1</b>();\\n", 2: "\\u202eline2();\\n"}
+                lines = (("content", odd.get(i, f"line{i}();\\n"), 0.2) for i in range(300))
                 # 每一行都切在中间；后面一下子来很多，超过常驻进程留的长度。要看清的几处停下等放行：机器忙时，只停几秒会错过
                 more = [("reasoning", f"{' ' * (i % 3)}步\n再想第 {i + 1} ", None if i in (29, 59) else 0.1) for i in range(60)]
                 long = [("reasoning", "\n" + "\n".join(f"长 {i}" for i in range(n, n + 2000)), None if n == 2000 else 2) for n in range(0, 8000, 2000)]
@@ -715,7 +727,7 @@ ROOM, LOW = 5700, 2000
 
 class Host:
     server = None
-    far = bad = None
+    far = bad = pad = None
     mcps = []
     models = None
     site = None
@@ -1028,6 +1040,31 @@ class Host:
     def far_ask(self, command):
         return self.ask(command, at=FAR)
 
+    def pad_joins(self):
+        """第三台“平板”，和书房电脑当面配对。返回它的设备公钥。"""
+        (PAD / "home").mkdir(parents=True)
+        self.pad = self.start(PAD)
+        self.pad_ask({"command": "name_this_device", "name": "平板"})
+        code = self.far_ask({"command": "start_pairing"})["data"]["code"]
+        joining = threading.Thread(target=self.pad_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True)
+        joining.start()
+        for _ in range(300):
+            p = self.far_ask({"command": "pairing"})["data"]
+            if p["is"] == "asking":
+                break
+            time.sleep(0.1)
+        key = p["guest"]["key"]
+        self.far_ask({"command": "accept_pairing", "device": key, "name": "平板", "mine": True, "rights": "none"})
+        joining.join(30)
+        return key
+
+    def pad_ask(self, command):
+        return self.ask(command, at=PAD)
+
+    def pad_leaves(self):
+        self.pad.terminate()
+        self.pad.wait(20)
+
     def far_join(self, code):
         """书房电脑来配对，不等这边同意。"""
         threading.Thread(target=self.far_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True).start()
@@ -1047,7 +1084,7 @@ class Host:
         return answer["ok"]
 
     def stop(self):
-        for p in [*self.mcps, self.server, self.far, self.bad]:
+        for p in [*self.mcps, self.server, self.far, self.bad, self.pad]:
             if p and p.poll() is None:
                 p.send_signal(signal.SIGCONT)
                 p.kill()

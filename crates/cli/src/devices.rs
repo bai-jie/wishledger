@@ -6,7 +6,7 @@ use clap::{Subcommand, ValueEnum};
 use wishledger_core::{
     Command, Response,
     devices::{DeviceKey, DeviceRights},
-    linking::{DeviceNow, DevicesInfo, Guest, PairingNow},
+    linking::{DeviceNow, DevicesInfo, Guest, Introduced, PairingNow},
     qr::Qr,
     secrets::SecretValue,
     server,
@@ -25,6 +25,13 @@ pub enum DevicesAction {
         #[arg(long)]
         others: bool,
     },
+    /// 同意认得别的设备介绍来的一台；要在终端里核对数字
+    Accept {
+        /// 设备公钥的开头几个字，不写就看第一台
+        device: Option<String>,
+    },
+    /// 不要别的设备介绍来的一台，以后也不再问
+    Decline { device: String },
     /// 改一台设备在这一台上能做什么，马上生效
     Rights {
         /// 名字，或设备公钥的开头几个字
@@ -33,7 +40,7 @@ pub enum DevicesAction {
     },
     /// 给一台设备改个名字
     Rename { device: String, name: String },
-    /// 移除一台设备，马上断开。再要用得重新配对
+    /// 移除一台设备，马上断开，也告诉你的其他设备。再要用得重新配对
     Remove { device: String },
     /// 给这一台起个名字，别的设备配对时看到它
     Name { name: String },
@@ -96,6 +103,42 @@ fn find(c: &Client, what: &str) -> Result<DeviceNow, String> {
     }
 }
 
+/// 等着同意的一台，照设备公钥的开头找。名字是它自己起的，不拿来找。
+fn introduced(c: &Client, what: Option<&str>) -> Result<Introduced, String> {
+    let all = info(c)?.introduced;
+    let mut found = all.into_iter().filter(|x| match what {
+        Some(w) => w.len() >= 6 && x.key.to_string().starts_with(w),
+        None => true,
+    });
+    found
+        .next()
+        .ok_or("没有这样一台在等你同意。运行 wishledger devices 看有哪些".into())
+}
+
+/// 看过、核对过数字，才同意。
+fn meet(c: &Client, what: Option<&str>) -> Result<Command, String> {
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("要在终端里确认：请直接在终端里运行 wishledger devices accept".into());
+    }
+    let x = introduced(c, what)?;
+    let Some(number) = &x.number else {
+        return Err("互联没有开着，核对不了。先让 wishledger 一直开着：wishledger serve".into());
+    };
+    let own = info(c)?.name;
+    let text = format!(
+        "{}\n核对数字：{number}\n在那台设备的“我的设备”里，应当也有“{}”，写着同样的数字。没有、不一样，就选 n",
+        show::introduced(&x),
+        show::esc(&own)
+    );
+    if !terminal::ask_yes(&text, "认得这台设备吗？") {
+        return Err("没有同意，还留着。不要它的话：wishledger devices decline".into());
+    }
+    Ok(Command::AcceptIntroduced {
+        device: x.key,
+        name: x.name,
+    })
+}
+
 /// 照名字，或设备公钥的开头找，返回公钥。
 pub fn key_of(c: &Client, what: &str) -> Result<DeviceKey, String> {
     find(c, what).map(|d| d.device.key)
@@ -127,6 +170,10 @@ pub fn command(c: &Client, a: DevicesAction) -> Result<Option<Command>, String> 
             };
             return join(c, SecretValue(code), !others).map(Some);
         }
+        DevicesAction::Accept { device } => meet(c, device.as_deref())?,
+        DevicesAction::Decline { device } => Command::DeclineIntroduced {
+            device: introduced(c, Some(&device))?.key,
+        },
         DevicesAction::Rights { device, rights } => Command::SetDeviceRights {
             device: key(&device)?,
             rights: rights.into(),
@@ -157,7 +204,7 @@ fn pairing(c: &Client, command: Command) -> Result<PairingNow, String> {
 
 /// 贴了另一台的码。等答复时显示核对数字。
 fn join(c: &Client, code: SecretValue, mine: bool) -> Result<Command, String> {
-    eprintln!("正在找那台设备…");
+    eprintln!("正在找那台设备…多半几秒就好，网络慢时要半分钟");
     std::thread::scope(|s| {
         let joining = s.spawn(|| c.run(Command::JoinDevice { code, mine }));
         let mut told = None;

@@ -156,7 +156,7 @@ pub struct Peer {
     idle: Mutex<Vec<(Secure, Instant)>>,
     opening: Mutex<usize>,
     opened: Condvar,
-    /// 上次看到它要换网络是什么时候
+    /// 上次看到它要换网络、或像是要换，是什么时候
     resting: Mutex<Option<Instant>>,
 }
 
@@ -341,7 +341,7 @@ impl Peer {
         }))
     }
 
-    /// 它没有答就好好说完了。
+    /// 它没有答就好好说完了，或没有谈完就断了。
     fn declined<T>(&self) -> Option<T> {
         *lock(&self.resting) = Some(Instant::now());
         None
@@ -374,8 +374,12 @@ impl Peer {
             Ok(secure::connect(stream, &self.me, self.key, HANDSHAKE))
         };
         let mut opened = once()?;
+        // 接了又断，多半是它正要停下旧的网络（reopen.rs）：再连一次还不行的话，过一会儿也接着试
+        if let Err(Unsafe::Cut) = opened {
+            self.declined::<()>();
+        }
         // 网络以为还连着，其实对方已经重新启动，要试过才知道：再连一次。还没有问，不算重发
-        if let Err(Unsafe::Failed(_)) = opened {
+        if let Err(Unsafe::Cut | Unsafe::Failed(_)) = opened {
             opened = once()?;
         }
         let s = opened.map_err(|e| e.to_string())?;

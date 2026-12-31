@@ -76,9 +76,9 @@ function tooFast() {
   setTimeout(() => box.remove(), 4000);
 }
 
-/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果；`preview`：是不是待启用的那个版本。 */
-export function still(info, preview = true) {
-  const b = board({ code: () => run("app_canvas", { app: info.app, version: info.version, preview }) });
+/** 只看、不能操作的一份，启用前看。`info`：命令 `app_view` 的结果；`preview`：是不是待启用的那个版本；`marked`：哪些部件要圈出来。 */
+export function still(info, preview = true, marked) {
+  const b = board({ marked, code: () => run("app_canvas", { app: info.app, version: info.version, preview }) });
   b.draw(info);
   return b.root;
 }

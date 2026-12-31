@@ -8,7 +8,7 @@
 const APPROVE = new Set(`
   answer fill_optional rerun dismiss accept_wish_notice
   update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable
-  enable_together discard_pending enable disable rollback check_uninstall uninstall
+  enable_together discard_pending enable disable rollback check_rollback check_uninstall uninstall
   set_permission set_through set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
   set_settings folders
   set_secret remove_secret set_model_service remove_model_service set_model_price set_model_config
@@ -25,7 +25,7 @@ const APPROVE = new Set(`
 const NEVER = new Set(`
   install check find_contracts types start_agent agent_request end_agent agent_workdirs
   rename_device set_device_rights remove_device name_this_device set_linking set_identity
-  start_pairing join_device pairing accept_pairing stop_pairing help_others stop_helping helping_now
+  start_pairing join_device pairing accept_pairing stop_pairing accept_introduced decline_introduced help_others stop_helping helping_now
   delete_history unlock_secrets move_secrets
 `.trim().split(/\s+/));
 

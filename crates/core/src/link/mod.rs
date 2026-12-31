@@ -9,6 +9,7 @@
 //! - ask.rs：一问一答，用途之一；listen.rs 接进来的，核对是谁再交给上层。
 //! - links.rs：连着哪几台，各断了没有。
 //! - streams.rs：每台设备开着的流，移除它时一起断开；reopen.rs：换一个网络进程，不弄断正说着的话。
+//! - word.rs：自己的设备之间说的、要签名的话。
 //! - code.rs：配对码；pair.rs：配对时两边说的话。从头到尾到了哪一步，在 `linking/`。
 //!
 //! 打开另一台的页面在 web/there.rs，被打开的一台在 web/guest.rs。
@@ -36,6 +37,7 @@ pub mod relay;
 pub mod reopen;
 pub mod secure;
 pub mod streams;
+pub mod word;
 
 #[cfg(test)]
 mod tests;

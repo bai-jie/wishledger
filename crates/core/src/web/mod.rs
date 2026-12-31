@@ -185,6 +185,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/guest.js" => js(file!("guest.js")),
         "/there.css" => css(file!("there.css")),
         "/devices.js" => js(file!("devices.js")),
+        "/elsewhere.js" => js(file!("elsewhere.js")),
         "/ports.js" => js(file!("ports.js")),
         "/helping.js" => js(file!("helping.js")),
         "/there.js" => js(file!("there.js")),
@@ -197,6 +198,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/place.js" => js(file!("place.js")),
         "/look.js" => js(file!("look.js")),
         "/looks.css" => css(file!("looks.css")),
+        "/bench.css" => css(file!("bench.css")),
+        "/workbench.js" => js(file!("workbench.js")),
         "/looks.js" => js(file!("looks.js")),
         "/nav.js" => js(file!("nav.js")),
         "/samples.js" => js(file!("samples.js")),
@@ -377,6 +380,10 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Wish { .. }
         | ReplyWish { .. }
         | CancelWish { .. }
+        | SayNext { .. }
+        | UnsayNext { .. }
+        | WishTalk { .. }
+        | LookChanges { .. }
         | CheckFix { .. }
         | Fix { .. }
         | VersionChanges { .. }
@@ -396,6 +403,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | Apps {}
         | Versions { .. }
         | Rollback { .. }
+        | CheckRollback { .. }
         | Problems {}
         | Records { .. }
         | Home {}
@@ -434,6 +442,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | JoinDevice { .. }
         | Pairing {}
         | AcceptPairing { .. }
+        | AcceptIntroduced { .. }
+        | DeclineIntroduced { .. }
         | StopPairing {}
         | Ports {}
         | AddPort { .. }
@@ -758,6 +768,11 @@ impl Web {
         // 从别的设备来看的：页面收起它不能做的（guest.js）；这一台换了版本，页面要重新取
         if let Some(d) = from.and_then(|d| self.system.device(d)) {
             now["guest"] = json!({"rights": d.rights, "pages": pack::Pack::own().sum});
+        }
+        // 别的自己的设备上等着批准的。从别的设备来看时没有：不能经这一台再去第三台
+        if from.is_none() {
+            now["elsewhere"] = json!(self.system.waiting_elsewhere());
+            now["introduced"] = json!(self.system.introduced_count());
         }
         Ok(now)
     }

@@ -24,7 +24,7 @@ use crate::{
     models::Cost,
     ui::glance,
     uninstall::{STATE_SET, is_cleared},
-    wish::{Wish, WishStatus},
+    wish::{self, Wish, WishStatus},
 };
 
 /// 删除哪些内容。
@@ -552,7 +552,8 @@ impl Runs {
     ) -> DbResult<()> {
         let mut stmt = tx.prepare(&format!(
             "WITH c AS (SELECT id, time, {} AS name, COALESCE({}, {}) AS app, {} AS run,
-                 COALESCE({}, CASE {} WHEN 'answer' THEN {} END) AS request, {} AS plan, {} AS wish
+                 COALESCE({}, CASE {} WHEN 'answer' THEN {} END) AS request, {} AS plan,
+                 CASE WHEN EXISTS(SELECT 1 FROM wishes WHERE wishes.id = records.id) THEN records.id ELSE {} END AS wish
                FROM records WHERE type = 'command')
              SELECT c.*, q.run_id FROM c LEFT JOIN records q ON q.id = c.request ORDER BY c.id",
             field("records", "$.command"),
@@ -1588,6 +1589,7 @@ fn remove(tx: &Transaction, p: &Picked, by: Option<i64>) -> DbResult<ContentsRep
                 "UPDATE wishes SET body = ?2 WHERE id = ?1",
                 params![id, to_value(&w.without_contents()).to_string()],
             )?;
+            wish::talk::erase(tx, *id)?;
         }
     }
     for id in &p.looks {

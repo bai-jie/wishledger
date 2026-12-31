@@ -8,9 +8,9 @@ import { look } from "/look.js";
 /** 哪一页算在哪一项下面。 */
 const under = {
   apps: "apps", app: "apps", open: "apps", explain: "apps", data: "apps",
-  wish: "wish", sample: "wish",
+  wish: "wish", sample: "wish", bench: "wish",
   timeline: "timeline", fix: "timeline",
-  me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", mail: "me", settings: "me", place: "me", devices: "me", ports: "me", look: "me", phone: "me", help: "me", about: "me",
+  me: "me", approvals: "me", there: "me", rules: "me", auto: "me", resources: "me", mail: "me", settings: "me", place: "me", devices: "me", ports: "me", look: "me", phone: "me", help: "me", about: "me",
 };
 export const partOf = (page) => under[page] ?? "apps";
 

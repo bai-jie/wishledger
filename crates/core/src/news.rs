@@ -37,6 +37,22 @@ pub struct Waiting {
     pub id: i64,
     /// 是哪个应用，如 `应用“整理”（tidy）`，或 `agent 会话`；别的应用引起的也写明
     pub from: String,
+    /// 在别的自己的设备上等着的才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub there: Option<There>,
+}
+
+/// 等着的在哪台设备上。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct There {
+    /// 设备公钥
+    pub device: String,
+    /// 在这一台上叫它什么
+    pub name: String,
+    /// 要做哪类事
+    pub does: Option<String>,
+    /// 是在这一台上刚点出来的：正看着，不用弹
+    pub yours: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -84,12 +100,17 @@ fn called(name: &str, id: &str) -> String {
     format!("应用“{name}”（{}）", clip(&escape(id), 40))
 }
 
+/// 同上，也认得 agent 会话。别的设备说的也这样写。
+pub(crate) fn said_by(name: &str, id: &str) -> String {
+    match id {
+        AGENT => "agent 会话".into(),
+        _ => called(name, id),
+    }
+}
+
 impl Core {
     pub(crate) fn called(&self, app: &str) -> String {
-        if app == AGENT {
-            return "agent 会话".into();
-        }
-        called(&self.name_of(app), app)
+        said_by(&self.name_of(app), app)
     }
 
     /// 应用的名称，正在用的版本的；查不到就是它的 ID。
@@ -128,17 +149,30 @@ impl Core {
         })
     }
 
+    /// 等着批准的：这一台的，和别的自己的设备上的。
     pub(crate) fn waiting(&self) -> Vec<Waiting> {
-        self.pending_approvals()
-            .into_iter()
-            .map(|p| Waiting {
-                id: p.id,
-                from: match p.askers.first() {
-                    Some(a) => format!("{}，由{}引起", self.called(&p.app), self.called(a)),
-                    None => self.called(&p.app),
-                },
+        let here = self.pending_approvals().into_iter().map(|p| Waiting {
+            id: p.id,
+            from: match p.askers.first() {
+                Some(a) => format!("{}，由{}引起", self.called(&p.app), self.called(a)),
+                None => self.called(&p.app),
+            },
+            there: None,
+        });
+        let far = self.waiting_elsewhere().unwrap_or_default();
+        let there = far.into_iter().flat_map(|e| {
+            e.waiting.into_iter().map(move |w| Waiting {
+                id: w.id,
+                from: w.from,
+                there: Some(There {
+                    device: e.key.to_string(),
+                    name: e.name.clone(),
+                    does: w.does,
+                    yours: w.yours,
+                }),
             })
-            .collect()
+        });
+        here.chain(there).collect()
     }
 }
 

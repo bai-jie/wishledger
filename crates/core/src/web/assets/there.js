@@ -16,6 +16,9 @@ const how = h("span", { class: "there-how", role: "status" });
 const more = h("div", { class: "there-more", role: "status" });
 const who = h("span", { class: "there-who" });
 
+/** 打开以后先到哪一张待批准的卡：由自己的页面带来，只收数字（api.js 的 `openDevice`）。 */
+const [, ask] = /^#ask-(\d{1,15})$/.exec(location.hash) ?? [];
+
 let frame;
 /** 上次写的，一样就不重画，免得屏幕阅读器一直念。 */
 let told = "";
@@ -52,7 +55,7 @@ function draw(d) {
 async function open(d) {
   const { url } = await there("open", device);
   frame = h("iframe", {
-    title: `${d.name} 的页面`, src: url,
+    title: `${d.name} 的页面`, src: ask ? `${url}/approvals/${ask}` : url,
     // 没有写的都不行：换掉这一层、开新窗口、弹窗、下载、全屏。和核心给它写的头一样（http.rs 的 SANDBOX）
     sandbox: "allow-scripts allow-same-origin allow-forms", allow: "clipboard-write",
   });

@@ -519,6 +519,13 @@ fn from_25(before: &Dump) -> Dump {
         "port_devices",
         "port_numbers",
         "model_call_links",
+        "device_words",
+        "device_counts",
+        "device_introductions",
+        "device_introducers",
+        "devices_gone",
+        "wish_talks",
+        "wish_waiting",
     ]) {
         after.insert(t.into(), vec![]);
     }

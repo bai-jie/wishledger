@@ -34,10 +34,10 @@ struct State {
     delay: Duration,
     /// 每条流从连过去的一方发出多少字节以后断开
     cut_after: Option<usize>,
-    /// 正开着的，断的时候用
+    /// 正开着的，断的时候用；每条两个，前面是哪两台，第一个是交来要送的那一台
     open: Vec<([NetworkKey; 2], UnixStream)>,
-    /// 读到了、还没有送过去的有几段
-    moving: usize,
+    /// 各台交来、读到了还没有送过去的有几段
+    moving: HashMap<NetworkKey, usize>,
 }
 
 /// 网络上的一台。
@@ -86,8 +86,14 @@ impl Wires {
         lock(&self.state).seen.clone()
     }
 
-    /// 一个方向：读到多少送多少，只关一个方向也照样传过去。
-    fn carry(self: &Arc<Self>, from: &UnixStream, to: &UnixStream, mut most: Option<usize>) {
+    /// 一个方向，`who` 交来的：读到多少送多少，只关一个方向也照样传过去。
+    fn carry(
+        self: &Arc<Self>,
+        who: NetworkKey,
+        from: &UnixStream,
+        to: &UnixStream,
+        mut most: Option<usize>,
+    ) {
         let (wires, mut from, mut to) = (
             self.clone(),
             from.try_clone().unwrap(),
@@ -106,7 +112,7 @@ impl Wires {
                 // 先记下再读：`leave` 随时看，都看得到路上的
                 let mut fds = [PollFd::new(&from, PollFlags::IN)];
                 let _ = poll(&mut fds, None);
-                lock(&wires.state).moving += 1;
+                *lock(&wires.state).moving.entry(who).or_default() += 1;
                 let n = from.read(&mut buf[..room]).unwrap_or(0);
                 let delay = {
                     let mut state = lock(&wires.state);
@@ -115,7 +121,7 @@ impl Wires {
                 };
                 std::thread::sleep(delay);
                 let sent = n > 0 && to.write_all(&buf[..n]).is_ok();
-                lock(&wires.state).moving -= 1;
+                *lock(&wires.state).moving.entry(who).or_default() -= 1;
                 if !sent {
                     let _ = to.shutdown(Shutdown::Write);
                     let _ = from.shutdown(Shutdown::Read);
@@ -145,20 +151,26 @@ impl Network for Fake {
         *lock(&self.waits) = Some(within);
         let (ours, near) = UnixStream::pair().unwrap();
         let (far, theirs) = UnixStream::pair().unwrap();
+        // Mac 上一对只存得下 8 KB，在哪里都照那样，写得多的才会真的等
+        for s in [&ours, &near, &far, &theirs] {
+            rustix::net::sockopt::set_socket_send_buffer_size(s, 8 << 10).unwrap();
+        }
         let cut = {
             let mut state = lock(&self.wires.state);
             let door = state.doors.get(&to.key).ok_or("找不到那台设备")?;
             let (from, stream) = (self.key, theirs);
             door.send(Incoming { from, stream })
                 .map_err(|_| "那台设备不在")?;
-            let ends = [self.key, to.key];
-            for s in [&near, &far] {
-                state.open.push((ends, s.try_clone().unwrap()));
-            }
+            state
+                .open
+                .push(([self.key, to.key], near.try_clone().unwrap()));
+            state
+                .open
+                .push(([to.key, self.key], far.try_clone().unwrap()));
             state.cut_after
         };
-        self.wires.carry(&near, &far, cut);
-        self.wires.carry(&far, &near, None);
+        self.wires.carry(self.key, &near, &far, cut);
+        self.wires.carry(to.key, &far, &near, None);
         Ok(ours)
     }
     fn accept(&self) -> Result<Incoming, String> {
@@ -169,13 +181,13 @@ impl Network for Fake {
         None
     }
     fn leave(&self) {
-        // 等路上的都送到，不是等一个固定的时间：机器忙的时候，几十毫秒里可能一步也没有走
+        // 等这一台交来的都送到（别人发来的不管），不是等一个固定的时间：机器忙的时候，几十毫秒里可能一步也没有走
         let until = Instant::now() + Duration::from_secs(2);
         let on_the_way = || {
             let state = lock(&self.wires.state);
             let unread = |s: &UnixStream| rustix::io::ioctl_fionread(s).is_ok_and(|n| n > 0);
-            state.moving > 0
-                || (state.open.iter()).any(|(ends, s)| ends.contains(&self.key) && unread(s))
+            state.moving.get(&self.key).is_some_and(|n| *n > 0)
+                || (state.open.iter()).any(|(ends, s)| ends[0] == self.key && unread(s))
         };
         while on_the_way() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(5));

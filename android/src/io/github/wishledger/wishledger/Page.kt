@@ -115,6 +115,8 @@ class Page(
         while (reply == null && Core.upgrading && !got.isDone)
         if (reply != null) return answer(reply.status, reply.kind, reply.headers, reply.bytes())
         failed = true
+        // 回答来晚了：它其实能用
+        got.thenAccept { if (it != null) main.post(::retry) }
         // 说明写在页面上，不让启动画面挡着
         main.post { (web.context as? MainActivity)?.shown() }
         // 开头空几行，让开状态栏

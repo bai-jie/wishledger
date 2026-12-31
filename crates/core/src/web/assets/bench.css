@@ -1,0 +1,76 @@
+/* 在应用旁边接着改（workbench.js）。电脑上左右并排，手机上说话的一块贴在下面 */
+.page-bench { max-width: none; gap: var(--s4); padding: var(--s6); }
+.bench, .bench-side, .bench-stage { min-width: 0; }
+.bench { display: grid; gap: var(--s6); }
+.bench-side { display: grid; gap: var(--s4); align-content: start; }
+.bench-fold { display: none; }
+.bench-flow { display: grid; gap: var(--s3); align-content: start; min-width: 0; }
+.bench-me { justify-self: end; max-width: 86%; padding: var(--s2) var(--s4); border-radius: var(--radius); border-end-end-radius: calc(var(--radius) * .3); background: var(--accent-soft); color: var(--ink); overflow-wrap: anywhere; }
+.bench-box { display: grid; gap: var(--s3); min-width: 0; padding: var(--s4); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.bench-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); }
+.bench-changes, .bench-queue, .bench-versions { list-style: none; padding: 0; display: grid; gap: var(--s2); }
+.bench-changes > li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: var(--s2); }
+.bench-changes > li > span:first-child { text-align: center; font-weight: 600; color: var(--muted); }
+.bench-changes > li > .sign-new.sign-new { color: var(--good); }
+.bench-changes > li > .sign-gone.sign-gone { color: var(--bad); }
+.bench-said { display: grid; padding-left: var(--s3); border-left: 3px solid var(--line-strong); overflow-wrap: anywhere; }
+.bench-said > small { color: var(--muted); font-size: var(--text-s); }
+.bench-queue > li, .bench-versions > li { display: flex; align-items: center; gap: var(--s3); }
+.bench-queue > li > span:first-child, .bench-versions > li > div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.bench-versions > li { min-height: 60px; }
+.bench-number { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--sunken); font-weight: 600; font-size: var(--text-s); }
+.bench-say { display: grid; gap: var(--s2); }
+.bench-say > form { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--s1); padding: var(--s1); border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.bench-say textarea { border: 0; background: none; resize: none; min-height: 44px; }
+.bench-say .action-note { grid-column: 1 / -1; }
+.bench-stage { display: grid; gap: 0; grid-template-rows: auto minmax(0, 1fr) auto; border-radius: calc(var(--radius) * 1.4); background: var(--surface); box-shadow: var(--shadow); overflow: clip; }
+.bench-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); border-bottom: .5px solid var(--line); }
+.bench-top:empty, .bench-foot:empty { display: none; }
+.bench-top > .bench-line { justify-content: flex-start; gap: var(--s3); }
+.bench-body { min-width: 0; background: var(--bg); }
+.bench-body > .app-ui { border-radius: 0; box-shadow: none; margin: 0; }
+.bench-body > .app-ui > .app-ui-body { max-width: 520px; margin-inline: auto; width: 100%; }
+.bench-body > :not(.app-ui, .bench-page) { margin: var(--s4); }
+.bench-none { color: var(--muted); text-align: center; padding: var(--s8) 0; }
+.bench-page { display: grid; gap: var(--s6); padding: var(--s4); background: var(--bg); }
+/* 只藏返回：这一页自己有。别的一样也不藏 */
+.bench-page > .back { display: none; }
+.bench-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); border-top: .5px solid var(--line); }
+.bench-foot > p { min-width: 0; font-size: var(--text-s); color: var(--muted); }
+.bench-foot strong { color: var(--ink); }
+/* 正在写的代码：说明在上面，代码自己滚 */
+.bench-body > .code-now { display: grid; gap: var(--s3); align-content: start; }
+.code-now > div:empty { display: none; }
+.code-now h2 { margin: var(--s2) 0; margin-bottom: var(--s2); font-size: var(--font); }
+.code-now details.code-why { padding: var(--s3) var(--s4); overflow: clip; border-radius: var(--radius); background: var(--surface); box-shadow: var(--shadow); }
+.code-now details.code-why > summary { margin-left: 0; }
+.now-code .verbatim { max-height: max(240px, calc(100vh - 380px)); overflow-y: auto; overscroll-behavior: contain; overflow-anchor: none; }
+.bench-foot:has(> .bench-down) { display: none; }
+.see-code { justify-self: start; }
+/* 这一版新的、变了的那几个部件 */
+.fresh-part { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: var(--radius-s); }
+
+@media (min-width: 1100px) {
+  .page-bench { height: 100vh; grid-template-rows: auto minmax(0, 1fr); }
+  .bench { grid-template-columns: 392px minmax(0, 1fr); min-height: 0; }
+  .bench-side { grid-template-rows: minmax(0, 1fr) auto; min-height: 0; }
+  .bench-flow { overflow-y: auto; min-height: 0; padding: var(--s1); }
+  .bench-stage { min-height: 0; }
+  .bench-body { overflow-y: auto; }
+}
+@media (max-width: 760px) {
+  .code-now details.code-why { padding-block: 0 var(--s3); }
+  .page-bench { padding: calc(var(--s3) + var(--safe-top)) max(var(--s4), var(--safe-right)) calc(var(--panel, 0px) + var(--s4)) max(var(--s4), var(--safe-left)); }
+  .bench-side { position: fixed; z-index: 5; inset: auto 0 0; max-height: 54vh; grid-template-rows: auto minmax(0, 1fr) auto auto; gap: var(--s3); padding: 0 var(--s4) calc(var(--s3) + var(--safe-bottom)); border-radius: calc(var(--radius) * 1.3) calc(var(--radius) * 1.3) 0 0; background: var(--bg); box-shadow: 0 0 0 .5px var(--line-strong), 0 -12px 40px -16px var(--shade); }
+  .bench-fold { display: grid; justify-items: center; align-content: center; width: 100%; min-height: 48px; background: none; box-shadow: none; color: var(--muted); font-size: var(--text-s); }
+  .bench-fold::before { content: ""; width: 36px; height: 4px; border-radius: 2px; background: var(--faint); }
+  .bench-flow { overflow-y: auto; overscroll-behavior: contain; min-height: 0; }
+  .bench-side[data-down] > :is(.bench-flow, .bench-say) { display: none; }
+  .bench-foot { border: 0; padding: 0; }
+  .bench-side[data-down] > .bench-foot:has(> .bench-down) { display: flex; }
+  .now-code .verbatim { max-height: max(200px, calc(100vh - 330px - var(--panel, 0px))); }
+  .bench-say .hint { display: none; }
+  .segments label { flex: 1; text-align: center; }
+  .bench-top .segments { width: 100%; }
+  .bench-top .segments span { min-height: 48px; display: grid; place-items: center; padding-inline: var(--s1); }
+}

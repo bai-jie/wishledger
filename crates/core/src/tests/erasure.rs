@@ -770,6 +770,18 @@ impl World {
             text: "再试".repeat(6000) + &mark("wish-late"),
         };
         assert!(e.fail(r).message.contains("太长"));
+        // 接着说的：没有应用可改，不做；另放一句还排着的
+        let next = Command::SayNext {
+            wish: w.id,
+            text: mark("wish-next-refused"),
+        };
+        assert!(e.fail(next).message.contains("还没有做出应用"));
+        let store = &e.sys().core().store;
+        let waiting =
+            "INSERT INTO wish_waiting(id, talk, wish, time, text) VALUES(-1, ?1, ?1, 0, ?2)";
+        store
+            .tx(|tx| tx.execute(waiting, rusqlite::params![w.id, mark("wish-waiting")]))
+            .unwrap();
     }
 
     /// 让模型修失败的那次，和界面里出错的那次操作：带上能带的全部材料，说一句话。
@@ -979,6 +991,11 @@ impl World {
             ..new(device, "手机", DeviceRights::Operate)
         };
         e.sys().core().add_device(pair).unwrap();
+        // 它介绍来的一台自己报的名字，移除它时一起没有
+        let sql = "INSERT INTO device_introductions(device, by, name, kind, address, time) VALUES('x', ?1, ?2, '\"phone\"', '{}', 0)";
+        (e.sys().core().store)
+            .tx(|tx| tx.execute(sql, [device.to_string(), mark("cmd-device-introduced")]))
+            .unwrap();
         let rename = |name: String| Command::RenameDevice { device, name };
         e.run(rename(mark("cmd-device-name")));
         e.fail(rename(big("cmd-device-long")));

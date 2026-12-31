@@ -25,6 +25,7 @@ export function show(root, { id }) {
     return { title: "我的设备" };
   }
   if (id === "add") return add(root);
+  if (/^new-[0-9a-f]{64}$/.test(id ?? "")) return meeting(root, id.slice(4));
   if (id === "help") return helping(root);
   if (id) return one(root, id);
   return overview(root);
@@ -50,6 +51,7 @@ function state(d, on) {
   const { is, relayed } = d.state;
   if (is === "up") return status([relayed === null ? "在线" : relayed ? "在线，经中转" : "在线，直连", "on"]);
   if (is === "connecting") return status(["正在连接", ""]);
+  if (is === "refused" && d.through && d.gives === null) return status(["等它那边同意", ""]);
   if (is === "refused") return status(["它不接受这一台", "bad"]);
   return status(["不在线", ""]);
 }
@@ -94,6 +96,8 @@ async function overview(root) {
       h("p", { class: "lead" }, "在一台设备上看、操作另一台上的 wishledger。内容只在你的设备之间传，都加密。"),
       reach, identity(d.identity, page.look),
       d.on && d.trouble && h("div", { class: "attention", role: "status" }, h("strong", {}, "现在连不上别的设备"), h("p", {}, u(d.trouble))),
+      introduced(d.introduced ?? []), told(d.removed ?? []),
+      d.untold?.length > 0 && h("p", { class: "warning" }, "你移除过设备，", joined(d.untold), "还不知道。连上就告诉；急的话，到那台上也移除一次。"),
       h("section", {}, h("h2", {}, "其他设备"),
         d.devices.length > 0
           ? h("ul", { class: "rows" }, d.devices.map((x) => h("li", {}, h("a", { class: "row", href: `#/devices/${x.key}` },
@@ -111,6 +115,71 @@ async function overview(root) {
   });
   await page.look();
   return { title: "我的设备", stop: page.stop };
+}
+
+const joined = (names) => names.map((n, i) => [i > 0 && "、", "“", u(n), "”"]);
+
+/** 别的自己的设备介绍来的，等用户看。 */
+function introduced(all) {
+  return all.length > 0 && h("section", {}, h("h2", {}, "等你同意的"),
+    h("ul", { class: "rows" }, all.map((x) => h("li", {}, h("a", { class: "row need", href: `#/devices/new-${x.key}` },
+      h("span", { class: "tile" }, icon("devices")),
+      h("span", { class: "row-main" }, h("strong", {}, "它说自己叫“", u(x.said), "”"), h("p", {}, kinds[x.kind], "，", joined(x.by), "介绍的，", time(x.time))),
+      h("span", { class: "button primary", "aria-hidden": "true" }, "看看"))))));
+}
+
+/** 别的自己的设备说移除了，这一台也跟着移除了的。 */
+function told(all) {
+  return all.length > 0 && h("section", {}, h("h2", {}, "在别的设备上移除的"),
+    h("p", {}, "这一台也不再认得它们。还要用就重新配对。不是你做的话，说的那台可能在别人手里：先移除它。"),
+    h("ul", { class: "rows" }, all.map((x) => {
+      const row = [h("span", { class: "row-main" }, h("strong", {}, "“", u(x.name), "”"), h("p", {}, "“", u(x.by), "”说的，", time(x.time)))];
+      return h("li", {}, x.by_key ? h("a", { class: "row", href: `#/devices/${x.by_key}` }, row, h("span", { class: "button", "aria-hidden": "true" }, "看说的那台")) : h("div", { class: "row" }, row));
+    })));
+}
+
+/** 介绍来的一台，要不要认得。 */
+async function meeting(root, key) {
+  const page = watching(root, (d) => {
+    const x = (d.introduced ?? []).find((y) => y.key === key);
+    if (!x) {
+      return fill(root, h("h1", {}, "没有在等的了"), h("p", {}, "可能已经同意过，或介绍它的那台已经移除。"),
+        h("div", { class: "buttons" }, h("a", { class: "button", href: "#/devices" }, "看我的设备")));
+    }
+    const name = h("input", { name: "name", value: x.name, autocomplete: "off", maxlength: 40 });
+    const k = keeping("meeting", {}, field("叫它什么", name),
+      h("p", { class: "hint" }, "同意以后，它在这一台上什么都不能做；要给它权限，再到它那一页改。那台上也要同意一次“", u(d.name), "”，两台才连得上。"),
+      h("div", { class: "buttons" },
+        x.number && armed(action("同意", async () => {
+          await run("accept_introduced", { device: key, name: name.value });
+          toast("认得它了");
+          location.hash = `#/devices/${key}`;
+        }, { class: "approve" })),
+        action("不同意", async () => {
+          await run("decline_introduced", { device: key });
+          toast("不会再问这一台");
+          location.hash = "#/devices";
+        }, { class: "reject" })));
+    refill(root, h("h1", {}, "要认得这台设备吗？"),
+      h("section", { needs: "accept_introduced" },
+        h("p", {}, joined(x.by), "介绍了一台", kinds[x.kind], "，说它也是你的设备。", time(x.time), "。"),
+        h("p", {}, "它说自己叫“", u(x.said), "”。这个名字是它自己起的，谁都能这样起。"),
+        x.same_name && h("p", { class: "warning" }, "已经有一台叫这个名字。要是没有重新装过，这一台可能是冒充的。"),
+        x.removed && h("p", { class: "warning" }, x.removed.by ? ["“", u(x.removed.by), "”说移除过它："] : "你移除过它：", time(x.removed.time), "。"),
+        x.number ? [h("p", {}, "拿起那台设备，打开它的“我的设备”：那里也有“", u(d.name), "”，写着同样的数字。没有、不一样，就不要同意。"), number(x.number)]
+          : h("p", { class: "warning" }, "互联没有开着，核对不了。先在“我的设备”里打开。"),
+        k.box));
+  });
+  await page.look();
+  return { title: "我的设备", stop: page.stop };
+}
+
+/** 由介绍认得、还没有连上过的：等那台也同意。 */
+function introducedBy(x, own) {
+  const t = x.through;
+  return t && h("section", {}, h("h2", {}, "怎么认得的"),
+    h("p", {}, "“", u(t.by), "”介绍的，你在", time(t.time), "同意。"),
+    x.gives === null && [h("p", {}, "还没有连上过。那台上也要同意“", u(own), "”：在它的“我的设备”里，写着同样的数字。"), t.number && number(t.number)]);
 }
 
 function naming(d, redraw) {
@@ -186,17 +255,18 @@ async function one(root, key) {
     if (!x) return fill(root, h("h1", {}, "不认得这台设备"), h("p", {}, "可能已经移除了。"));
     refill(root, h("h1", {}, u(x.name)),
       h("p", { class: "lead" }, kinds[x.kind], x.mine ? "，我的设备" : "，别人的设备", "。", state(x, d.on)),
-      x.state?.is === "refused" && h("p", { class: "warning" }, u(x.state.why)),
+      x.state?.is === "refused" && !(x.through && x.gives === null) && h("p", { class: "warning" }, u(x.state.why)),
       x.state?.is === "down" && h("p", { class: "hint" }, "最后在线：", time(x.seen), "。原因：", u(x.state.why), "。会一直再试。"),
       // 从别的设备来看时，不能再从这里去第三台
       !guest() && h("section", {}, h("h2", {}, "操作它"),
         x.gives === "none" ? h("p", {}, "它没有让这一台操作。要在它的“我的设备”里改。")
           : [h("p", {}, "这一台在它上面：", rightNames[x.gives] ?? "还不知道能做什么，连上一次以后才知道", "。"),
-            h("div", { class: "buttons" }, button("打开它的页面", () => openDevice(key), { class: "primary", disabled: !d.on }))]),
+            h("div", { class: "buttons" }, button("打开它的页面", () => openDevice(key), { class: "primary", disabled: !d.on || (x.through && x.gives === null) }))]),
+      introducedBy(x, d.name),
       rights(x, page.look),
       renaming(x, page.look),
       h("section", { needs: "remove_device" }, h("h2", {}, "移除"),
-        h("p", {}, "马上断开，不再认得它，要用得重新配对。它在这一台上做过的事还留着记录。它那边也要移除一次：那里还记着这一台。"),
+        h("p", {}, "马上断开，不再认得它，要用得重新配对。它在这一台上做过的事还留着记录。", x.mine && "你的其他设备也会跟着移除它，不在线的连上以后再说。", "它那边也要移除一次：那里还记着这一台。"),
         h("div", { class: "buttons" }, action("移除", () => removing(x), { class: "danger" }))));
   });
   await page.look();
@@ -205,7 +275,7 @@ async function one(root, key) {
 
 async function removing(x) {
   const yes = await confirm({ title: ["移除“", u(x.name), "”？"], ok: "移除", danger: true,
-    body: [h("p", {}, "它正开着的页面会马上断开，以后连不上这一台。"), h("p", {}, "它已经看到、存下的内容收不回来。设备丢了的话，请同时到别的设备上也移除它。")] });
+    body: [h("p", {}, "它正开着的页面会马上断开，以后连不上这一台。"), h("p", {}, "它已经看到、存下的内容收不回来。", x.mine ? "你的其他设备连着的马上也移除它，不在线的连上以后才知道。" : "只在这一台上移除。")] });
   if (!yes) return;
   await run("remove_device", { device: x.key });
   toast("移除了");
@@ -288,7 +358,7 @@ async function add(root) {
     const sent = handIn(code);
     busy = joining = true;
     told = undefined;
-    put(h("p", { class: "loading", role: "status" }, "正在找那台设备…"), stopping("取消"));
+    put(finding(), stopping("取消"));
     poll();
     try {
       const { devices } = await run("join_device", { code: text, mine });
@@ -304,6 +374,9 @@ async function add(root) {
     }
   };
   const stopping = (text) => h("div", { class: "buttons" }, action(text, halt));
+
+  const finding = () => [h("p", { class: "loading", role: "status" }, "正在找那台设备…"),
+    h("p", { class: "hint" }, "多半几秒就好，网络慢时要半分钟。那台要一直显示着配对码。")];
 
   /** 认出照片里的，填在框里；配不配对还是点了“配对”才开始。 */
   const read = async (file) => {
@@ -344,7 +417,7 @@ async function add(root) {
     told = now;
     live = undefined;
     if (p.is === "opening") put(h("p", { class: "loading", role: "status" }, "正在打开网络…"), stopping("取消"));
-    if (p.is === "joining") put(h("p", { class: "loading", role: "status" }, "正在找那台设备…"), stopping("取消"));
+    if (p.is === "joining") put(finding(), stopping("取消"));
     if (p.is === "showing") codeOf(p);
     if (p.is === "asking") card(p);
     if (p.is === "waiting") {

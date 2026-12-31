@@ -44,6 +44,7 @@ use crate::{
         ask::Answers,
         links::{Line, Links},
     },
+    linking::Elsewhere,
     locks::Guard,
     mail::{self, forget_sensitive},
     manifest::{
@@ -264,6 +265,15 @@ impl System {
     }
     pub(crate) fn waiting_ids(&self) -> Vec<i64> {
         self.core.waiting_ids()
+    }
+    /// 有几台别的设备介绍来的等用户同意。查不了就当没有，下次再查。
+    pub(crate) fn introduced_count(&self) -> usize {
+        self.core.introduced_count().unwrap_or_default()
+    }
+
+    /// 别的自己的设备上等着批准的。查不了就当没有，下次再查。
+    pub(crate) fn waiting_elsewhere(&self) -> Vec<Elsewhere> {
+        self.core.waiting_elsewhere().unwrap_or_default()
     }
     pub(crate) fn is_closing(&self) -> bool {
         self.core.is_closing()
@@ -887,6 +897,19 @@ impl System {
             Command::ReplyWish { wish, text } => {
                 Response::Wish(Box::new(c.reply_wish(wish, text)?))
             }
+            Command::SayNext { wish, text } => {
+                Response::WishTalk(Box::new(c.say_next(parent, wish, text)?))
+            }
+            Command::UnsayNext { wish, said } => {
+                Response::WishTalk(Box::new(c.unsay_next(wish, said)?))
+            }
+            Command::WishTalk { wish } => Response::WishTalk(Box::new(c.wish_talk(wish)?)),
+            Command::LookChanges { app, from, to } => {
+                Response::LookChanges(Box::new(c.look_changes(&app, from, to)?))
+            }
+            Command::CheckRollback { app, version } => {
+                Response::RollbackCheck(c.check_rollback(&app, version)?)
+            }
             Command::CancelWish { wish } => Response::Wish(Box::new(c.cancel_wish(wish)?)),
             Command::CheckFix { run } => Response::FixCheck(Box::new(c.check_fix(run)?)),
             Command::Fix {
@@ -911,8 +934,13 @@ impl System {
                 diff: c.version_changes(&app, from, to)?,
             },
             Command::WishStatus { wish } => Response::Wish(Box::new(c.wish(wish)?)),
-            Command::WishProgress { wish, thinking } => {
-                Response::WishProgress(c.wish_progress(wish, thinking).map(Box::new))
+            Command::WishProgress {
+                wish,
+                thinking,
+                code,
+            } => {
+                let p = c.wish_progress(wish, thinking, code.as_ref());
+                Response::WishProgress(p.map(Box::new))
             }
             Command::ExplainProgress { app } => {
                 Response::ExplainProgress(c.explain_progress(&app).map(Box::new))
@@ -1090,6 +1118,14 @@ impl System {
                 rights,
             } => {
                 c.accept_pairing(device, name, mine, rights)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::AcceptIntroduced { device, name } => {
+                c.accept_introduced(device, name)?;
+                Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::DeclineIntroduced { device } => {
+                c.decline_introduced(&device)?;
                 Response::Devices(Box::new(c.devices_info()?))
             }
             Command::HelpOthers { address, port } => {
@@ -2670,17 +2706,26 @@ impl Core {
             .collect()
     }
 
-    fn rollback(&self, app: &str, version: u32) -> CommandResult<()> {
+    /// 换回这个版本要用的配置，和不能马上生效的原因。`rollback` 和 `check_rollback` 都照它。
+    fn rollback_to(&self, app: &str, version: u32) -> CommandResult<(Config, Option<String>)> {
         let a = self.known(app)?;
-        let active = a.active.ok_or(not_ready("还没有启用过任何版本"))?;
+        // 一个都没启用过时，设置在待启用的那里；换回去的照样只是待启用
+        let from = match (&a.active, &a.pending) {
+            (Some(c), _) => c,
+            (None, Some(p)) if p.config.version == version => {
+                return Err(not_ready("待启用的就是这个版本"));
+            }
+            (None, Some(p)) => &p.config,
+            (None, None) => return Err(not_ready("没有可用的版本，请重新安装")),
+        };
         let (p, _) = self
             .package(app, version)?
             .ok_or(not_found(format!("没有版本 {version}")))?;
         let config = Config {
             version,
-            settings: self.carried(&p.manifest, Some(&active))?,
+            settings: self.carried(&p.manifest, Some(from))?,
         };
-        if config == active {
+        if a.active.as_ref() == Some(&config) {
             return Err(not_ready("正在用的就是这个版本"));
         }
         let review = self.review(app, &config, None).map_err(invalid)?;
@@ -2692,11 +2737,26 @@ impl Core {
                 |r| r.get(0),
             )
         })?;
-        let settled = !review.needs_confirmation
-            && review.missing_settings.is_empty()
+        let ready = review.missing_settings.is_empty()
             && lacking(&review.needs).is_none()
             && !review.needs.iter().any(|n| n.will_choose);
-        if used && settled && a.enabled {
+        let why = if a.active.is_none() || !used {
+            Some("这个版本没有启用过，要像新版本一样确认")
+        } else if review.needs_confirmation {
+            Some("它的权限和正在用的不同，要重新确认")
+        } else if !ready {
+            Some("有的设置要重新填，或要另选由谁来做")
+        } else if !a.enabled {
+            Some("应用现在停用着，要确认后才启用")
+        } else {
+            None
+        };
+        Ok((config, why.map(String::from)))
+    }
+
+    fn rollback(&self, app: &str, version: u32) -> CommandResult<()> {
+        let (config, why) = self.rollback_to(app, version)?;
+        if why.is_none() {
             let loaded = self.load(app, &config).map_err(invalid)?;
             self.activate(app, &loaded, None, |_| Ok(()))?;
             return Ok(());
@@ -2710,6 +2770,26 @@ impl Core {
             Ok(())
         })?;
         Ok(())
+    }
+
+    fn check_rollback(&self, app: &str, version: u32) -> CommandResult<RollbackCheck> {
+        let (_, why) = self.rollback_to(app, version)?;
+        let now = self.known(app)?.active.map(|c| c.version);
+        let (data, newer) = self.store.tx(|tx| {
+            tx.query_row(
+                "SELECT COUNT(*), COUNT(*) FILTER (WHERE time >= (SELECT time FROM versions
+                   WHERE app = ?1 AND version = ?2)) FROM app_data WHERE app = ?1",
+                params![app, now],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+        })?;
+        Ok(RollbackCheck {
+            version,
+            at_once: why.is_none(),
+            why,
+            data,
+            newer,
+        })
     }
 
     fn problems(&self) -> CommandResult<Vec<Problem>> {

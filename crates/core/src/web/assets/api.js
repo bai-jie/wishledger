@@ -204,8 +204,8 @@ export async function held({ id, name }) {
   return new File([body], name, { type: body.type });
 }
 
-/** 去看、去操作另一台设备：手机上由外壳另开一个窗口，别处换成 there.js 那一页。 */
-export const openDevice = (device) => (onPhone() ? shell("device", { device }) : location.assign(`/there/${device}`));
+/** 去看、去操作另一台设备：手机上由外壳另开一个窗口，别处换成 there.js 那一页。`ask`：直接到那里等着批准的这一个。 */
+export const openDevice = (device, ask) => (onPhone() ? shell("device", { device, ask }) : location.assign(`/there/${device}${ask ? `#ask-${ask}` : ""}`));
 
 /** 在这一台上打开别的设备（there.js）：`open` 要一个放进框里的网址，`look` 看它怎样了，`close` 不看了。 */
 export async function there(what, device) {

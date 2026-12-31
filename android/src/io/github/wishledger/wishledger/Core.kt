@@ -79,7 +79,10 @@ object Core {
     @Volatile var failure: String? = null
         private set
 
-    /** 刚更新过，正在把数据换成新的格式：可能要一会儿，这时什么都不回答。 */
+    /**
+     * 刚更新过，正在把数据换成新的格式：可能要一会儿，这时什么都不回答。
+     * 只在主线程上改，照核心说的先后：在读的线程上先改了，排着队的旧话会又盖回来。
+     */
     @Volatile var upgrading = false
         private set
 
@@ -168,6 +171,7 @@ object Core {
         if (running !== r) return
         running = null
         state = null
+        val unfinished = upgrading
         upgrading = false
         Notes.closeWaiting(context)
         // 让它退出的时候又有人来了
@@ -179,7 +183,8 @@ object Core {
         stops += now
         while (stops.isNotEmpty() && now - stops.first() > WINDOW) stops.removeFirst()
         when {
-            stops.size > RETRIES -> fail(why.ifEmpty { "核心自己停了，没有说原因" })
+            // 升级没有成功的，马上再来多半一样，每次还要重新备份；用户再打开时会再试
+            unfinished || stops.size > RETRIES -> fail(why.ifEmpty { "核心自己停了，没有说原因" })
             needed.isNotEmpty() -> main.postDelayed({ if (running == null && needed.isNotEmpty()) start() }, 500)
         }
     }
@@ -206,7 +211,11 @@ object Core {
                 KeepService.start(context)
                 changed()
             }
-            "ready" -> upgrading = false
+            "ready" -> main.post {
+                if (running !== r || !upgrading) return@post
+                upgrading = false
+                changed()
+            }
             "reply" -> r.asked.remove(v.getLong("id"))?.invoke(reply(v))
             "show" -> main.post { Notes.show(context, v) }
             "close" -> main.post { Notes.close(context, v.getString("key")) }

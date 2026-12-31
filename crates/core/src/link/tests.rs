@@ -442,11 +442,13 @@ fn tells_not_done_from_unknown() {
     let e = r.peer.ask("/big", &vec![1; 8 << 20]).unwrap_err();
     let unsure = cfg!(target_vendor = "apple") && matches!(e, Unanswered::Unknown(_));
     assert!(matches!(e, Unanswered::NotDone(_)) || unsure, "{e:?}");
-    // 小的在这一边看是发完了，其实断在路上：只能说不知道。Mac 上存不下这么多，这一边知道没有发完
+    // 小的断在路上：看还剩多少没有交出去，这一边知道没有发完，或只能说不知道
     r.wires.cut_after(Some(40 << 10));
     let e = r.peer.ask("/echo", &vec![1; 60 << 10]).unwrap_err();
-    let unsent = cfg!(target_vendor = "apple") && matches!(e, Unanswered::NotDone(_));
-    assert!(matches!(e, Unanswered::Unknown(_)) || unsent, "{e:?}");
+    assert!(
+        matches!(e, Unanswered::Unknown(_) | Unanswered::NotDone(_)),
+        "{e:?}"
+    );
     assert!(r.done().is_empty());
     r.wires.cut_after(None);
     // 对方做了，答复回不来：不知道做了没有，而且只做了一次

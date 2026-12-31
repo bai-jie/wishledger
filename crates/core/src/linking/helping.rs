@@ -19,7 +19,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::{Core, On, error, known_links, not_ready};
+use super::{Core, On, error, known_links, not_ready, words};
 use crate::{
     builtin::net::is_public,
     capability::to_value,
@@ -606,6 +606,9 @@ impl Core {
                 let near = new.near.clone();
                 let same = Offer { near, ..old } == *new;
                 only_near = same.then(|| (new.certificate, new.near.clone()));
+            }
+            if new.is_some() {
+                words::helps(tx, &key)?;
             }
             match new.map(|o| to_value(&o).to_string()) {
                 Some(o) => tx.execute(
