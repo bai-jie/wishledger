@@ -5,6 +5,8 @@
 //! 外壳说的（[`Ask`]）：
 //! - `{"page": {"id": 1, "path": "/main.js"}}` 页面要一个文件
 //! - `{"call": {"id": 2, "path": "/api/status", "body": "{}"}}` 页面的一个请求
+//! - 这两样加上 `"device": "设备公钥"`：是打开着那台设备的窗口要的，外壳按窗口说，不信页面
+//! - `{"look": {"id": 3, "device": "设备公钥"}}` 那台设备现在怎样，写在那个窗口最上面
 //! - `{"now": {"files": true, "looking": false, "visible": true, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
 //!
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
@@ -22,9 +24,13 @@ use std::{
 use serde::{Deserialize, Serialize};
 use wishledger_core::{
     OpenError, System, SystemOptions,
+    devices::DeviceKey,
     news::News,
     server::{answer_devices, tell_news, watch_files},
-    web::{Web, page},
+    web::{
+        Web, page,
+        there::{Given, Windows},
+    },
 };
 
 use crate::notices::{Do, Key, Notices};
@@ -32,8 +38,23 @@ use crate::notices::{Do, Key, Notices};
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Ask {
-    Page { id: u64, path: String },
-    Call { id: u64, path: String, body: String },
+    Page {
+        id: u64,
+        path: String,
+        #[serde(default)]
+        device: Option<DeviceKey>,
+    },
+    Call {
+        id: u64,
+        path: String,
+        body: String,
+        #[serde(default)]
+        device: Option<DeviceKey>,
+    },
+    Look {
+        id: u64,
+        device: DeviceKey,
+    },
     Now(Now),
 }
 
@@ -169,10 +190,11 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     system.links_asleep(true);
     answer_devices(&system);
     let web = Web::inside(system.clone());
+    let windows = Arc::new(Windows::new(system.clone()));
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             match serde_json::from_str(&line) {
-                Ok(a) => answer(&web, a),
+                Ok(a) => answer(&web, &windows, a),
                 Err(e) => eprintln!("看不懂外壳说的话，可能版本不同：{e}"),
             }
         }
@@ -239,7 +261,20 @@ fn keep_time(system: &System) {
     }
 }
 
-fn answer(web: &Arc<Web>, a: Ask) {
+/// 别的设备给的。
+fn given(id: u64, g: &Given) {
+    let (body, base64) = g.text();
+    let _ = say(&Say::Reply {
+        id,
+        status: g.status,
+        kind: g.kind,
+        headers: g.headers.clone(),
+        body: &body,
+        base64,
+    });
+}
+
+fn answer(web: &Arc<Web>, windows: &Arc<Windows>, a: Ask) {
     let reply = |id, status, kind: &str, headers, (body, base64): (&str, bool)| {
         let _ = say(&Say::Reply {
             id,
@@ -252,14 +287,38 @@ fn answer(web: &Arc<Web>, a: Ask) {
     };
     match a {
         Ask::Now(n) => now(n),
-        Ask::Page { id, path } => match page(&path) {
+        // 要等那台设备，每一问另开一个线程
+        Ask::Look { id, device } => {
+            let windows = windows.clone();
+            std::thread::spawn(move || {
+                reply(id, 200, "", vec![], (&windows.look(&device), false));
+            });
+        }
+        Ask::Page {
+            id,
+            path,
+            device: Some(device),
+        } => {
+            let windows = windows.clone();
+            std::thread::spawn(move || given(id, &windows.file(&device, &path)));
+        }
+        Ask::Call {
+            id,
+            path,
+            body,
+            device: Some(device),
+        } => {
+            let windows = windows.clone();
+            std::thread::spawn(move || given(id, &windows.call(&device, &path, body.as_bytes())));
+        }
+        Ask::Page { id, path, .. } => match page(&path) {
             Some(p) => {
                 let (body, base64) = p.text();
                 reply(id, 200, p.kind, p.headers, (&body, base64));
             }
             None => reply(id, 404, "text/plain; charset=utf-8", vec![], ("", false)),
         },
-        Ask::Call { id, path, body } => {
+        Ask::Call { id, path, body, .. } => {
             // 等做完最多占一两秒，别的请求不等它
             let web = web.clone();
             std::thread::spawn(move || {

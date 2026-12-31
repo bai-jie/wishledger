@@ -257,12 +257,16 @@ object Core {
         if (r.ended) r.asked.remove(id)?.invoke(null)
     }
 
-    /** 页面的一个文件。`done` 收到 null 就是核心没有在运行；在别的线程上调用。 */
-    fun page(path: String, done: (Reply?) -> Unit) = ask("page", JSONObject().put("path", path), done)
+    /** 页面的一个文件。`device`：打开着那台设备的窗口要的。`done` 收到 null 就是核心没有在运行；在别的线程上调用。 */
+    fun page(path: String, device: String? = null, done: (Reply?) -> Unit) =
+        ask("page", JSONObject().put("path", path).putOpt("device", device), done)
 
     /** 页面的一个请求。 */
-    fun call(path: String, body: String, done: (Reply?) -> Unit) =
-        ask("call", JSONObject().put("path", path).put("body", body), done)
+    fun call(path: String, body: String, device: String? = null, done: (Reply?) -> Unit) =
+        ask("call", JSONObject().put("path", path).put("body", body).putOpt("device", device), done)
+
+    /** 那台设备现在怎样，见 [FarActivity]。 */
+    fun look(device: String, done: (Reply?) -> Unit) = ask("look", JSONObject().put("device", device), done)
 
     private fun now() = JSONObject().put(
         "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking).put("visible", visible)

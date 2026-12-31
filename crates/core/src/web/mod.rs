@@ -24,7 +24,7 @@ pub(crate) mod http;
 mod pack;
 #[cfg(test)]
 mod showcase;
-pub(crate) mod there;
+pub mod there;
 
 use std::{
     borrow::Cow,
@@ -529,10 +529,14 @@ pub struct Page {
 impl Page {
     /// 当成文字给出来；不是文字的（画布的引擎）写成 base64，第二项为真。
     pub fn text(&self) -> (Cow<'static, str>, bool) {
-        match std::str::from_utf8(self.body) {
-            Ok(s) => (s.into(), false),
-            Err(_) => (base64(self.body).into(), true),
-        }
+        as_text(self.body)
+    }
+}
+
+fn as_text(body: &[u8]) -> (Cow<'_, str>, bool) {
+    match std::str::from_utf8(body) {
+        Ok(s) => (s.into(), false),
+        Err(_) => (base64(body).into(), true),
     }
 }
 

@@ -2,7 +2,7 @@
 //
 // 对方报的名字不可信，只在引号里写出来，用户自己定的名字才当名字用。能不能连由核心决定，这里只管问和显示。
 
-import { onPhone, run, scan } from "/api.js";
+import { onPhone, openDevice, run, scan } from "/api.js";
 import { armed } from "/apps.js";
 import { action, button, confirm, copy, field, fill, h, handIn, message, refill, toast, turns, u } from "/dom.js";
 import { guest, may } from "/guest.js";
@@ -190,8 +190,7 @@ async function one(root, key) {
       !guest() && h("section", {}, h("h2", {}, "操作它"),
         x.gives === "none" ? h("p", {}, "它没有让这一台操作。要在它的“我的设备”里改。")
           : [h("p", {}, "这一台在它上面：", rightNames[x.gives] ?? "还不知道能做什么，连上一次以后才知道", "。"),
-            onPhone() ? h("p", { class: "hint" }, "手机上还不能打开它的页面，先在电脑上用。")
-              : h("div", { class: "buttons" }, button("打开它的页面", () => location.assign(`/there/${key}`), { class: "primary", disabled: !d.on }))]),
+            h("div", { class: "buttons" }, button("打开它的页面", () => openDevice(key), { class: "primary", disabled: !d.on }))]),
       rights(x, page.look),
       renaming(x, page.look),
       h("section", { needs: "remove_device" }, h("h2", {}, "移除"),
