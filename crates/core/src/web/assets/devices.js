@@ -6,6 +6,7 @@ import { onPhone, run, scan } from "/api.js";
 import { armed } from "/apps.js";
 import { action, button, confirm, copy, field, fill, h, handIn, message, refill, toast, turns, u } from "/dom.js";
 import { guest, may } from "/guest.js";
+import { helping } from "/helping.js";
 import { icon } from "/icons.js";
 import { photo, reaching } from "/phone.js";
 import { drawQr } from "/qr.js";
@@ -24,6 +25,7 @@ export function show(root, { id }) {
     return { title: "我的设备" };
   }
   if (id === "add") return add(root);
+  if (id === "help") return helping(root);
   if (id) return one(root, id);
   return overview(root);
 }
@@ -101,7 +103,9 @@ async function overview(root) {
           : h("p", { class: "hint" }, "还没有。两台都装好 wishledger，在一台上显示配对码，在另一台上扫或粘贴。"),
         may("start_pairing") ? h("div", { class: "buttons" }, h("a", { class: "button primary", href: "#/devices/add" }, "加一台"))
           : h("p", { class: "hint" }, "要加一台，或改这里的设置，请到那台设备上做。")),
-      h("section", {}, h("h2", {}, "这一台"), naming(d, page.look), linking(d, page.look)));
+      h("section", {}, h("h2", {}, "这一台"), naming(d, page.look), linking(d, page.look),
+        may("helping_now") && h("ul", { class: "rows" }, h("li", {}, h("a", { class: "row", href: "#/devices/help" },
+          h("span", { class: "row-main" }, h("strong", {}, "帮忙连接"), h("p", {}, "不在同一个 Wi-Fi 下时，怎么连得上")), icon("next"))))));
   });
   await page.look();
   return { title: "我的设备", stop: page.stop };

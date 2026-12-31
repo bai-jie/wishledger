@@ -33,10 +33,10 @@ await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
-// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒
+// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒、不认得框的一项权限
 const HARMLESS = {
   webkit: /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/,
-  firefox: /scroll-linked positioning effect|classified as a bounce tracker/,
+  firefox: /scroll-linked positioning effect|classified as a bounce tracker|unsupported feature name “clipboard-write”/,
 }[NAME] ?? /^$/;
 function watch(p) {
   p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
@@ -149,7 +149,9 @@ async function shot(name, { only } = {}) {
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
-    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
+    // 截整页要改窗口大小，框里的页面有时来不及重画，成了空白：一屏放得下的不用
+    const tall = width !== 375 && await page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
+    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: tall });
   }
   await page.setViewport({ width: 1200, height: 860 });
   await page.emulateMediaFeatures([]);
@@ -1144,6 +1146,7 @@ async function expiry() {
   await press("#main", "记一条");
   await p.waitForSelector(book);
   await p.type(book, "小本子");
+  await page.bringToFront(); // 在后台的那页截不了图
 
   await host.agent("true");
   const since = Date.now();
@@ -1155,6 +1158,7 @@ async function expiry() {
   await shot("过期", { only: [""] });
 
   // 填到一半的：说清楚没有做，填过的还在；接着填就是把那一下再做一次
+  await p.bringToFront();
   await until("说清楚了", async () => (await says()).includes("等了 5 分钟，这次没有做成"));
   await p.screenshot({ path: "/box/shots/填到一半过期.png" });
   await press("dialog.asking[open]", "接着填");
@@ -3857,7 +3861,10 @@ async function codes() {
     await blank.close();
     const margin = Array(4).fill("0".repeat(size + 8));
     const rows = Array.from({ length: size }, (_, y) => `0000${cells.slice(y * size, (y + 1) * size)}0000`);
-    assert.deepEqual(seen, [...margin, ...rows, ...margin]);
+    // 四个角是圆的，取到的可能是外面
+    const square = (all) => all.map((l, y) => (y === 0 || y === all.length - 1 ? `0${l.slice(1, -1)}0` : l));
+    const wrong = [...margin, ...rows, ...margin].flatMap((l, y) => (square(seen)[y] === l ? [] : [`${y}：${seen[y]}，应当是 ${l}`]));
+    assert.deepEqual(wrong, []);
   };
   const first = await made();
   await same(".app-ui .qr", first[0]);

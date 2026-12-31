@@ -79,6 +79,22 @@ struct Args {
 }
 
 #[derive(Subcommand)]
+enum RelayAction {
+    /// 打开，或换地址、端口。云主机还要在服务商的网页上放行这个端口的 TCP 和 UDP
+    On {
+        /// 从外面看这台机器在哪里：公网 IP 或域名
+        #[arg(long)]
+        address: String,
+        #[arg(long, default_value_t = wishledger_core::link::relay::PORT)]
+        port: u16,
+    },
+    /// 关掉。已经直连着的不受影响
+    Off,
+    /// 开着没有、连着几台、今天转了多少
+    Status,
+}
+
+#[derive(Subcommand)]
 enum Sub {
     /// 在浏览器里打开界面。没有常驻进程时自己就是常驻进程，窗口要一直开着
     Ui {
@@ -197,6 +213,11 @@ enum Sub {
     Rules {
         #[command(subcommand)]
         action: Option<RuleAction>,
+    },
+    /// 帮忙连接：这台机器有公网地址（如 VPS），让我的其他设备经它找到对方
+    Relay {
+        #[command(subcommand)]
+        action: RelayAction,
     },
     /// 我的设备：和另一台配对，看有哪些、各能做什么，移除
     Devices {
@@ -1117,6 +1138,11 @@ fn run(args: Args) -> Result<(), String> {
             }
             Command::AddRule { rule }
         }
+        Sub::Relay { action } => match action {
+            RelayAction::On { address, port } => Command::HelpOthers { address, port },
+            RelayAction::Off => Command::StopHelping {},
+            RelayAction::Status => Command::HelpingNow {},
+        },
         Sub::Devices { action: None } => Command::Devices {},
         Sub::Devices { action: Some(a) } => match devices::command(&c, a)? {
             Some(c) => c,
@@ -1251,6 +1277,8 @@ fn main() -> ExitCode {
         Some(sandbox::HELPER) => sandbox::helper_main(),
         Some(os_sandbox::HELPER) => os_sandbox::helper_main(),
         Some(link::process::HELPER) => wishledger_link::main(),
+        #[cfg(not(target_os = "android"))]
+        Some(link::relay::HELPER) => wishledger_link::relay_main(),
         Some(agent::BRIDGE) => return agent::bridge(raw.next()),
         _ => {}
     }

@@ -13,6 +13,15 @@ libc = "0.2.192"
 n0-error = "1"
 rustix = { version = "1.1.7", features = ["event"] }
 rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+serde = "1.0.230"
 sha2 = "0.11.3"
 tokio = { version = "1.55.0", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
 wishledger-core = { path = "../core" }
+
+# 中转（server.rs），手机不当中转。这几样 iroh 都已经带着，只有 iroh-relay 的 server 多带几个
+[target.'cfg(not(target_os = "android"))'.dependencies]
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["tokio"] }
+iroh-relay = { version = "=1.7.0", default-features = false, features = ["server", "tls-aws-lc-rs"] }
+tokio-rustls = { version = "0.26.6", default-features = false }

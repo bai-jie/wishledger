@@ -2,9 +2,11 @@
 
 /// 核心和网络进程之间说的话。
 mod control;
+mod links;
 /// 网络进程崩了怎么办，关起来以后还能做什么。
 #[cfg(any(target_os = "linux", target_os = "android"))]
 mod process;
+mod relay;
 
 use std::{
     io::{Read, Write},
@@ -392,10 +394,11 @@ fn a_key_without_its_private_half_proves_nothing() {
 #[test]
 fn tells_not_done_from_unknown() {
     let r = Room::new();
-    // 发到一半就断：肯定没有做
+    // 发到一半就断：肯定没有做。Mac 上写的一头看不出对方不收了，只能说不知道
     r.wires.cut_after(Some(1 << 20));
     let e = r.peer.ask("/big", &vec![1; 8 << 20]).unwrap_err();
-    assert!(matches!(e, Unanswered::NotDone(_)), "{e:?}");
+    let unsure = cfg!(target_vendor = "apple") && matches!(e, Unanswered::Unknown(_));
+    assert!(matches!(e, Unanswered::NotDone(_)) || unsure, "{e:?}");
     // 小的在这一边看是发完了，其实断在路上：只能说不知道
     r.wires.cut_after(Some(40 << 10));
     let e = r.peer.ask("/echo", &vec![1; 60 << 10]).unwrap_err();
@@ -680,8 +683,12 @@ fn stops_writing_to_one_who_no_longer_reads() {
     drop(far.reading);
     let mut writing = near.writing;
     writing.until(Some(Instant::now() + SOON));
-    let e = writing.write_all(&vec![0; 8 << 20]).unwrap_err();
-    assert_ne!(e.kind(), std::io::ErrorKind::TimedOut);
+    match writing.write_all(&vec![0; 8 << 20]) {
+        Err(e) => assert_ne!(e.kind(), std::io::ErrorKind::TimedOut),
+        // Mac 不告诉写的一头，写的都丢掉
+        Ok(()) if cfg!(target_vendor = "apple") => {}
+        Ok(()) => panic!("对方不收了，却都写完了"),
+    }
     let (mut reading, mut all) = (near.reading, vec![]);
     reading.read_to_end(&mut all).unwrap();
     assert_eq!(all, b"enough");
