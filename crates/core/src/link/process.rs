@@ -224,7 +224,15 @@ impl Process {
 impl Network for Process {
     fn address(&self) -> Result<Address, String> {
         let until = Instant::now() + self.0.patience();
-        (self.0).wait_for(Some(until), |now| now.state.address.clone())
+        let mut at = (self.0).wait_for(Some(until), |now| now.state.address.clone())?;
+        // 自己帮忙连接时，自己连的是本机的中转；别的设备要从外面连
+        if let Some(r) = &mut at.relay
+            && r.at.ip().is_loopback()
+            && let Some(outside) = self.0.role.outside.first()
+        {
+            r.at = *outside;
+        }
+        Ok(at)
     }
 
     fn connect(&self, to: &Address, within: Duration) -> Result<UnixStream, String> {

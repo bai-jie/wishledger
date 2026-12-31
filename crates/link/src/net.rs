@@ -26,7 +26,7 @@ use tokio::{
 };
 use wishledger_core::link::{
     control::{FromNetwork, Known, Start, ToNetwork},
-    network::{Address, Helping, NetworkKey, Route},
+    network::{Address, Helping, NetworkKey, Relay, Route},
 };
 
 use crate::{
@@ -523,7 +523,8 @@ impl Net {
             return Ok(l);
         }
         // 中转只用核心一开始就给了的，别的没有证书可以核对
-        let given = |r: &&_| self.relays.iter().any(|h| h.relay == **r);
+        // 证书、端口一样就是同一台；它在哪里照自己知道的，对方说的可能是旧的
+        let given = |r: &&Relay| self.relays.iter().any(|h| h.relay.url() == r.url());
         let relay = to.relay.as_ref().filter(given);
         let ips = to.ips.iter().copied().map(TransportAddr::Ip);
         let relay = relay.and_then(relay::url).map(TransportAddr::Relay);
