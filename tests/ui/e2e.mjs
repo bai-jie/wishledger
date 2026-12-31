@@ -4,6 +4,7 @@ import { writeFile } from "node:fs/promises";
 import http from "node:http";
 import readline from "node:readline";
 import { NAME, launch } from "./browsers.mjs";
+import { devices } from "./link.mjs";
 
 const FAST = !!process.env.UI_FAST;
 const KEY = "sk-ui-test-0123456789";
@@ -32,10 +33,10 @@ await page.setViewport({ width: 1200, height: 860 });
 
 const errors = [];
 let expectErrors = true; // 前两步故意不登录
-// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒
+// 没有影响的。WebKit：图表按新的宽度重画后下一帧再通知；Playwright 截图时加样式、碰 SharedArrayBuffer。Firefox：对滚动和跳转的提醒、不认得框的一项权限
 const HARMLESS = {
   webkit: /ResizeObserver loop completed|Refused to apply a stylesheet|SharedArrayBuffer is unavailable/,
-  firefox: /scroll-linked positioning effect|classified as a bounce tracker/,
+  firefox: /scroll-linked positioning effect|classified as a bounce tracker|unsupported feature name “clipboard-write”/,
 }[NAME] ?? /^$/;
 function watch(p) {
   p.on("pageerror", (e) => { if (!HARMLESS.test(e.message)) errors.push(`页面出错：${e.message}\n${e.stack}`); });
@@ -48,7 +49,8 @@ function watch(p) {
     }
   });
   p.on("request", (r) => {
-    if (!/^(http:\/\/127\.0\.0\.1:|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
+    // 别的设备的页面在 localhost 上
+    if (!/^(http:\/\/(127\.0\.0\.1|localhost):|blob:|data:|about:)/.test(r.url())) errors.push(`请求了外部地址：${r.url()}`);
   });
 }
 watch(page);
@@ -147,7 +149,9 @@ async function shot(name, { only } = {}) {
         .slice(0, 5).map((e) => `${e.tagName}.${e.className} ${e.innerText?.slice(0, 40)}`);
     });
     assert.deepEqual(wide, [], `${name}${suffix} 横向溢出`);
-    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: width !== 375 });
+    // 截整页要改窗口大小，框里的页面有时来不及重画，成了空白：一屏放得下的不用
+    const tall = width !== 375 && await page.evaluate(() => document.documentElement.scrollHeight > innerHeight);
+    await page.screenshot({ path: `/box/shots/${name}${suffix}.png`, fullPage: tall });
   }
   await page.setViewport({ width: 1200, height: 860 });
   await page.emulateMediaFeatures([]);
@@ -687,6 +691,93 @@ async function folders() {
   await lateAnswers();
 }
 
+/** 加邮箱、让应用读、来了新邮件就运行；授权码失效了说清楚，换了接着来。 */
+async function mails() {
+  const [code, next] = ["abcdefghijklmnop", "ponmlkjihgfedcba"];
+  step("邮箱：授权码不对时说清楚，对了才存");
+  await go("#/me");
+  await page.click('#main a[href="#/mail"]');
+  await see("还没有加过邮箱");
+  assert.equal(await page.$eval('#nav [aria-current="page"]', (e) => e.getAttribute("href")), "#/me");
+  await click("添加邮箱");
+  await type("input[name=address]", "xiaoming@qq.com");
+  await see("QQ 邮箱：");
+  await type("input[name=code]", "wrong-code-1234");
+  await click("登录并保存");
+  await see("登录不了");
+  await see("Login fail. <b>password</b> is incorrect");
+  await shot("邮箱-不让登录", { only: ["", "-手机", "-手机深色"] });
+  assert.equal(await page.$eval("input[name=address]", (e) => e.value), "xiaoming@qq.com");
+  await type("input[name=code]", code);
+  await click("登录并保存");
+  await noticed("加好了");
+  await see("还没有应用用它");
+
+  step("来信提醒：选邮箱和文件夹，看清能读什么；新来的才让它运行");
+  await host.mail_comes(["妈妈 <mama@example.com>", "周末回来吗", "做了你爱吃的"], ["银行 <bank@example.com>", "您的验证码是 123456", "5 分钟内有效"]);
+  await host.mails();
+  await go("#/app/mails");
+  await page.waitForSelector("select[name=inbox]");
+  await page.select("select[name=inbox]", "xiaoming@qq.com");
+  await see("文件夹：收件箱");
+  await click("换文件夹…");
+  await click("发票", "dialog");
+  await see("文件夹：发票");
+  await click("换文件夹…");
+  await click("收件箱", "dialog");
+  await see("文件夹：收件箱");
+  await shot("邮箱-应用的设置", { only: ["", "-手机"] });
+  await click("保存，下一步");
+  await see("读里面全部邮件的正文和附件");
+  await shot("邮箱-应用的权限", { only: ["", "-手机"] });
+  await click("同意这些权限");
+  await click("开始预演");
+  // 预演用已有的几封，像验证码的不给
+  await see("做了你爱吃的");
+  assert.ok(!(await text()).includes("123456"));
+  await click("执行这 1 项并启用");
+  await see("应用已启用");
+  await host.mail_comes(["王老师 <wang@example.com>", "第 3 课作业", "明天交"], ["银行 <bank@example.com>", "您的验证码是 654321", "5 分钟内有效"]);
+  await go("#/timeline");
+  await see("来了“第 3 课作业”，没给看 1 封", 40000);
+  await click("来了“第 3 课作业”，没给看 1 封", ".timeline", false);
+  await unfold();
+  await see("通知“第 3 课作业”");
+  await shot("邮箱-来了新邮件", { only: ["", "-手机"] });
+  const ledger = await cli("export", "--contents");
+  assert.ok(ledger.includes("第 3 课作业") && !ledger.includes("654321") && !ledger.includes(code), "验证码、授权码不进账本");
+
+  step("邮箱：授权码失效了说清楚，换了接着来；删除时说谁在用");
+  await host.mail_code(next);
+  await go("#/app/mails");
+  await see("现在不会因新邮件运行", 40000);
+  await see("登录不了");
+  await go("#/mail");
+  await see("收不了");
+  await click("xiaoming@qq.com", "#main", false);
+  await see("现在收不了邮件");
+  await shot("邮箱-收不了", { only: ["", "-手机"] });
+  await type("input[name=code]", next);
+  await click("登录并保存");
+  await noticed("登录成功");
+  await unseen("现在收不了邮件");
+  assert.ok(!(await page.content()).includes(next));
+  await host.mail_comes(["妈妈 <mama@example.com>", "到家说一声", "路上慢点"]);
+  await go("#/timeline");
+  await see("来了“到家说一声”，没给看 0 封", 40000);
+  await go("#/mail/xiaoming%40qq.com");
+  await click("删除这个邮箱");
+  await until("说谁在用", () => page.$eval("dialog[open]", (e) => e.innerText.includes("来信提醒")));
+  await click("删除", "dialog");
+  await see("还没有加过邮箱");
+  await go("#/app/mails");
+  await see("没有加过 xiaoming@qq.com 这个邮箱", 20000);
+  // 只看，不改：没有别的命令
+  const said = new Set((await host.mail_heard()).map((c) => c.replace(/^UID /, "").split(" ")[0]));
+  assert.deepEqual([...said].filter((c) => !["LOGIN", "ID", "LIST", "EXAMINE", "FETCH", "NOOP"].includes(c)), []);
+  await cli("uninstall", "mails", "--yes");
+}
+
 /** 从没有模型开始。要有启用了的“整理下载文件夹”。 */
 async function models() {
   step("模型：什么都没有，填接口、选模型、试一句");
@@ -1015,6 +1106,8 @@ async function asking() {
   await sending();
   step("整个网址都是密钥");
   await webhooks();
+  step("应别的应用的请求提交：以后都允许、改次数、收回");
+  await onBehalf();
   step("应用界面里点了一下，就在原处问");
   await askingHere();
   step("用到时才要的权限：给一次、给它、收回、不给");
@@ -2195,6 +2288,100 @@ async function onTerms(got) {
   await click("保存", "dialog");
   await unseen("为止，之后每次问你");
   assert.deepEqual([(await rule()).until, (await rule()).when], [undefined, "action"]);
+}
+
+/** 应别的应用的请求提交：批准时选的“以后都允许”只管那个应用请求来的，两边都看得到，能改、能收回，不能提前给。 */
+async function onBehalf() {
+  // 第一条是启用时照计划发的
+  const got = async () => (await host.site_got()).filter((x) => x.path === "/say").slice(1);
+  const sent = (n, why) => until(why, async () => (await got()).length === n);
+  const rule = async () => JSON.parse(await cli("--json", "rules")).data.find((r) => r.app === "sayer");
+  const start = async () => {
+    await go("#/app/caller");
+    await click("运行一次");
+  };
+  const silently = async (n, why) => {
+    await start();
+    await sent(n, why);
+    // 做完了会带人去动态，等它到了再往下走
+    await until("去了动态", () => page.evaluate(() => location.hash !== "#/app/caller"));
+  };
+  const ask = async () => {
+    await start();
+    await go("#/approvals");
+    return until("来问了", async () => {
+      for (const c of await page.$$(".card:not(.over)")) if (await c.evaluate((e) => e.innerText.includes("代发到网站"))) return c;
+      return null;
+    });
+  };
+  const approve = async (card) => {
+    await until("可以点了", () => card.$eval(".approve", (e) => !e.disabled));
+    await (await card.$(".approve")).click();
+    await until("答复了", () => card.evaluate((e) => e.innerText.includes("你批准了")));
+  };
+  const says = (card, want, why) => until(why, () => card.evaluate((e, want) => want.every((t) => e.innerText.includes(t)), want));
+  await host.sayer();
+
+  let card = await ask();
+  assert.equal((await got()).length, 0, "没批准不能发");
+  await says(card, ["每天一句", "今天也要好好吃饭"], "写着由谁请求、要发什么");
+  // 它没有写限定，说不出是不是一样
+  await says(card, ["交给它的", "要发出去的以下面的为准，和它交来的不一定一样", "原始请求，要发出去的全部内容"], "交来的和要发的都写着");
+  await (await card.$("input[value=always]")).click();
+  await says(card, ["请求它提交的内容不会先给你看，发出去的收不回", "它自己要提交的、别的应用请求的，仍然先问你"], "说清楚只管谁请求来的");
+  assert.equal(await card.$("input[name=only-action]"), null, "不是在操作它，分不了");
+  const times = await card.$("input[name=per-day]");
+  await times.evaluate((e) => { e.value = ""; });
+  await times.type("1");
+  await shot("应请求提交-批准", { only: ["", "-手机"] });
+  await approve(card);
+  await sent(1, "批准的发了");
+  await silently(2, "不问就发了");
+  card = await ask();
+  await says(card, ["24 小时内已经自动提交 1 次，到了你定的上限，所以又问你。想改的话，选下面最后一项。"], "到了次数又问");
+  assert.equal((await got()).length, 2, "没批准不能发");
+  await approve(card);
+  await sent(3, "批准的这一次发了");
+
+  // 做的应用那边：它自己没有要提交的，没有“允许”可选；次数在这里改
+  await go("#/app/sayer");
+  await see("“每天一句”请求它时，不问你就提交");
+  const choice = await page.$eval('select[name="net.send:notes.example.com"]', (e) => [e.value, ...[...e.options].map((o) => o.value)]);
+  assert.deepEqual(choice, ["ask", "ask", "deny"]);
+  await click("改次数、期限");
+  const most = await page.waitForSelector("dialog[open] input[name=per-day]");
+  await most.evaluate((e) => { e.value = ""; });
+  await most.type("7");
+  await shot("应请求提交-改次数", { only: ["", "-手机"] });
+  await click("保存", "dialog");
+  await see("24 小时内最多自动提交 7 次");
+  await shot("应请求提交-权限", { only: ["", "-手机"] });
+  await silently(4, "改大了又不问");
+  // 请求方那边、自动同意、规则里也看得到
+  await go("#/app/caller");
+  await see("应它的请求，“代发到网站”不问你就往 notes.example.com 提交");
+  await shot("应请求提交-请求方的权限", { only: ["", "-手机"] });
+  await go("#/auto");
+  await see("应“每天一句”的请求，往 notes.example.com 提交内容");
+  await go("#/rules");
+  await see("只管应用 caller 请求的。");
+
+  // 命令行也能改，不能给
+  const set = (...more) => ["permissions", "sayer", "--set", "net.send:notes.example.com", ...more, "--for", "caller"];
+  assert.ok((await cli("permissions", "sayer")).includes("--for caller/note.say@1"));
+  await cli(...set("allow", "--per-day", "3"));
+  assert.equal((await rule()).per_day.most, 3);
+  await go("#/app/sayer");
+  await see("24 小时内最多自动提交 3 次");
+  await page.click('button[aria-label="收回：每天一句请求代发到网站"]');
+  await unseen("请求它时，不问你就提交");
+  assert.equal(await rule(), undefined);
+  const again = await host.cli(...set("allow"));
+  assert.ok(again.code !== 0 && again.err.includes("没有允许过"), again.err);
+  card = await ask();
+  assert.equal((await got()).length, 4, "收回以后没有同意就不能发");
+  await approve(card);
+  await sent(5, "批准的这一次发了");
 }
 
 async function homePage() {
@@ -5433,7 +5620,8 @@ const PARTS = {
   许愿: [open, someApps, wishes, removing],
   模型: [open, () => host.sample("tidy-downloads"), models],
   批准: [open, () => host.drink(), approving, offline, asking, quitting],
-  基本: [basics, folders, tightening],
+  基本: [basics, folders, tightening, mails],
+  设备: [() => devices({ host, context, page, until, sleep, step, shot })],
 };
 
 let code = 0;

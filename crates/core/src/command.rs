@@ -15,7 +15,7 @@ use serde_json::Value;
 use crate::{
     agent::{AgentSpec, AgentStarted},
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
-    approver::{Choice, ListedRule, Rule, RuleSpec},
+    approver::{Choice, ListedRule, Requester, Rule, RuleSpec},
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
@@ -24,14 +24,16 @@ use crate::{
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
     data_place::DataPlace,
-    devices::{Device, DeviceKey, DeviceRights},
+    devices::{DeviceKey, DeviceRights},
     examples::ExampleResult,
     explain::{ExplainAsk, ExplainInfo, Explanation},
     failure::Failure,
     home::Home,
     ledger::Record,
+    linking::{DevicesInfo, HelpingNow, PairingNow},
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
+    mail::accounts::{MailAccounts, MailInfo, MailSettings},
     manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
@@ -108,6 +110,17 @@ pub enum Command {
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
+    },
+    /// 你在批准时选过：别的应用请求 `app` 时，以后都直接提交。改次数、期限，或收回（以后每次问）。马上生效。
+    /// 这里不能给，要在批准的时候看着内容给
+    SetThrough {
+        app: String,
+        of: PermissionItem,
+        /// 由谁请求出来的，照权限里列的写
+        by: Vec<Requester>,
+        /// 改成怎样，没写的几样照旧；不写就是收回
+        #[serde(default)]
+        to: Option<Always>,
     },
     /// 一组用到时才要的权限：收回给过的，改回用到时再问；`refuse` 是不给，也不再问。马上生效。
     /// 这里不能给，要在用到时看着内容给
@@ -394,6 +407,32 @@ pub enum Command {
         /// 打不开的先加密着留下，不等解锁。不写时，有一条要等解锁就什么也不改
         #[serde(default)]
         leave_locked: bool,
+    },
+    /// 用户加的邮箱，不含授权码
+    MailAccounts {},
+    /// 加一个邮箱，或改已有的。会真的登录一次，登录得了才存
+    SetMailAccount {
+        account: MailSettings,
+        /// 授权码；已有的邮箱不写就用原来的。记账时去掉
+        #[serde(default)]
+        code: Option<SecretValue>,
+    },
+    /// 用存着的授权码再登录一次；以前登录不了的，登录得了就接着用
+    TryMailAccount {
+        address: String,
+    },
+    /// 这个邮箱里有哪些文件夹，要登录一次
+    MailFolders {
+        address: String,
+    },
+    /// 不再用这个邮箱，授权码一起删掉；邮箱里的邮件不受影响
+    RemoveMailAccount {
+        address: String,
+    },
+    /// 让不让一个应用看像验证码、重置密码的邮件。默认不让，马上生效
+    SetMailSensitive {
+        app: String,
+        on: bool,
     },
     /// 模型服务、模型配置，和各用途用哪套
     Models {},
@@ -786,8 +825,51 @@ pub enum Command {
         app: String,
         look: AppLook,
     },
-    /// 认得的别的设备，见 devices.rs。配对以后才有
+    /// “我的设备”：这一台叫什么，认得的别的设备各怎样，见 devices.rs、linking/
     Devices {},
+    /// 给这一台起个名字，配对时别的设备看到它
+    NameThisDevice {
+        name: String,
+    },
+    /// 打开、关掉“和我的其他设备连接”
+    SetLinking {
+        on: bool,
+    },
+    /// 数据是从另一台机器复制来的，或这一台的私钥打不开了。
+    /// `new`：换一份新的，都要重新配对；否则接着用，原来那台不再用了
+    SetIdentity {
+        new: bool,
+    },
+    /// 显示一个配对码，等另一台来扫
+    StartPairing {},
+    /// 扫了、贴了另一台的配对码。那台上同意了才返回，可能要几分钟；进度用 `Pairing` 看
+    JoinDevice {
+        code: SecretValue,
+        /// 是我的设备；否则是别人的
+        mine: bool,
+    },
+    /// 配对到哪一步了
+    Pairing {},
+    /// 同意和扫了码的那台配对。都是用户看过、选过的
+    AcceptPairing {
+        device: DeviceKey,
+        name: String,
+        mine: bool,
+        rights: DeviceRights,
+    },
+    /// 停下配对，也就是不同意
+    StopPairing {},
+    /// 打开“帮忙连接”，或换地址、端口：这一台有公网地址，我的其他设备经它找到对方
+    HelpOthers {
+        /// 公网 IP 或域名
+        address: String,
+        /// TCP 和 UDP 都用它
+        port: u16,
+    },
+    /// 不再帮忙连接。已经直连着的不受影响
+    StopHelping {},
+    /// 帮忙连接现在怎样
+    HelpingNow {},
     /// 给一台设备改个名字
     RenameDevice {
         device: DeviceKey,
@@ -823,6 +905,7 @@ impl Command {
                 | UpdateBundled { .. }
                 | MuteBundled { .. }
                 | SetPermission { .. }
+                | SetThrough { .. }
                 | SetOptional { .. }
                 | ChooseProvider { .. }
                 | ConfirmPermissions { .. }
@@ -849,6 +932,10 @@ impl Command {
                 | StopChat { .. }
                 | StopFiles { .. }
                 | SetSecret { .. }
+                | SetMailAccount { .. }
+                | TryMailAccount { .. }
+                | RemoveMailAccount { .. }
+                | SetMailSensitive { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
                 | SetModelPrice { .. }
@@ -888,6 +975,13 @@ impl Command {
                 | RenameDevice { .. }
                 | SetDeviceRights { .. }
                 | RemoveDevice { .. }
+                | NameThisDevice { .. }
+                | SetLinking { .. }
+                | SetIdentity { .. }
+                | JoinDevice { .. }
+                | AcceptPairing { .. }
+                | HelpOthers { .. }
+                | StopHelping {}
         )
     }
 }
@@ -1148,7 +1242,8 @@ pub enum ProblemKind {
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema)]
 pub struct Problem {
     pub kind: ProblemKind,
-    pub app: String,
+    /// 哪个应用的；没有的是这一台帮忙连接的事
+    pub app: Option<String>,
     pub text: String,
     pub run_id: Option<i64>,
     /// 连续失败的，最近一次的原因
@@ -1217,6 +1312,9 @@ pub enum Response {
     Secrets(Vec<SecretInfo>),
     Secret(SecretInfo),
     SecretStore(SecretStore),
+    MailAccounts(MailAccounts),
+    MailAccount(MailInfo),
+    MailFolders(Vec<String>),
     WishNotice(WishNotice),
     Wish(Box<Wish>),
     Wishes(Vec<Wish>),
@@ -1272,7 +1370,9 @@ pub enum Response {
     LookPreview(Box<LookPreview>),
     LookWish(Box<LookWish>),
     LookNow(Box<LookNow>),
-    Devices(Vec<Device>),
+    Devices(Box<DevicesInfo>),
+    Pairing(Box<PairingNow>),
+    Helping(Box<HelpingNow>),
     Types {
         typescript: String,
         json_schema: serde_json::Value,

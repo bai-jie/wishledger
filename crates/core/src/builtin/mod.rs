@@ -11,6 +11,7 @@ pub mod encoding;
 pub mod event;
 pub mod fs;
 pub mod llm;
+pub mod mail;
 pub mod net;
 pub mod notify;
 pub mod random;
@@ -91,7 +92,7 @@ pub struct Cx<'a> {
     pub(crate) in_run: Option<&'a InRun>,
     /// 往网站提交时：是哪件事，以前提交过没有
     pub(crate) sending: Option<&'a Sending>,
-    /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image` 填，记账时用
+    /// 应用读了哪个文件，由 `fs.read`、`fs.read_raw`、`fs.read_image`、`mail.attachment` 填，记账时用
     pub read: &'a OnceLock<FileRead>,
     /// 引起这次运行的那一下当场选的文件；不是用户刚点的、别的应用请求的没有
     pub(crate) picked: Option<Arc<Picks>>,
@@ -162,6 +163,7 @@ pub fn all(
         Box::new(event::EventActor),
         Box::new(state::StateActor),
         Box::new(net::NetActor::new(core_options)),
+        Box::new(mail::MailActor),
         Box::new(llm::LlmActor),
     ]
 }

@@ -73,6 +73,9 @@ fn result_of(command: &str) -> Option<&'static str> {
         "secrets" => "secrets",
         "set_secret" => "secret",
         "secret_store" | "unlock_secrets" | "move_secrets" => "secret_store",
+        "mail_accounts" => "mail_accounts",
+        "set_mail_account" | "try_mail_account" => "mail_account",
+        "mail_folders" => "mail_folders",
         "llm_config" => "llm_config",
         "wish_notice" => "wish_notice",
         "check_fix" => "fix_check",
@@ -99,8 +102,13 @@ fn result_of(command: &str) -> Option<&'static str> {
         "preview_look" => "look_preview",
         "wish_look" => "look_wish",
         "set_app_look" | "pin_apps" => "look_now",
-        "devices" | "rename_device" | "set_device_rights" | "remove_device" => "devices",
+        "devices" | "rename_device" | "set_device_rights" | "remove_device"
+        | "name_this_device" | "set_linking" | "set_identity" | "join_device"
+        | "accept_pairing" => "devices",
+        "help_others" | "stop_helping" | "helping_now" => "helping",
+        "pairing" | "start_pairing" | "stop_pairing" => "pairing",
         "discard_pending"
+        | "set_through"
         | "choose_provider"
         | "remove_rule"
         | "ask_instead"
@@ -110,6 +118,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         | "set_llm_config"
         | "accept_wish_notice"
         | "remove_secret"
+        | "remove_mail_account"
         | "remove_model_service"
         | "remove_model_config"
         | "set_model_use"
@@ -241,6 +250,22 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
     }
     match command {
         "last_record" => return data.as_i64().map(|_| ()).ok_or("要写一个整数".into()),
+        // 从别的设备打开的，`Web::status` 里拼出来的
+        "guest" => {
+            let rights = ["operate", "approve"].map(|r| json!({"rights": r, "pages": "0"}));
+            return rights
+                .contains(data)
+                .then_some(())
+                .ok_or("写 {\"rights\": \"operate\" 或 \"approve\", \"pages\": \"0\"}".into());
+        }
+        // 打开别的设备时，外面那一页问的
+        "there_look" => {
+            let r: super::there::Look =
+                serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+            let d = difference("", &serde_json::to_value(&r).unwrap(), data);
+            return d.map_or(Ok(()), Err);
+        }
+        "there_open" => return data.as_str().map(|_| ()).ok_or("要写一个状态的编号".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
         "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的

@@ -3,7 +3,7 @@
 //! 这里是可信的一侧：启动帮手进程（同一个可执行文件加隐藏子命令 `HELPER`），处理它发来的
 //! 请求，超时、停用时直接杀掉。child.rs 是另一侧。两边用一对 socket 通信，一行一个 JSON：
 //! 先发一行 `Job`，之后子进程每发一个请求等一行回复，最后发 `done` 或 `failed`。
-//! 去掉 TypeScript 类型也在这样的子进程里做：畸形的源码能让分析程序崩溃。
+//! 去掉 TypeScript 类型、解图片、解析信件也在这样的子进程里做：畸形的内容能让分析程序崩溃。
 //!
 //! 子进程的任何内容都不可信：每行有长度、嵌套和个数上限，不合格就杀掉；是哪个应用、哪次运行
 //! 由这一侧决定。找不到帮手程序就报错，不会退回在本进程里执行。
@@ -36,6 +36,7 @@ use crate::{
     bounds::{MAX_DEPTH, check_text, check_value},
     checker::CheckJob,
     helper::Helper,
+    mail::letter::LetterJob,
     picture::ShrinkJob,
     text::clip,
     types::{Reply, RequestError},
@@ -177,6 +178,7 @@ enum Work {
     },
     CheckTypes(CheckJob),
     ShrinkPicture(ShrinkJob),
+    ReadLetter(LetterJob),
 }
 
 /// 子进程发来的一行。
@@ -232,6 +234,9 @@ impl Drop for Killed {
 fn spawn(helper: &Helper) -> Result<(Killed, UnixStream), String> {
     let fail = |e: std::io::Error| format!("沙箱启动失败：{e}");
     let (ours, theirs) = UnixStream::pair().map_err(fail)?;
+    // 要在启动以前设：Mac 上对方已经关了的话，设不了
+    ours.set_read_timeout(Some(POLL)).map_err(fail)?;
+    ours.set_write_timeout(Some(POLL)).map_err(fail)?;
     let mut c = helper.command().map_err(fail)?;
     c.arg(HELPER);
     // 单元测试里没有可执行文件，用测试程序自己当帮手（见 tests.rs 的 actor_helper）
@@ -248,8 +253,6 @@ fn spawn(helper: &Helper) -> Result<(Killed, UnixStream), String> {
         .spawn()
         .map_err(|e| format!("沙箱启动失败：{}：{e}", helper.path().display()))?;
     let child = Killed(child);
-    ours.set_read_timeout(Some(POLL)).map_err(fail)?;
-    ours.set_write_timeout(Some(POLL)).map_err(fail)?;
     Ok((child, ours))
 }
 
@@ -354,6 +357,18 @@ pub(crate) fn shrink_picture(
     stop: Stop,
 ) -> Result<Value, Stopped> {
     let work = Work::ShrinkPicture(job);
+    exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
+}
+
+/// 解析信件，见 mail/letter.rs。
+pub(crate) fn read_letter(
+    helper: Option<&Helper>,
+    job: LetterJob,
+    limits: &SandboxLimits,
+    time: Duration,
+    stop: Stop,
+) -> Result<Value, Stopped> {
+    let work = Work::ReadLetter(job);
     exchange(helper, work, &Nothing(stop), &Budget::new(time), limits)
 }
 

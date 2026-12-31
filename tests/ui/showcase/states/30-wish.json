@@ -43,7 +43,7 @@
       { "$like": "app.expense", "bundled_update": { "version": 2, "changed": false, "remind": true } },
       { "$like": "app.tidy", "bundled_update": { "version": 4, "changed": true, "remind": false } }
     ] } },
-    { "id": "wish-samples", "title": "现成的应用：全部展开", "page": "#/wish", "steps": [{ "click": "还有 12 个" }] },
+    { "id": "wish-samples", "title": "现成的应用：全部展开", "page": "#/wish", "steps": [{ "click": "还有 14 个" }] },
     { "id": "wish-samples-bare", "title": "现成的应用：小样没有画出来", "page": "#/wish", "answers": { "sample_looks": { "$error": "offline", "message": "小样没有读出来" } } },
     { "id": "sample", "title": "装之前看一个现成的", "page": "#/sample/todo", "answers": { "bundled_app": {
       "app": "todo", "version": 1, "name": "待办", "description": "记下要做的事，排到哪天做，到点提醒你，做完了勾掉", "icon": "checklist", "color": "teal",
@@ -81,6 +81,7 @@
     { "id": "wish-failed", "title": "没有做成", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "failed", "stage": null, "error": "写了 4 次都没有通过检查。最后一次的问题：\n例子“晚上不提醒”：多发了请求 notify", "calls": [{ "$like": "wish.call", "problems": ["例子“晚上不提醒”：多发了请求 notify"] }, { "$like": "wish.call", "cost": null, "problems": ["例子“晚上不提醒”：多发了请求 notify"] }], "costs": [{ "$like": "cost", "amount": 0.0062, "partial": true }] } } },
     { "id": "wish-cancelled", "title": "你取消了", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish", "status": "cancelled", "stage": null, "calls": [{ "$like": "wish.call", "cost": { "$like": "cost", "amount": 0.0021, "partial": true } }], "costs": [{ "$like": "cost", "amount": 0.0021, "partial": true }] } } },
     { "id": "wish-done", "title": "做好了，待确认", "page": "#/wish/88", "answers": { "apps": [{ "$like": "app", "status": "not_enabled_yet", "active": null, "pending": { "version": 1, "settings": {} }, "next_run": null, "next_step": "confirm_permissions" }], "wish_status": { "$like": "wish.done" } } },
+    {"id": "wish-makers", "title": "做好了，还差一个能做的应用", "page": "#/wish/88", "answers": {"apps": [{"$like": "app", "status": "not_enabled_yet", "active": null, "pending": {"version": 1, "settings": {}}, "next_run": null, "next_step": "choose_provider"}], "wish_status": {"$like": "wish.done"}, "permissions": {"$like": "review", "needs_confirmation": true, "needs": [{"capability": "message.send@1", "title": "发一条消息", "sha256": "93aeca50882f3ee9180e4b9a85198a3cc41bd2b57f6759328ac0f146ece4d7f8", "candidates": [], "state": "missing", "makers": [{"app": "to-discord", "name": "发到 Discord", "description": "别的应用要发消息时，由它发到你选的 Discord 频道"}, {"app": "to-feishu", "name": "发到飞书", "description": "别的应用要发消息时，由它发到你选的飞书群"}], "problem": "message.send@1 没有应用来做：没有装能做它的应用；wishledger 附带的“发到 Discord”、“发到飞书”能做，先装好一个并启用"}]}}},
     { "id": "wish-using", "title": "做好了，已经在用", "page": "#/wish/88", "answers": { "wish_status": { "$like": "wish.done" } } },
     { "id": "wish-using-ui", "title": "做好了，在用，能打开", "page": "#/wish/88", "answers": { "apps": [{ "$like": "app.expense" }], "wish_status": { "$like": "wish.done", "result": { "app": "expense", "version": 1, "examples": [{ "name": "记一笔", "problems": [] }], "example_changes": [] } } } },
     { "id": "wish-not-using", "title": "做好了，后来换成了别的版本", "page": "#/wish/88", "answers": { "apps": [{ "$like": "app", "active": { "version": 3, "settings": {} } }], "wish_status": { "$like": "wish.done" } } },

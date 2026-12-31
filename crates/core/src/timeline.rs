@@ -9,7 +9,7 @@ use serde_json::Value;
 
 use crate::{
     approver::{Asked, Basis, BasisKind, RequestedContract},
-    capability::{self, Effect, FS_ADDED},
+    capability::{self, Effect, FS_ADDED, MAIL_RECEIVED},
     core::Core,
     devices::OnDevice,
     failure::Failure,
@@ -604,6 +604,16 @@ impl Core {
                             p["files"].as_array().map_or(0, Vec::len)
                         ),
                         _ => "文件夹里出现了新文件".into(),
+                    },
+                    MAIL_RECEIVED if p.body["source"] == "manual/main" => {
+                        "手动触发（邮箱里最近的几封）".into()
+                    }
+                    MAIL_RECEIVED => match self.store.resolve(&p, "/payload") {
+                        Ok(Value::Object(p)) if p.contains_key("mails") => format!(
+                            "来了 {} 封新邮件",
+                            p["mails"].as_array().map_or(0, Vec::len)
+                        ),
+                        _ => "来了新邮件".into(),
                     },
                     ui::ACTION => "你在它的界面里的操作".into(),
                     t => format!(

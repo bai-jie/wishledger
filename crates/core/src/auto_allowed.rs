@@ -13,8 +13,8 @@ use serde_json::{Value, json};
 use crate::{
     agent::{self, AGENT},
     approver::{
-        ASK_LLM, ASK_USER, Asked, Basis, Choice, DecideRequest, Outcome, Rule, RuleSpec, Verdict,
-        add_rule, covers, list_rules, rules_in,
+        ASK_LLM, ASK_USER, Asked, AskedBy, Basis, Choice, DecideRequest, Outcome, Requester, Rule,
+        RuleSpec, Verdict, add_rule, covers, list_rules, rules_in,
     },
     builtin::fs::resolve_scope,
     capability::{self, ScopeKind},
@@ -25,7 +25,7 @@ use crate::{
     manifest::{ItemNow, PermissionItem, Permissions, SECRET, Scope, ScopeItem},
     optional::{OptionalChoice, OptionalNow},
     secrets::site_shown,
-    switches::{AutoSends, PermissionEntry},
+    switches::{AutoSends, PermissionEntry, switch_of},
     types::{Preview, Resource},
 };
 
@@ -115,6 +115,12 @@ pub enum AutoWhat {
         /// 能提交到哪里、提交什么
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         can_send: Vec<String>,
+        /// 只管由它们请求出来的，从最先引起的排起，用 `SetThrough` 收回；没有就是它自己要提交的
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        by: Vec<Requester>,
+        /// 它们的名称
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        who: Vec<String>,
     },
     /// 应用的一条权限，用 `SetPermission` 收紧
     Permission {
@@ -209,6 +215,7 @@ fn probe(a: &LoadedApp, capability: &str, args: Value, resources: Vec<Resource>)
         askers: vec![],
         contract: None,
         agreed: None,
+        handed: None,
         tapped: false,
         live: true,
         once: Default::default(),
@@ -245,6 +252,7 @@ fn place_in(s: &Scope, home: &Path) -> Vec<Resource> {
             .collect(),
         Scope::Events(e) => e.iter().cloned().map(Resource::Event).collect(),
         Scope::Secrets(s) => s.iter().cloned().map(Resource::Secret).collect(),
+        Scope::Mailboxes(m) => m.iter().cloned().map(Resource::Mailbox).collect(),
         Scope::Picked(_) => vec![Resource::Picked("任何文件".into())],
         Scope::On => vec![],
     }
@@ -269,6 +277,11 @@ impl Seen<'_> {
 
     fn by_rule(&self, id: i64) -> bool {
         self.decision["basis"]["rule_id"] == id
+    }
+
+    /// 是别的应用请求它提交、用户允许了以后都这样的。
+    fn through(&self) -> bool {
+        self.decision["basis"]["kind"] == "through"
     }
 }
 
@@ -509,6 +522,7 @@ impl Core {
                     }
                     ScopeKind::Domains => Scope::Domains(r.domains.clone()),
                     ScopeKind::Events => Scope::Events(vec!["wishledger-any".into()]),
+                    ScopeKind::Mailboxes => Scope::Mailboxes(vec!["wishledger-any".into()]),
                     _ => Scope::On,
                 };
                 let mut resources = place_in(&scope, home);
@@ -607,6 +621,7 @@ impl Core {
             Err(_) => return Ok((vec![], 0)),
         };
         let enabled = self.enabled_since(agreed, a.id())?;
+        let all_mail = self.gives_sensitive(a.id())?;
         let mut tightened = 0;
         let mut out = vec![];
         for (i, e) in (self.items_of(a)?.iter())
@@ -642,7 +657,10 @@ impl Core {
                 what: AutoWhat::Permission {
                     of: i.of.clone(),
                     key: e.key.clone(),
-                    title: e.title.clone(),
+                    title: match all_mail && capability::mail_content(&i.of.permission).is_some() {
+                        true => format!("{}（像验证码、重置密码的也给它看）", e.title),
+                        false => e.title.clone(),
+                    },
                     scope: e.scope.clone(),
                     choices: e.choices.clone(),
                     optional: group.clone(),
@@ -674,8 +692,33 @@ impl Core {
             && (self.store.resolve(r, "/of").ok()).is_some_and(|x| x == capability::to_value(of))
     }
 
-    /// 这条命令是批准这个应用往 `site` 提交，并选了以后都允许。
-    fn agreed_always(&self, r: &Record, app: &str, site: &str) -> bool {
+    /// 一个请求是由谁一层层请求出来的，照账本看。
+    fn requested_by(&self, q: &Record) -> DbResult<Vec<Requester>> {
+        let (mut out, mut run) = (vec![], q.run_id);
+        while let Some(id) = run {
+            let Some(start) = self.store.record(id)? else {
+                break;
+            };
+            if start.body["kind"] != "request" {
+                break;
+            }
+            let m = &start.body["message"];
+            out.push(match (m["from"].as_str(), m["capability"].as_str()) {
+                (Some(id), Some(capability)) => Requester::App {
+                    id: id.into(),
+                    capability: capability.into(),
+                },
+                _ => Requester::Unknown,
+            });
+            let asked = start.parent_id.map(|p| self.store.record(p)).transpose()?;
+            run = asked.flatten().and_then(|r| r.run_id).filter(|r| *r < id);
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    /// 这条命令是批准这个应用往 `site` 提交、由 `by` 请求出来的，并选了以后都允许。
+    fn agreed_always(&self, r: &Record, app: &str, site: &str, by: &[Requester]) -> bool {
         let to = || {
             let q = self.store.record(r.body["id"].as_i64()?).ok()??;
             let args = self.store.resolve(&q, "/args").ok()?;
@@ -686,6 +729,7 @@ impl Core {
                     .map(str::to_string),
             };
             to.filter(|_| q.body["app_id"] == app && q.body["capability"] == "net.send")
+                .filter(|_| self.requested_by(&q).is_ok_and(|x| x == by))
         };
         r.body["command"] == "answer"
             && !r.body["always"].is_null()
@@ -707,64 +751,80 @@ impl Core {
         let secrets = self.secret_specs()?;
         let mut out = vec![];
         for i in sends {
-            let on = |e: &&PermissionEntry| e.of == i.of && e.choice == Choice::Allow;
-            let Some(e) = entries.iter().find(on) else {
+            let Some(e) = entries.iter().find(|e| e.of == i.of) else {
                 continue;
             };
-            let (Some(auto), Some(Scope::Domains(sites))) = (&e.auto, &i.scope) else {
-                continue;
-            };
-            let mut probes = self.item_probes(a, i)?;
-            // 只在用户操作时直接提交的，照他正在操作时看
-            if auto.terms.when.is_some() || i.needs_tap() {
-                probes.iter_mut().for_each(|q| q.tapped = true);
-            }
-            let Some(mut j) = self.judge_all(probes)? else {
+            let Some(Scope::Domains(sites)) = &i.scope else {
                 continue;
             };
             let shown: Vec<_> = sites
                 .iter()
                 .map(|s| site_shown(s, Some(&secrets)))
                 .collect();
-            let site = shown.join("、");
-            // 次数用完了，和提交时的判断一样（`auto_send`）
-            if let (Some(most), Really::Auto | Really::Model) = (auto.terms.per_day.most, j.really)
-                && auto.used >= most
-            {
-                j.really = Really::Ask;
-                j.why = Some(format!(
-                    "其实还会问你：24 小时内已经自动提交 {} 次，到了你定的上限",
-                    auto.used
-                ));
-            }
-            if j.really == Really::Auto {
-                j.partly = e.stricter.iter().map(|s| s.text.clone()).collect();
-            }
-            let since = agreed.commands.iter().find_map(|r| {
-                if self.set_allow(r, a.id(), &i.of) {
-                    return Some((r.time, AgreedHow::Permission));
+            // 它自己要提交的，和别的应用请求它提交的：请求方都启用着才会有
+            let own = e.auto.clone().filter(|_| e.choice == Choice::Allow);
+            let own = own.map(|auto| (vec![], vec![], auto));
+            let runs =
+                |r: &Requester| matches!(r, Requester::App { id, .. } if self.is_enabled(id));
+            let others = (e.through.iter())
+                .filter(|t| t.ended.is_none() && t.by.iter().all(runs))
+                .map(|t| (t.by.clone(), t.who.clone(), t.auto.clone()));
+            for (by, who, auto) in own.into_iter().chain(others) {
+                let mut probes = self.item_probes(a, i)?;
+                for q in &mut probes {
+                    // 只在用户操作时直接提交的，照他正在操作时看；请求出来的都不算
+                    q.tapped |= by.is_empty() && (auto.terms.when.is_some() || i.needs_tap());
+                    q.askers = asked_by(&by);
                 }
-                let here = sites.iter().any(|s| self.agreed_always(r, a.id(), s));
-                here.then_some((r.time, AgreedHow::Approving))
-            });
-            out.push(AutoItem {
-                what: AutoWhat::Send {
-                    app: a.id().into(),
-                    name: a.manifest.name.clone(),
-                    of: i.of.clone(),
-                    key: e.key.clone(),
-                    site,
-                    auto: auto.clone(),
-                    can_send: e.allows.clone(),
-                },
-                really: j.really,
-                why: j.why,
-                partly: j.partly,
-                since: since.map(|(t, _)| t),
-                how: since.map_or(AgreedHow::Permission, |(_, how)| how),
-                used: Used::default(),
-                fixed: None,
-            });
+                let Some(mut j) = self.judge_all(probes)? else {
+                    continue;
+                };
+                // 次数用完了，和提交时的判断一样（`auto_send`）
+                if let (Some(most), Really::Auto | Really::Model) =
+                    (auto.terms.per_day.most, j.really)
+                    && auto.used >= most
+                {
+                    j.really = Really::Ask;
+                    j.why = Some(format!(
+                        "其实还会问你：24 小时内已经自动提交 {} 次，到了你定的上限",
+                        auto.used
+                    ));
+                }
+                if j.really == Really::Auto {
+                    j.partly = e.stricter.iter().map(|s| s.text.clone()).collect();
+                }
+                let since = agreed.commands.iter().find_map(|r| {
+                    if by.is_empty() && self.set_allow(r, a.id(), &i.of) {
+                        return Some((r.time, AgreedHow::Permission));
+                    }
+                    let here = |s: &String| self.agreed_always(r, a.id(), s, &by);
+                    (sites.iter().any(here)).then_some((r.time, AgreedHow::Approving))
+                });
+                let how = match by.is_empty() {
+                    true => AgreedHow::Permission,
+                    false => AgreedHow::Approving,
+                };
+                out.push(AutoItem {
+                    what: AutoWhat::Send {
+                        app: a.id().into(),
+                        name: a.manifest.name.clone(),
+                        of: i.of.clone(),
+                        key: e.key.clone(),
+                        site: shown.join("、"),
+                        auto,
+                        can_send: e.allows.clone(),
+                        by,
+                        who,
+                    },
+                    really: j.really,
+                    why: j.why,
+                    partly: j.partly,
+                    since: since.map(|(t, _)| t),
+                    how: since.map_or(how, |(_, how)| how),
+                    used: Used::default(),
+                    fixed: None,
+                });
+            }
         }
         Ok(out)
     }
@@ -868,17 +928,21 @@ impl Core {
         let (mut apps_used, mut sends_used) = (vec![], vec![]);
         for a in &apps {
             for item in self.send_items(&agreed, a)? {
-                if let AutoWhat::Send { of, .. } = &item.what {
+                if let AutoWhat::Send { of, by, .. } = &item.what {
                     let now = self.items_of(a)?.into_iter().find(|i| i.of == *of);
                     let sites = match now.and_then(|i| i.scope) {
                         Some(Scope::Domains(d)) => d,
                         _ => vec![],
                     };
+                    // 改过次数、期限的换了编号，以前用过的看 24 小时内记下的
+                    let rule = switch_of(&rules, a.id(), of, by).map(|r| r.id);
+                    let rule = rule.filter(|_| !by.is_empty());
                     sends_used.push(t.add(move |s| {
                         let to = |r: &Resource| matches!(r, Resource::Domain(d) | Resource::Address(d) if sites.contains(d));
                         s.app() == a.id()
                             && s.capability() == "net.send"
                             && s.resources.iter().any(to)
+                            && rule.map_or(!s.through(), |id| s.by_rule(id))
                     }));
                 }
                 out.sends.push(item);
@@ -917,9 +981,12 @@ impl Core {
         fill(&mut out.sends, &sends_used);
         for i in &mut out.sends {
             // 次数和提交时数的是同一份，包括“这次运行里都允许”的
-            if let AutoWhat::Send { app, of, auto, .. } = &i.what {
+            if let AutoWhat::Send {
+                app, of, by, auto, ..
+            } = &i.what
+            {
                 i.used.day = auto.used;
-                i.used.last = i.used.last.max(self.last_auto(app, of)?);
+                i.used.last = i.used.last.max(self.last_auto(app, of, by)?);
             }
         }
         fill(&mut out.agent, &agent_used);
@@ -962,6 +1029,19 @@ impl Core {
             )),
         }
     }
+}
+
+/// 编请求用：由谁请求出来的，版本不影响怎么判断。
+fn asked_by(by: &[Requester]) -> Vec<AskedBy> {
+    let one = |r: &Requester| match r {
+        Requester::App { id, capability } => Some(AskedBy {
+            app_id: id.clone(),
+            app_version: 0,
+            capability: capability.clone(),
+        }),
+        Requester::Unknown => None,
+    };
+    by.iter().filter_map(one).collect()
 }
 
 fn before_all(rows: &[(i64, i64, i64, String, String)], since: i64) -> bool {

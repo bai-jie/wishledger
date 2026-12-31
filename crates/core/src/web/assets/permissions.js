@@ -3,6 +3,7 @@
 
 import { run } from "/api.js";
 import { action, block, button, confirm, exact, fill, h, list as ul, message, raise, toast, u } from "/dom.js";
+import { may, onlyThere } from "/guest.js";
 import { choices, permission, tag, time, unset } from "/words.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -73,6 +74,39 @@ export const told = (auto) => (auto.expired
     auto.until && ["到 ", time(auto.until), " 为止，之后每次问你"],
     auto.when && "只在你操作它时直接提交，它自己运行时先问你"].filter(Boolean));
 
+/** 由谁请求出来的，从最先引起的排起。 */
+export const requestedBy = ([first, ...via]) => ["“", u(first), "”", via.length > 0 && ["（经过", via.map((x, i) => [i > 0 && "、", "“", u(x), "”"]), "）"]];
+/** 批准时为别的应用选的“以后都允许”：改次数、期限；不写 `to` 是收回。 */
+export const setThrough = ({ app, of, by }, to) => run("set_through", { app, of, by, ...(to && { to }) });
+
+/** 这一条权限下面，为别的应用选过的“以后都允许”，一条一块。`id`：看的是哪个应用；`done`：改过以后。 */
+const forOthers = (e, id, done) => (e.through ?? []).map((t) => {
+  const what = () => (t.app === id ? [requestedBy(t.who), "请求它时，不问你就提交"]
+    : ["应", t.by.length === 1 ? "它" : requestedBy(t.who), "的请求，“", u(t.name), "”不问你就往 ", exact(t.sites.join("、")), " 提交"]);
+  const change = async () => {
+    const form = terms(t, false);
+    let to;
+    const yes = await confirm({
+      title: "自动提交到什么程度？", body: [h("p", {}, what(), "。"), form.element],
+      ok: "保存", ready: () => (to = form.value()) !== null,
+    });
+    if (!yes) return;
+    await setThrough(t, to);
+    await done();
+  };
+  const which = `${t.who.join("、")}请求${t.name}`;
+  const words = t.ended ? [["现在不算数了：", u(t.ended)]] : told(t);
+  return h("div", { class: "auto through" },
+    h("div", {}, h("p", {}, t.ended && "以前允许过：", what(), "。"), words.map((x, i) => h("p", { class: "hint" }, x,
+      !t.ended && i === 0 && `；已经 ${t.used} 次`, "。",
+      !t.ended && i === words.length - 1 && action("改次数、期限", change, { class: "link", needs: "set_through", "aria-label": `改次数、期限：${which}` })))),
+    action(t.ended ? "删除" : "收回", async () => {
+      await setThrough(t);
+      await done();
+      toast(t.ended ? "删掉了" : "收回了，以后每次问你");
+    }, { class: "link", needs: "set_through", "aria-label": `${t.ended ? "删除" : "收回"}：${which}` }));
+});
+
 /** 改一条；返回新的权限，没有改就是 null。`e` 是看着的那一条，没有时由核心核对。 */
 async function set(app, of, choice, e, active = false) {
   let how;
@@ -126,7 +160,7 @@ function rows(r, changed, active, items, then) {
     const later = e.optional && r.optional.find((g) => g.name === e.optional);
     const old = then?.get(e.key);
     const pick = !later && e.choices.length > 0 && h("select", {
-      "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice,
+      "aria-label": `${e.title}${e.scope ? `：${e.scope}` : ""}`, name: e.key, class: e.choice, needs: "set_permission",
       onchange: async () => {
         pick.disabled = true;
         fill(problem);
@@ -166,11 +200,12 @@ function rows(r, changed, active, items, then) {
           !e.auto.expired && i === all.length - 1 && action("改次数、期限", async () => {
             const now = await set(r.app, e.of, "allow", e, active);
             if (now) await changed(now, e.key);
-          }, { class: "link", "aria-label": `改次数、期限：${e.title}${e.scope ? `：${e.scope}` : ""}` }))),
+          }, { class: "link", needs: "set_permission", "aria-label": `改次数、期限：${e.title}${e.scope ? `：${e.scope}` : ""}` }))),
         (e.stricter ?? []).map((s) => h("p", { class: "hint" }, s.rule ? h("a", { href: "#/rules" }, u(s.text)) : u(s.text))),
         notes.map((n) => h("p", { class: "hint" }, u(n))),
         problem),
       pick || (later ? null : tag(choices.allow)),
+      forOthers(e, r.app, async () => changed(await run("permissions", { app: r.app, active }), e.key)),
       old && compared(old, [e.scope ? exact(e.scope) : e.unset ? "设置还没有填" : "有这一条", ...(e.allows ?? []).map((x) => u(x))]));
   }));
 }
@@ -191,7 +226,7 @@ function optional(r, changed) {
       const now = on ? "on" : g.choice ?? "ask";
       const words = { ...(on ? { on: "开关打开着" } : now === "given" ? { given: "已经给了" } : {}), ask: "用到时问我", refused: "不给" };
       const pick = h("select", {
-        name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow",
+        name: `optional ${g.name}`, "aria-label": `用到时才要：${g.title}`, class: now === "refused" ? "deny" : "allow", needs: "set_optional",
         onchange: async () => {
           pick.disabled = true;
           fill(problem);
@@ -214,6 +249,34 @@ function optional(r, changed) {
         h("details", { class: "inner" }, h("summary", {}, "要哪几条"), optionalItems(r.items.filter((e) => g.items.includes(e.key)))),
         problem), pick);
     }))];
+}
+
+/** 读邮件的应用：像验证码的默认不给它看。这里打开，打开之前先说清楚。 */
+function codes(r, changed) {
+  if (r.sensitive_mail === undefined) return null;
+  const problem = h("p", { class: "error-text", role: "alert" });
+  const box = h("input", { type: "checkbox", name: "mail-sensitive", needs: "set_mail_sensitive", checked: r.sensitive_mail, onchange: async () => {
+    const on = box.checked;
+    box.disabled = true;
+    fill(problem);
+    try {
+      if (on && !(await confirm({
+        title: "也给它看验证码这类邮件？",
+        body: h("div", { class: "risk" }, h("p", {}, "验证码、重置密码、登录提醒这类邮件，拿到的人可能就能登录你的账号、改你的密码。"),
+          h("p", {}, "只有这个应用就是用来看它们的，才需要打开。")),
+        ok: "给它看", danger: true,
+      }))) return void (box.checked = false);
+      await changed(await run("set_mail_sensitive", { app: r.app, on }));
+      toast(on ? "以后也给它看了" : "以后不给它看了");
+    } catch (x) {
+      box.checked = !on;
+      fill(problem, message(x));
+    } finally {
+      box.disabled = false;
+    }
+  } });
+  return h("div", { class: "mail-codes" }, h("label", { class: "check" }, box, "验证码、重置密码、登录提醒也给它看"),
+    h("p", { class: "hint" }, "默认不给，只告诉它有几封。是按字眼认的，认不全。"), problem);
 }
 
 /**
@@ -311,11 +374,15 @@ function providers(r, redraw) {
           n.offer && ["：可以由“", u(n.offer.name), "”来做"]),
         n.by && h("p", { class: "hint" }, u(n.by.powers)),
         n.denied ? h("p", { class: "hint" }, "你不允许它请求，所以不需要。") : n.offer ? h("p", { class: "hint" }, r.together ? "wishledger 附带的，和它一起启用。" : "wishledger 附带的。先解决另外差的，再和它一起启用。", others.length > 0 && "也可以改用你装的：")
+          : n.makers?.length > 0 ? h("p", {}, "还没有装能做它的应用。wishledger 附带的这", n.makers.length > 1 ? "几" : "一", "个能做：先装好一个、启用，再回到这里选用它。")
           : n.problem && h("p", { class: "error-text" }, u(n.problem)),
+        n.makers?.length > 0 && h("ul", { class: "plain candidates" }, n.makers.map((x) => h("li", {},
+          h("div", {}, u(x.name), h("p", { class: "hint" }, u(x.description))),
+          h("a", { class: "button", href: `#/sample/${encodeURIComponent(x.app)}`, "aria-label": `去看看${x.name}` }, "去看看")))),
         others.length > 0 && h("ul", { class: "plain candidates" }, others.map((x) => h("li", {},
           h("div", {}, link(x), h("p", { class: "hint" }, u(x.powers), x.waiting && ["；现在用不了：", u(x.waiting)])),
           x.waiting ? h("a", { class: "button", href: `#/app/${encodeURIComponent(x.app)}` }, "去看看")
-            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}` })))));
+            : action(n.by ? "换成它" : "选用它", async () => { if (await choose(n, x)) await redraw(); }, { "aria-label": `选用${x.name}`, needs: "choose_provider" })))));
     }))];
 }
 
@@ -361,8 +428,9 @@ export function abilities(r, info, redraw, when = true) {
       r.needs?.length > 0 && h("h3", {}, "允许它做的"),
       entries(r, changed),
       optional(r, changed)],
-    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && ["可以单独收紧，马上生效",
-      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"], r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
+    codes(r, changed),
+    h("p", { class: "hint" }, "没列出来的一律不行。", r.items.some((e) => e.choices.length > 0) && (may("set_permission") ? ["可以单独收紧，马上生效",
+      both && `，正在用的版本 ${info.active.version} 里有同一条的也一样`, "。"] : `${onlyThere("改")}。`), r.items.some((e) => e.contracts?.length > 0) && "点一条看它的约定。",
       info.status === "enabled" && h("a", { href: `#/auto/${encodeURIComponent(info.app)}` }, "哪些不问你就会做、用过几次")),
     both && h("details", {
       open: opened.has(info.app),

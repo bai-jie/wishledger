@@ -743,9 +743,10 @@ impl Core {
         let mut settings = self.store.resolve(start, "/settings").unwrap_or_default();
         if let Some(s) = settings.as_object_mut().filter(|s| !s.is_empty()) {
             for (k, v) in s.iter_mut() {
-                let spec = package.manifest.settings.get(k);
-                if spec.is_none_or(|x| x.kind == SettingKind::Secret) {
-                    *v = json!("（密钥，不发）");
+                match package.manifest.settings.get(k).map(|x| x.kind) {
+                    None | Some(SettingKind::Secret) => *v = json!("（密钥，不发）"),
+                    Some(SettingKind::Mailbox) => *v = json!("（用户选的邮箱，不发是哪一个）"),
+                    Some(_) => {}
                 }
             }
             add("settings", "设置里填的值", None, pretty(&settings), false);

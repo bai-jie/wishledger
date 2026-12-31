@@ -5,6 +5,7 @@
 //! 里面写的是什么由调用的地方管：别人扫了会照着做，要让用户看得到内容。
 
 use qrcodegen::{QrCode, QrCodeEcc, QrSegment, Version};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// 最多多少字节。再多格子太密，隔着屏幕扫不出来。
@@ -15,7 +16,7 @@ const QUIET: i32 = 4;
 const ROOMY: u8 = 10;
 
 /// 黑白的格子，不含四边的留白。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Qr {
     /// 一边几格

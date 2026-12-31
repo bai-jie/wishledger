@@ -5,6 +5,7 @@ import { menu, turnOff } from "/appbar.js";
 import { action, block, button, confirm, empty, escape, exact, failure, field, fill, h, list as ul, message, refill, thenGo, toast, turns, u, untilNext } from "/dom.js";
 import { recordInput } from "/contents.js";
 import { replace } from "/moves.js";
+import { guest, may, onlyThere } from "/guest.js";
 import { needs } from "/phone.js";
 import { filing } from "/files.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
@@ -18,7 +19,7 @@ import { abilities, helpers, names as quoted, offered, sending } from "/permissi
 import { tile } from "/icons.js";
 import { isPinned, pin } from "/look.js";
 import { still } from "/view.js";
-import { appStatus, flags, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
+import { appStatus, flags, mailbox, saidOrDid, status, stepLine, tag, time, undoLimits } from "/words.js";
 
 export const explain = (app) => `#/explain/${encodeURIComponent(app)}`;
 export const opening = (app) => `#/open/${encodeURIComponent(app)}`;
@@ -76,6 +77,7 @@ export async function one(root, { id }) {
       await run("secrets"),
       await run("models"),
     ];
+    const mail = settings.some((s) => s.spec.type === "mailbox") && await run("mail_accounts");
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
@@ -85,9 +87,10 @@ export async function one(root, { id }) {
     if (turn.late() || !turn.must() && busy()) return;
     turn.drawn();
     seen = now;
-    // 设置里能选的密钥
+    // 设置里能选的密钥、邮箱
     for (const s of settings) {
       if (s.spec.type === "secret") s.choices = usable(s, secrets);
+      if (s.spec.type === "mailbox") s.mail = mail;
       s.opens = review.optional?.find((g) => g.switch?.setting === s.key)?.title;
     }
     const redraw = () => draw(true);
@@ -106,7 +109,7 @@ export async function one(root, { id }) {
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
       info.bundled_update && newer(info, redraw),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
-      info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
+      info.watch_problem && unwatched(info.watch_problem),
       info.failures > 0 && h("div", { class: "risk" },
         h("strong", {}, `连续失败 ${info.failures} 次。`), "最近一次：", failure(info.last_error ?? ""),
         h("div", {}, lastFailure(info.last_failure, info.last_failed_run, info.app))),
@@ -117,7 +120,8 @@ export async function one(root, { id }) {
       results.has(id) && executed(results.get(id), info, redraw),
       h("div", { class: "parted app-split" },
         ready && !info.pending && entries.length > 0 && lately(entries, id),
-        h("div", { class: "parted app-does" }, info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
+        h("div", { class: "parted app-does" }, info.pending && !may("enable") ? [waitingThere(info), abilities(review, info, redraw)]
+          : info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
           : steps(info, review, settings, redraw))
           : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)]),
         setup(info, review, settings, uses && uses.row, redraw),
@@ -136,8 +140,15 @@ export async function one(root, { id }) {
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
 }
 
+/** 从别的设备来看、不能替它启用的：只说有这么一个版本。 */
+const waitingThere = (info) => h("section", { class: "steps", "aria-labelledby": "steps" },
+  h("h2", { id: "steps" }, info.active ? `有新版本，版本 ${info.pending.version}` : "还没启用"),
+  h("p", { class: "warning" }, `${onlyThere("看过、启用")}。`),
+  info.active && h("p", { class: "hint" }, `在那以前，继续用版本 ${info.active.version}。`),
+  h("div", { class: "folds" }, h("a", { class: "fold", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改")));
+
 /** 它是附带的，程序里带的比正在用的新。 */
-const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer" },
+const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer", needs: "update_bundled" },
   h("h2", { id: "newer" }, `附带的有新版（版本 ${info.bundled_update.version}）`),
   h("p", {}, info.bundled_update.changed
     ? "你改过它，更新会换成附带的，改过的地方就没有了；改过的版本还在，能换回。"
@@ -166,6 +177,12 @@ const acting = (text, f, ...more) => action(text, () => {
   if (folded) HTMLElement.prototype.closest.call(folded, "details").open = true;
   throw new ApiError("invalid", "设置改了还没保存，请先保存，再做这一步");
 }, ...more);
+
+/** 核心给的是整句“不会因新邮件运行：为什么”：前半当标题。 */
+function unwatched(text) {
+  const [what, ...why] = text.split("：");
+  return h("div", { class: "risk" }, h("strong", {}, "现在", u(what)), h("p", {}, u(why.join("："))));
+}
 
 /** 应用用模型做的事。 */
 const asks = (info, { uses }) => uses.filter((x) => x.app === info.app && x.key.includes("/"));
@@ -209,12 +226,12 @@ function controls(info, review, redraw) {
   return [
     info.ui && info.active && h("a", { class: on && !info.pending ? "button primary" : "button", href: opening(app) }, "打开"),
     on && info.triggers.length > 0 && acting("运行一次", () => trigger(app), { class: info.ui || info.pending ? undefined : "primary" }, waiting()),
-    on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), {}, waiting()),
+    on && info.triggers.length > 0 && !info.pending && acting("先看看会做什么", () => preview(app, redraw), { needs: "preview" }, waiting()),
     // 差的那个一起启用：下面有，看过再点
     !on && (info.pending || !review.together) && acting("启用", async () => {
       await run("enable", { app });
       await redraw();
-    }, { class: "primary" }),
+    }, { class: "primary", needs: "enable" }),
   ];
 }
 
@@ -253,7 +270,7 @@ const bringBack = (info, review, redraw) => {
     h("div", { class: "risk" }, h("strong", {}, "它现在有一部分做不成"),
       h("p", {}, "要用的", quoted(all), all.every((o) => o.installed) ? "停用了。" : "没有装。", "它自己的权限在下面。")),
     helpers(review),
-    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary" }, waiting()))));
+    h("div", { class: "buttons" }, armed(acting(on ? `启用${quoted(all)}` : "两个一起启用", () => enableTogether(info, review, redraw), { class: "primary", needs: "enable_together" }, waiting()))));
 };
 
 /** 不常用的收在“⋯”里。 */
@@ -267,13 +284,14 @@ const more = (info, redraw) => {
     ["它做过什么", "activity", `#/timeline?app=${encodeURIComponent(app)}`],
     ["让模型修改它", "edit", `#/wish?app=${encodeURIComponent(app)}`],
     ["它是怎么做的", "code", explain(app)],
-    ["分享…", "file", sharePage(app)],
-    info.status === "enabled" && ["停用", "stop", async () => {
+    // 那台设备的页面里存不了文件
+    !guest() && ["分享…", "file", sharePage(app)],
+    info.status === "enabled" && may("disable") && ["停用", "stop", async () => {
       if (!await turnOff(app)) return;
       toast(`停用了。正在进行的运行也中止了，已经做完的不会退回${info.reminders ? "；它定的提醒先留着，不会响，再启用就恢复" : ""}`);
       await redraw();
     }],
-    ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
+    may("uninstall") && ["卸载…", "trash", async () => document.querySelector("[data-uninstall]")?.click(), "bad"],
   ].filter(Boolean));
 };
 
@@ -468,6 +486,9 @@ function pending(info, names, now, body, broken, redraw, change) {
       action("放弃这个版本", discard, { class: "danger-outline" }))));
 }
 
+/** 正在用的值。 */
+const shown = (s) => (s.spec.type === "mailbox" ? u(mailbox(s.active_value)) : u(s.active_value));
+
 const checkbox = (label, control, hint) =>
   h("div", {}, h("label", { class: "check" }, control, h("span", {}, label)), hint && h("p", { class: "hint" }, hint));
 
@@ -478,13 +499,13 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
   // 改回原样的不算改过
   const changed = () => (inputs.some(([, i]) => i.dirty()) ? form.setAttribute("data-changed", "") : form.removeAttribute("data-changed"));
   const inputs = sorted.map((s) => [s, settingInput(s, changed)]);
-  const form = h("form", { onsubmit: (e) => e.preventDefault() },
+  const form = h("form", { needs: "set_settings", onsubmit: (e) => e.preventDefault() },
     inputs.map(([s, input]) => (s.spec.type === "switch" ? checkbox : field)(
       [u(s.spec.title), s.spec.required && h("span", { class: "required" }, "（必填）")], input.node,
       [label(s),
         s.opens && [" 打开着，它自己运行时也有“", u(s.opens), "”的权限；不开，就只在你操作时问你要。", info.active && "打开要再确认，关掉马上生效。"],
         info.active && s.value !== s.active_value
-          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? u(s.active_value) : "没填") : null])),
+          ? h("span", {}, " 正在用的是：", s.spec.type === "switch" ? (s.active_value ? "开着" : "关着") : s.active_value ? shown(s) : "没填") : null])),
     h("div", { class: "buttons" }, action(required ? "保存，下一步" : "保存设置", async () => {
       const values = {};
       for (const [s, input] of inputs) {
@@ -501,7 +522,7 @@ function settingsForm(info, settings, redraw, required = false, oneStep) {
     }, required ? { class: "primary", type: "submit" } : { type: "submit" })));
   const { version } = info.pending ?? info.active;
   return h("section", { class: "settings", "data-keep": `settings ${info.app} ${version}` }, form,
-    info.active && !info.pending && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
+    info.active && !info.pending && may("set_settings") && h("p", { class: "hint" }, oneStep ? "改了之后要再看一眼、启用才生效。" : "改了之后要重新预演、看过计划才生效。"));
 }
 
 /** 写文件的：和原来哪里不同。太长显示不全的，另外列出要写的全部内容。 */
@@ -601,8 +622,8 @@ function plan(p, info, redraw) {
     !p.error && [
       h("p", { class: "hint" }, n ? "还没有执行。同意后只做上面列出的；期间变过的会跳过并告诉你。" : ""),
       h("div", { class: "buttons" },
-        (p.enables || n > 0) && acting(go, result, { class: "primary" }, waiting()),
-        acting("重新预演", () => preview(info.app, redraw), {}, waiting())),
+        (p.enables || n > 0) && acting(go, result, { class: "primary", needs: "confirm_plan" }, waiting()),
+        acting("重新预演", () => preview(info.app, redraw), { needs: "preview" }, waiting())),
       files.node]);
 }
 
@@ -642,7 +663,7 @@ function executed(r, info, redraw) {
         results.delete(info.app);
         await redraw();
         toast(`换回版本 ${r.before} 了`);
-      })),
+      }, { needs: "rollback" })),
     h("p", {}, r.done.length > 0 && [h("a", { href: `#/timeline?run=${r.run_id}` }, "在“动态”里看，能撤销的在那里撤销"), " "],
       button("知道了", () => { results.delete(info.app); redraw(); }, { class: "link" })));
 }
@@ -662,7 +683,7 @@ function versionList(info, versions, redraw) {
     if (!yes) return;
     await run("rollback", { app: info.app, version: v.version });
     await redraw();
-  }, { class: "link", "aria-label": `换回版本 ${v.version}` });
+  }, { class: "link", "aria-label": `换回版本 ${v.version}`, needs: "rollback" });
   return h("section", { class: "versions" }, h("h3", {}, "版本"),
     h("ul", { class: "rows" }, versions.map((v) => h("li", { class: "version" },
       h("span", {}, `版本 ${v.version}`), time(v.installed_at),

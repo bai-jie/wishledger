@@ -60,10 +60,16 @@ impl Side {
     fn echo(&self) {
         let (network, me) = (self.network.clone(), self.me.clone());
         let answers: Arc<dyn Answers> = Arc::new(Echo);
-        std::thread::spawn(move || listen(&*network, &me, &answers));
+        std::thread::spawn(move || listen(&*network, &me, &answers, &Arc::default()));
     }
     fn peer(&self, network: Arc<dyn Network>, to: &Side) -> Peer {
-        Peer::new(network, self.me.clone(), to.me.key(), to.at())
+        Peer::new(
+            network,
+            self.me.clone(),
+            Arc::default(),
+            to.me.key(),
+            to.at(),
+        )
     }
 }
 
@@ -77,7 +83,7 @@ impl Answers for Echo {
         LARGEST
     }
     fn answer(&self, _: &DeviceKey, _: &str, body: Vec<u8>) -> Answer {
-        Answer { status: 200, body }
+        Answer::bytes(body)
     }
 }
 
@@ -165,6 +171,15 @@ impl Network for Tap {
     fn moved(&self) {}
     fn route(&self, to: &NetworkKey) -> Option<Route> {
         self.network.route(to)
+    }
+    fn stop(&self) {
+        self.network.stop();
+    }
+    fn port(&self) -> Option<u16> {
+        self.network.port()
+    }
+    fn trouble(&self) -> Option<String> {
+        self.network.trouble()
     }
 }
 
@@ -296,8 +311,12 @@ fn each_direction_ends_on_its_own() {
     drop(far.reading);
     let mut writing = near.writing;
     writing.until(Some(Instant::now() + SOON));
-    let e = writing.write_all(&vec![0; 30 * MB]).unwrap_err();
-    assert_ne!(e.kind(), ErrorKind::TimedOut, "{e}");
+    match writing.write_all(&vec![0; 30 * MB]) {
+        Err(e) => assert_ne!(e.kind(), ErrorKind::TimedOut, "{e}"),
+        // Mac 不告诉写的一头，写的都丢掉
+        Ok(()) if cfg!(target_vendor = "apple") => {}
+        Ok(()) => panic!("对方不收了，却都写完了"),
+    }
     let sending = send(far.writing, 2);
     assert_eq!(receive(near.reading, Duration::ZERO).join().unwrap(), 2);
     sending.join().unwrap();

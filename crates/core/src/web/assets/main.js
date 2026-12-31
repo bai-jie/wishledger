@@ -1,6 +1,6 @@
 // 导航：登录、每两秒问一次状态、按网址显示页面。
 
-import { login, onPhone, run, status } from "/api.js";
+import { away, login, onPhone, run, status } from "/api.js";
 import { button, empty, fill, h, message, putOff } from "/dom.js";
 import { seat } from "/bar.js";
 import * as moves from "/moves.js";
@@ -9,18 +9,22 @@ import * as effects from "/effects.js";
 import * as about from "/about.js";
 import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
+import * as devices from "/devices.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
 import * as give from "/give.js";
+import { may, meet } from "/guest.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
 import * as looks from "/looks.js";
+import * as mail from "/mail.js";
 import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
 import * as prefill from "/prefill.js";
 import * as resources from "/resources.js";
+import { returned } from "/return.js";
 import * as samples from "/samples.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
@@ -49,11 +53,13 @@ const pages = [
   ["rules", "规则", rules.show],
   ["auto", "自动同意", auto.show],
   ["me", "我的", me.show],
+  ["devices", "我的设备", devices.show],
   ["look", "外观", looks.show],
   ["phone", "在手机上", phone.show],
   ["help", "帮助", me.help],
   ["about", "关于", about.show],
   ["resources", "模型", resources.show],
+  ["mail", "邮箱", mail.show],
   ["settings", "记录", settings.show],
   ["place", "数据在哪", place.show],
 ];
@@ -64,7 +70,7 @@ const main = document.getElementById("main");
 /** 页面共用的：最近一次状态。 */
 const shared = { approvals: [], last_record: 0, samples: [], online: true, apps: [] };
 /** 从“我的”点进去的。 */
-const inMe = ["approvals", "rules", "auto", "resources", "settings", "place", "look", "phone", "help", "about"];
+const inMe = ["approvals", "rules", "auto", "resources", "mail", "settings", "place", "devices", "look", "phone", "help", "about"];
 let current = {};
 let wishes = 0;
 
@@ -107,7 +113,8 @@ async function show(focus = true) {
   // 退回来的，图表不再从头画一遍
   main.toggleAttribute("data-again", !!go.nodes);
   const up = () => inMe.includes(name) && h("div", { class: "up" },
-    name === "auto" && id ? h("a", { class: "back", href: "#/auto" }, "自动同意") : h("a", { class: "back", href: "#/me" }, "我的"));
+    name === "auto" && id ? h("a", { class: "back", href: "#/auto" }, "自动同意")
+    : name === "devices" && id ? h("a", { class: "back", href: "#/devices" }, "我的设备") : h("a", { class: "back", href: "#/me" }, "我的"));
   /** 放上去，滚到 `y`；第一次放时才动。 */
   const put = async (y, ...content) => {
     await go.out;
@@ -180,20 +187,45 @@ let behind = false;
 let drawing;
 /** 数过等你回答的许愿了。 */
 let counted = false;
-function loggedOut() {
-  ended = true;
+
+/** 不能再看了：清掉看过的，只留一句话。`tab` 是窗口的标题。 */
+function only(tab, title, ...say) {
   moves.drop();
   current.stop?.();
-  current = { title: "需要重新打开" };
+  current = { title: tab };
   enter("logged-out");
   effects.at("logged-out", false);
   drawNav();
   nav.hidden = true;
   document.getElementById("offline")?.remove();
-  fill(main, h("div", { class: "page" }, empty("请重新打开界面",
+  fill(main, h("div", { class: "page" }, empty(title, say)));
+}
+
+function loggedOut() {
+  ended = true;
+  // 桌面版看到这个标题，就自己换一个新的网址（那边的 `shell.rs`）
+  const tab = "需要重新打开";
+  if (away()) return only(tab, "请重新打开这台设备", h("p", {}, "太久没有动，登录失效了。点最上面一条里的“关掉”，再打开一次。"));
+  only(tab, "请重新打开界面",
     h("p", {}, "为了安全，后台每次启动后都要重新打开一次；链接也只能用一次。"),
     h("p", {}, "在终端里运行："), h("pre", { class: "command" }, "wishledger ui"),
-    h("p", {}, "桌面版会自动重新打开；没有的话，点一下托盘里的图标。"))));
+    h("p", {}, "桌面版会自动重新打开；没有的话，点一下托盘里的图标。"));
+}
+
+/** 从别的设备来看，而这台不让看了：接着问，又让看了就重新打开。 */
+let barred = false;
+const bars = (e) => ["not_granted", "unknown_device"].includes(e.code);
+function bar(e) {
+  if (!barred) only("不能操作这台设备", "不能操作这台设备了", h("p", {}, message(e)));
+  barred = true;
+}
+
+/** 从别的设备打开着的时候，这台设备换了新版：页面就是旧的了。 */
+let made;
+function renewed({ guest }) {
+  const before = made;
+  made = guest?.pages;
+  return before !== undefined && made !== before;
 }
 
 function online(yes) {
@@ -202,7 +234,8 @@ function online(yes) {
   drawNav();
   document.body.classList.toggle("offline", !yes);
   document.getElementById("offline")?.remove();
-  if (!yes) {
+  // 从别的设备来看的，最上面一条会说
+  if (!yes && !away()) {
     document.body.append(h("div", { id: "offline", role: "alert" },
       onPhone() ? phone.down() : [h("strong", {}, "连不上后台。"),
         " 现在看到的可能已经过时。它如果停了，请在终端里运行 wishledger ui 重新打开（桌面版不用）；暂时断开会自动恢复。"]));
@@ -233,7 +266,9 @@ async function poll() {
   try {
     const before = ask();
     const s = await status();
-    const news = s.last_record !== shared.last_record || !shared.online;
+    if (barred || renewed(s)) return location.reload();
+    if (meet(s)) show(false);
+    const news = s.last_record !== shared.last_record || s.watching !== shared.watching || !shared.online;
     const asked = JSON.stringify(s.approvals.map((a) => a.digest));
     const other = asked !== JSON.stringify(shared.approvals.map((a) => a.digest));
     Object.assign(shared, s);
@@ -252,6 +287,7 @@ async function poll() {
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
     if (e.code === "offline") online(false);
+    else if (bars(e)) bar(e);
     // 正在退出：下次就连不上了
     else if (e.code !== "not_ready") console.error(e);
   }
@@ -295,16 +331,18 @@ async function start() {
     if (it) got(it);
   };
   window.addEventListener("wishledger-received", ask);
-  share.dropping(() => ready && !ended);
+  share.dropping(() => ready && !ended && !barred && may("import_app"));
   window.addEventListener("hashchange", () => {
     // 又用新的链接打开了同一个标签页
     if (location.hash.startsWith("#code=")) location.reload();
     // 还没登录完时只换了网址，登录完就显示那一页
-    else if (ready && !ended) show();
+    else if (ready && !ended && !barred) show();
   });
   try {
     await login();
     Object.assign(shared, await status());
+    renewed(shared);
+    meet(shared);
     hear(shared);
   } catch (e) {
     if (e.code === "logged-out") return loggedOut();
@@ -330,4 +368,5 @@ async function start() {
   poll();
 }
 
+returned();
 start();

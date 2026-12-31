@@ -1,11 +1,12 @@
-//! 事件 `fs.added`：应用看着的文件夹里出现了新文件。
+//! 事件 `fs.added`：应用看着的文件夹里出现了新文件。看着邮箱的在 mail/watch.rs，开始、停下都经过这里。
 //!
 //! 不用系统的监视接口：每两秒看一次文件夹的修改时间，变了才列出一遍，和记下的“见过的”比。
 //! 这样各系统、网络盘的做法一样，常驻进程没开、电脑睡着时出现的也不会漏。
 //! 新文件和“见过了”在同一个事务里记账，所以不会重复，崩溃了也不会漏。
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Mutex,
 };
 
@@ -23,6 +24,7 @@ use crate::{
     clock::ahead,
     core::{Core, LoadedApp, find_app},
     ledger::{DbResult, NewRecord, RecordType, append},
+    mail,
     types::{Event, Preview, Resource},
 };
 
@@ -74,6 +76,13 @@ impl Watching {
         (all.iter())
             .filter(|((a, _), _)| a == app)
             .find_map(|(_, l)| l.problem.clone())
+    }
+
+    fn problems(&self) -> BTreeSet<(String, String, String)> {
+        let all = self.0.lock().unwrap();
+        (all.iter())
+            .filter_map(|((a, f), l)| Some((a.clone(), f.clone(), l.problem.clone()?)))
+            .collect()
     }
 }
 
@@ -149,9 +158,19 @@ struct Placed {
     depth: u32,
 }
 
-/// 应用不再看任何文件夹；卸载时用。
+/// 一个应用看着的地方。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Watched {
+    /// 文件夹的实际位置
+    pub folders: Vec<String>,
+    /// 邮箱里的文件夹，设置里的写法
+    pub mailbox: Option<String>,
+}
+
+/// 应用不再看任何地方；卸载时用。
 pub(crate) fn forget_watches(tx: &Transaction, app: &str) -> DbResult<()> {
-    keep_watches(tx, app, &[])
+    keep_watches(tx, app, &[])?;
+    mail::watch::forget_watches(tx, app)
 }
 
 fn keep_watches(tx: &Transaction, app: &str, places: &[String]) -> DbResult<()> {
@@ -170,12 +189,15 @@ fn keep_watches(tx: &Transaction, app: &str, places: &[String]) -> DbResult<()> 
 }
 
 impl Core {
-    /// 应用现在看着哪些文件夹（实际位置）。
-    pub(crate) fn watched_places(&self, app: &LoadedApp) -> Vec<String> {
-        (app.manifest.triggers.iter())
-            .filter_map(|t| t.watches(&app.config.settings))
-            .map(|f| resolve_scope(&f, self.home()).display().to_string())
-            .collect()
+    /// 应用现在看着哪些地方。
+    pub(crate) fn watched(&self, app: &LoadedApp) -> Watched {
+        let all = &app.manifest.triggers;
+        let folders = all.iter().filter_map(|t| t.watches(&app.config.settings));
+        let real = |f: String| resolve_scope(&f, self.home()).display().to_string();
+        Watched {
+            folders: folders.map(real).collect(),
+            mailbox: (all.iter()).find_map(|t| t.watches_mail(&app.config.settings)),
+        }
     }
 
     /// 只留下 `keep` 里的进度，其他的以后从头开始。
@@ -183,27 +205,49 @@ impl Core {
         &self,
         tx: &Transaction,
         app: &str,
-        keep: &[String],
+        keep: &Watched,
     ) -> DbResult<()> {
         self.watching.0.lock().unwrap().retain(|(a, _), _| a != app);
-        keep_watches(tx, app, keep)
+        keep_watches(tx, app, &keep.folders)?;
+        self.reset_mail_watch(tx, app, keep.mailbox.as_deref())
     }
 
-    /// 刚启用：现在有的文件都不算新的。看不了的，等能看的时候再开始。
+    /// 刚启用：现在有的文件、邮件都不算新的。看不了的，等能看的时候再开始。
     pub(crate) fn start_watching(&self, app: &LoadedApp) {
-        for place in self.watched_places(app) {
-            // 出错时常驻进程很快会再试
+        let w = self.watched(app);
+        // 出错时常驻进程很快会再试
+        for place in w.folders {
             let _ = self.look_folder(app, &place);
+        }
+        if let Some(m) = w.mailbox {
+            let _ = self.start_mail_watch(app, &m);
         }
     }
 
     pub(crate) fn watch_files(&self) -> DbResult<()> {
         for app in self.enabled_apps()? {
-            for place in self.watched_places(&app) {
+            for place in self.watched(&app).folders {
                 self.look_folder(&app, &place)?;
             }
         }
         Ok(())
+    }
+
+    /// 应用看着的地方现在看不了，因此不会自动运行：是什么、为什么，整句。
+    pub(crate) fn watch_problem(&self, app: &str) -> Option<String> {
+        let files = self.watching.problem(app).map(|why| ("文件", why));
+        let mails = self.mailboxes.problem(app).map(|why| ("邮件", why));
+        let all: Vec<_> = (files.into_iter().chain(mails))
+            .map(|(what, why)| format!("不会因新{what}运行：{why}"))
+            .collect();
+        (!all.is_empty()).then(|| all.join("；"))
+    }
+
+    /// 看不了的有哪些、为什么，合成一个数。它们不记账，界面靠它变没变知道要不要重画。
+    pub(crate) fn watch_state(&self) -> String {
+        let mut h = DefaultHasher::new();
+        (self.watching.problems(), self.mailboxes.problems()).hash(&mut h);
+        format!("{:x}", h.finish())
     }
 
     /// 记下应用或撤销（`app` 为空）要把一个文件放到哪里。没有应用在看文件夹时不用记。
@@ -274,16 +318,29 @@ impl Core {
     }
 
     /// 知道有哪些新文件，等于列出了这个文件夹：权限和规则都按 `fs.list` 算。
-    /// 要先问的也不行：没有请求可以让用户批准。返回不行的原因。
     fn refused(&self, app: &LoadedApp, place: &str, real: Resource) -> DbResult<Option<String>> {
+        let args = to_value(&FsListArgs { dir: place.into() });
+        self.may_not_watch(app, "fs.list", args, real, ("这个文件夹", "新文件"))
+    }
+
+    /// 看一个地方有没有新的，按列出它的能力算：不让用它的，也不能看。
+    /// 要先问的也不行：没有请求可以让用户批准。返回不行的原因。
+    pub(crate) fn may_not_watch(
+        &self,
+        app: &LoadedApp,
+        capability: &str,
+        args: Value,
+        what: Resource,
+        (place, new): (&str, &str),
+    ) -> DbResult<Option<String>> {
         let q = DecideRequest {
             request_id: 0,
             app_id: app.id().into(),
             app_version: app.config.version,
             actor_id: app.actor_id(),
-            capability: "fs.list".into(),
-            args: to_value(&FsListArgs { dir: place.into() }),
-            preview: Preview::ok("", "", Value::Null).resources(vec![real]),
+            capability: capability.into(),
+            args,
+            preview: Preview::ok("", "", Value::Null).resources(vec![what]),
             permissions: app.permissions.clone(),
             task: None,
             ask_by_default: false,
@@ -292,6 +349,7 @@ impl Core {
             askers: vec![],
             contract: None,
             agreed: None,
+            handed: None,
             tapped: false,
             live: true,
             once: Default::default(),
@@ -299,9 +357,9 @@ impl Core {
         };
         Ok(match self.approver().check(&q)? {
             Verdict::Final(d) if d.allowed => None,
-            Verdict::Final(d) => Some(format!("不许它看这个文件夹：{}", d.basis.shown())),
+            Verdict::Final(d) => Some(format!("不许它看{place}：{}", d.basis.shown())),
             Verdict::Ask(ask) => Some(format!(
-                "看这个文件夹要先问你，所以有新文件时不会自动运行：{}",
+                "看{place}要先问你，所以有{new}时不会自动运行：{}",
                 ask.basis.shown()
             )),
         })
@@ -313,7 +371,7 @@ impl Core {
         if t.iter().any(|t| t.event != FS_ADDED) {
             return None;
         }
-        let place = self.watched_places(app).pop()?;
+        let place = self.watched(app).folders.pop()?;
         let list = || -> Result<Listing, String> {
             let (real, _) = self.files.watchable(&place).map_err(|e| e.message)?;
             match self.refused(app, &place, real).map_err(|e| e.to_string())? {

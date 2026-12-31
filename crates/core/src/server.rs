@@ -22,10 +22,10 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    command::{Command, CommandError, CommandErrorCode, Response},
+    command::{Command, CommandError, CommandErrorCode, CommandResult, Response},
     news::News,
     system::System,
-    web::{Opening, Web},
+    web::{Opening, Web, guest::Guests},
 };
 
 // `crates/desktop/src/notices.rs` 从 `server` 拿这两个，命令行也编译它
@@ -104,14 +104,23 @@ impl Drop for Listening {
 }
 
 /// 网页界面，第一次打开时才开始监听。
-pub type Ui = OnceLock<Arc<Web>>;
+#[derive(Default)]
+pub struct Ui {
+    web: OnceLock<Arc<Web>>,
+}
 
 pub fn open_ui(system: &Arc<System>, ui: &Ui) -> io::Result<Opening> {
-    if ui.get().is_none() {
+    if ui.web.get().is_none() {
         // 同时打开两次时多出来的那个没有人知道地址，不碍事
-        let _ = ui.set(Web::start(system.clone())?);
+        let _ = ui.web.set(Web::start(system.clone())?);
     }
-    ui.get().expect("刚设置").open()
+    ui.web.get().expect("刚设置").open()
+}
+
+/// 别的设备来看、来操作这一台时由网页界面答。常驻进程开始时调用一次；
+/// 网络什么时候开着由核心管，见 linking/。
+pub fn answer_devices(system: &Arc<System>) {
+    system.serve_links(Arc::new(Guests(Web::inside(system.clone()))));
 }
 
 /// 在后台接受命令。持有数据目录的进程才能调用。
@@ -138,45 +147,70 @@ pub fn listen(system: Arc<System>, ui: Arc<Ui>) -> io::Result<Listening> {
     Ok(Listening(path))
 }
 
-/// 看新文件的线程。单独一个：断开的网络盘会卡很久，不能耽误定时和退出。
-pub struct Watcher {
-    running: Sender<()>,
+/// 看新文件、新邮件的线程。各一个：断开的网络盘、连不上的邮箱会卡很久，不能互相耽误，
+/// 也不能耽误定时和退出。
+pub struct Watchers([Watcher; 2]);
+
+struct Watcher {
+    /// 丢掉它，那边就不再等下一次
+    _running: Sender<()>,
     done: Receiver<()>,
 }
 
-pub fn watch_files(system: &Arc<System>) -> Watcher {
-    let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
-    let system = Arc::downgrade(system);
-    std::thread::spawn(move || {
-        let _alive = alive;
-        while let Some(s) = system.upgrade() {
-            if let Err(e) = s.watch_files() {
-                eprintln!("看新文件出错：{e}");
-            }
-            drop(s);
-            let wait = stopped.recv_timeout(Duration::from_secs(2));
-            if wait != Err(RecvTimeoutError::Timeout) {
-                break;
-            }
-        }
-    });
-    Watcher { running, done }
+pub fn start_watching(system: &Arc<System>) -> Watchers {
+    Watchers([
+        Watcher::start(system, 2, |s| (s.watch_files(), "新文件")),
+        Watcher::start(system, 5, |s| (s.watch_mails(), "新邮件")),
+    ])
 }
 
 impl Watcher {
+    /// 每隔 `seconds` 秒看一次。
+    fn start(
+        system: &Arc<System>,
+        seconds: u64,
+        look: fn(&System) -> (CommandResult<()>, &'static str),
+    ) -> Self {
+        let ((running, stopped), (alive, done)) = (channel::<()>(), channel::<()>());
+        let system = Arc::downgrade(system);
+        std::thread::spawn(move || {
+            let _alive = alive;
+            while let Some(s) = system.upgrade() {
+                if let (Err(e), what) = look(&s) {
+                    eprintln!("看{what}出错：{e}");
+                }
+                drop(s);
+                let wait = stopped.recv_timeout(Duration::from_secs(seconds));
+                if wait != Err(RecvTimeoutError::Timeout) {
+                    break;
+                }
+            }
+        });
+        Self {
+            _running: running,
+            done,
+        }
+    }
+}
+
+impl Watchers {
     /// 正看着的看完；卡住的不等。
     pub fn stop(self) {
-        drop(self.running);
-        let _ = self.done.recv_timeout(Duration::from_secs(1));
+        let until = Instant::now() + Duration::from_secs(1);
+        let done = self.0.map(|w| w.done);
+        for d in done {
+            let _ = d.recv_timeout(until.saturating_duration_since(Instant::now()));
+        }
     }
 }
 
 /// 一直运行到 `stop` 变为 true。`ready` 在可以接受命令时调用一次。
 pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) -> io::Result<()> {
-    let ui = Arc::new(Ui::new());
+    let ui = Arc::new(Ui::default());
     let listening = listen(system.clone(), ui.clone())?;
+    answer_devices(&system);
     ready(&ui);
-    let watcher = watch_files(&system);
+    let watchers = start_watching(&system);
     let mut last: Option<Instant> = None;
     while !stop.load(Ordering::Relaxed) {
         if last.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
@@ -188,7 +222,7 @@ pub fn serve(system: Arc<System>, stop: &AtomicBool, ready: impl FnOnce(&Ui)) ->
         std::thread::sleep(Duration::from_millis(100));
     }
     drop(listening);
-    watcher.stop();
+    watchers.stop();
     system.shut_down();
     Ok(())
 }

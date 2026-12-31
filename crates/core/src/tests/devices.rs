@@ -1,5 +1,7 @@
 //! 别的设备：认得哪些、各能做什么，绕不过去；账本里认得出是哪一台。
 
+use std::os::unix::net::UnixStream;
+
 use super::{
     optional::{Say::*, app, env, group, reply, tap},
     ui::{NOTES, ui_package},
@@ -10,8 +12,17 @@ use crate::{
     approver::ASK_USER,
     codegen,
     devices::{Device, DeviceKey, DeviceKind, DeviceRights, Need, NewDevice, OnDevice, need},
+    link::{
+        secure::{self, Identity, Secure},
+        streams::Way,
+    },
+    mail::{
+        accounts::MailSettings,
+        fake::{CODE, FakeMail, Trick, USER},
+    },
     optional::OptionalChoice,
     picking,
+    secrets::SecretValue,
     sends::Always,
     timeline::TimelineEntry,
     web::Web,
@@ -27,6 +38,13 @@ const WATCH: DeviceKey = DeviceKey([0xc3; 32]);
 /// 没有配对过。
 const STRANGER: DeviceKey = DeviceKey([0xd4; 32]);
 
+const SOON: Duration = Duration::from_secs(30);
+
+/// 真的有私钥的一台。
+fn identity() -> Arc<Identity> {
+    Arc::new(Identity::generate().unwrap().1)
+}
+
 /// 每个用户命令从别的设备来时要有什么权限。加了命令，先想好它归哪一种，再写进来；
 /// 要从严的一种挪到宽的一种，要说得出理由（docs/devices.md）。
 const OPERATE: &str = "
@@ -36,22 +54,25 @@ const OPERATE: &str = "
     wish_notice wish reply_wish cancel_wish check_fix fix wish_status wish_progress wish_calls wishes
     explanations explain explain_progress explanation_call
     look preview_look wish_look cancel_look_wish use_look keep_look back_look reset_look pin_apps set_app_look
-    rules auto_allowed secrets secret_store models storage data_place about licenses";
+    rules auto_allowed secrets mail_accounts secret_store models storage data_place about licenses";
 const APPROVE: &str = "
     answer fill_optional rerun dismiss accept_wish_notice
     update_bundled mute_bundled inspect_app_file import_app confirm_permissions preview confirm_plan agree_and_enable
     enable_together discard_pending enable disable rollback check_uninstall uninstall
-    set_permission set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
+    set_permission set_through set_optional check_provider choose_provider add_rule remove_rule ask_instead end_whole_run
     set_settings folders
     set_secret remove_secret set_model_service remove_model_service set_model_price set_model_config
     remove_model_config set_model_use llm_config set_llm_config list_models try_model
+    set_mail_account remove_mail_account try_mail_account mail_folders set_mail_sensitive
     trial_info trial_progress run_trial use_trial cancel_trials
     export_app share_app records
     clear_app_data remove_app_data check_delete_contents delete_contents delete_upgrade_backup set_content_retention
     set_record_input check_updates set_daily_updates devices";
 const NEVER: &str = "
     install check find_contracts types start_agent agent_request end_agent agent_workdirs
-    rename_device set_device_rights remove_device delete_history unlock_secrets move_secrets";
+    rename_device set_device_rights remove_device name_this_device set_linking set_identity
+    start_pairing join_device pairing accept_pairing stop_pairing help_others stop_helping helping_now
+    delete_history unlock_secrets move_secrets";
 
 /// 照格式编一个最小的例子：只看能不能做，内容不要紧。
 fn least(s: &Value) -> Value {
@@ -347,6 +368,109 @@ fn every_path_says_what_it_takes() {
     }
 }
 
+fn page_file(name: &str) -> String {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets");
+    fs::read_to_string(dir.join(name)).unwrap()
+}
+
+/// 网页里照着决定给不给按钮的两份单子（guest.js），和上面的一样。
+#[test]
+fn the_page_has_the_same_lists() {
+    let js = page_file("guest.js");
+    let words = |s: &str| -> Vec<String> { s.split_whitespace().map(String::from).collect() };
+    for (name, want) in [("APPROVE", APPROVE), ("NEVER", NEVER)] {
+        let (_, rest) = js.split_once(&format!("const {name} = new Set(`")).unwrap();
+        assert_eq!(
+            words(rest.split_once('`').unwrap().0),
+            words(want),
+            "{name}"
+        );
+    }
+}
+
+/// 用到了这些用户命令，却不在同一个文件里写 `needs` 或 `may` 的：为什么从别的设备点不到。
+const COVERED: &[(&str, &str, &str)] = &[
+    (
+        "approvals.js",
+        "add_rule dismiss",
+        "和批准、重新运行在同一张卡片上，那里问了",
+    ),
+    (
+        "apps.js",
+        "confirm_permissions agree_and_enable discard_pending",
+        "启用前的那一块，整块看 enable",
+    ),
+    (
+        "auto.js",
+        "remove_rule ask_instead end_whole_run set_optional",
+        "一个按钮按情况做其中一样，写的是 set_permission",
+    ),
+    ("contents.js", "check_delete_contents", "点了删除以后"),
+    (
+        "devices.js",
+        "join_device pairing accept_pairing stop_pairing",
+        "加一台那一页整页看 start_pairing",
+    ),
+    ("inputs.js", "set_secret", "只在应用设置和待批准的表单里"),
+    ("mail.js", "mail_folders", "同上"),
+    ("permissions.js", "check_provider", "点了选用以后"),
+    ("resources.js", "set_model_price", "在模型配置的表单里"),
+    (
+        "saved.js",
+        "export_app",
+        "从别的设备打开时都没有：存不了文件",
+    ),
+    ("settings.js", "records", "同上"),
+    ("share.js", "share_app", "同上"),
+    ("settings.js", "set_llm_config", "那一页整页看 llm_config"),
+    (
+        "trial.js",
+        "trial_progress run_trial use_trial cancel_trials list_models",
+        "展开以后的，入口看 trial_info",
+    ),
+    ("uninstall.js", "check_uninstall", "点了卸载以后"),
+];
+
+/// 从别的设备打开时不能做的，页面要先说，不能点了才知道：每个文件里用到的这种命令，
+/// 都写了 `needs: "…"`、`may("…")`，或在上面说了为什么不用。
+#[test]
+fn the_page_says_first_what_cannot_be_done() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/web/assets");
+    let guarded: Vec<_> = [APPROVE, NEVER]
+        .map(str::split_whitespace)
+        .into_iter()
+        .flatten()
+        .collect();
+    let covered = |file: &str, c: &str| {
+        (COVERED.iter()).any(|(f, all, _)| *f == file && all.split_whitespace().any(|x| x == c))
+    };
+    let (mut silent, mut needless, mut seen) = (vec![], vec![], 0);
+    for f in fs::read_dir(dir).unwrap() {
+        let file = f.unwrap().file_name().into_string().unwrap();
+        if !file.ends_with(".js") || file == "guest.js" {
+            continue;
+        }
+        let js = page_file(&file);
+        for c in &guarded {
+            let has = |ways: &[&str]| ways.iter().any(|w| js.contains(&w.replace('X', c)));
+            if !has(&[r#"run("X""#, r#"storing("X""#]) {
+                continue;
+            }
+            seen += 1;
+            // 最后一种：交给画按钮的函数
+            let says = has(&[r#"needs: "X""#, r#"may("X")"#, r#", "X")"#]);
+            match (says, covered(&file, c)) {
+                (false, false) => silent.push(format!("{file}：{c}")),
+                (true, true) => needless.push(format!("{file}：{c}")),
+                _ => {}
+            }
+        }
+    }
+    assert!(silent.is_empty(), "没有说能不能做：{silent:#?}");
+    assert!(needless.is_empty(), "写了，不用再列：{needless:#?}");
+    assert!(seen > 50, "{seen}");
+}
+
 /// 只能操作的，点按钮引起的请求照样要批准：看得到，怎么答复都不行，换条路也不行。
 #[test]
 fn a_click_from_a_device_does_not_carry_the_approval() {
@@ -376,11 +500,7 @@ fn a_click_from_a_device_does_not_carry_the_approval() {
             id: p.id,
             digest: p.digest.clone(),
             values: Default::default(),
-            secrets: [(
-                "token".to_string(),
-                crate::secrets::SecretValue("not-a-real-key".into()),
-            )]
-            .into(),
+            secrets: [("token".to_string(), SecretValue("not-a-real-key".into()))].into(),
         };
         let mut answers = vec![whole, always, fill];
         answers.extend([Give, Once, No, Refuse].map(|x| reply(&p, x)));
@@ -417,6 +537,103 @@ fn a_click_from_a_device_does_not_carry_the_approval() {
 
 fn on(d: &Option<OnDevice>) -> Option<(DeviceKey, &str, bool)> {
     d.as_ref().map(|d| (d.key, d.name.as_str(), d.removed))
+}
+
+/// 邮箱的授权码从哪台设备都读不出来：加、换、试，邮箱那边把它说回来，再把能做的都做一遍，
+/// 回复里都没有。只能操作的只看得到加过哪些。
+#[test]
+fn a_mail_code_never_reaches_another_device() {
+    let mail = FakeMail::start();
+    let l = Linked::with(|o| o.mail.test_server = Some(mail.addr));
+    let wrong = "wrong-code-5678";
+    let address = || USER.to_string();
+    let set = |host: &str, code: Option<&str>| Command::SetMailAccount {
+        account: MailSettings {
+            address: address(),
+            host: Some(host.into()),
+            port: None,
+            user: None,
+        },
+        code: code.map(|c| SecretValue(c.into())),
+    };
+    let ask = |from: DeviceKey, c: &Command| {
+        let mut body = serde_json::to_value(c).unwrap();
+        let mut path = "/api/command";
+        loop {
+            let (_, r) = l.ask(from, path, &body);
+            let said = r.to_string();
+            assert!(!said.contains(CODE) && !said.contains(wrong), "{c:?}");
+            let Some(job) = r["running"].as_u64() else {
+                return r;
+            };
+            (path, body) = ("/api/job", json!({ "job": job }));
+        }
+    };
+    let good = |c: &Command| {
+        let r = ask(LAPTOP, c);
+        assert!(r.get("ok").is_some(), "{c:?} {r}");
+        r["ok"].to_string()
+    };
+    let bad = |c: &Command| {
+        let r = ask(LAPTOP, c);
+        assert!(r.get("error").is_some(), "{c:?} {r}");
+        r["error"].to_string()
+    };
+    // 登录时把收到的授权码原样说回来
+    let echo = |code: &str| {
+        let line = format!("* BYE you sent {code}\r\n").into_bytes();
+        mail.change(|s| {
+            s.tricks = Some(Arc::new(move |c| {
+                (!c.starts_with("CAPABILITY")).then(|| Trick::SayAndCut(line.clone()))
+            }))
+        });
+    };
+    let (host, attempt) = (
+        "imap.example.com",
+        Command::TryMailAccount { address: address() },
+    );
+    let folders = Command::MailFolders { address: address() };
+
+    echo(wrong);
+    assert!(bad(&set(host, Some(wrong))).contains("you sent"));
+    mail.change(|s| s.tricks = None);
+    bad(&set(host, Some(wrong)));
+    good(&set(host, Some(CODE)));
+    good(&attempt);
+    assert!(good(&folders).contains("INBOX"));
+    // 换到别的服务器，不重新填就不发
+    mail.heard();
+    bad(&set("imap.evil.example", None));
+    assert_eq!(mail.heard(), [""; 0]);
+    echo(CODE);
+    assert!(bad(&attempt).contains("you sent"));
+    bad(&folders);
+    mail.change(|s| s.tricks = None);
+
+    // 只能操作的，碰都碰不到邮箱那边
+    mail.heard();
+    let sensitive = Command::SetMailSensitive {
+        app: "a".into(),
+        on: true,
+    };
+    let remove = Command::RemoveMailAccount { address: address() };
+    let all = [set(host, Some(CODE)), attempt, folders, sensitive, remove];
+    for c in &all {
+        assert_eq!(l.refused(PHONE, c), NotGranted, "{c:?}");
+    }
+    assert_eq!(mail.heard(), [""; 0]);
+    for from in [PHONE, LAPTOP] {
+        let seen = ask(from, &Command::MailAccounts {}).to_string();
+        assert!(seen.contains(USER), "{seen}");
+        for (_, c) in commands() {
+            ask(from, &c);
+        }
+        let (status, r) = l.ask(from, "/api/status", &json!({}));
+        assert!(status == 200 && !r.to_string().contains(CODE), "{r}");
+    }
+    // 还在，上面不是因为已经没有了
+    good(&all[1]);
+    good(&all[4]);
 }
 
 /// 装和启用的每一步都要能批准：附带的、应用文件、分步的、一步的。
@@ -495,7 +712,7 @@ fn a_removed_device_is_out_at_once() {
         let Response::Devices(left) = l.e.run(Command::RemoveDevice { device: PHONE }) else {
             panic!()
         };
-        assert!(left.iter().all(|d| d.key != PHONE) && left.len() == 2);
+        assert!(left.devices.iter().all(|d| d.device.key != PHONE) && left.devices.len() == 2);
         assert_eq!(click.join().unwrap().unwrap_err().code, UnknownDevice);
         // 它引起的那个请求还在等，由这一台决定
         assert_eq!(pending(&l.e)[0].id, p.id);
@@ -527,6 +744,48 @@ fn a_removed_device_is_out_at_once() {
     assert_eq!(l.refused(LAPTOP, &Command::Home {}), NotGranted);
     l.set_rights(LAPTOP, DeviceRights::Approve);
     l.does(LAPTOP, &approve).unwrap();
+}
+
+/// 移除、收回权限时，它开着的流马上断开，不等下一问；多给权限、改名字不断。
+#[test]
+fn its_open_streams_end_at_once() {
+    let l = Linked::new();
+    let core = l.e.sys().core();
+    let (here, phone) = (identity(), identity());
+    core.add_device(new(phone.key(), "真的手机", DeviceRights::Operate))
+        .unwrap();
+    // 它连过来一条，这一台也连过去一条
+    let open = || {
+        let (x, y) = UnixStream::pair().unwrap();
+        let (me, to) = (here.clone(), here.key());
+        let far = std::thread::spawn(move || secure::accept(y, &me, SOON).unwrap());
+        let its = secure::connect(x, &phone, to, SOON).unwrap();
+        (its, far.join().unwrap())
+    };
+    let alive = |its: &mut Secure, ours: &mut Secure| {
+        let sent = its.writing.write_all(b"x");
+        let got = ours.reading.read_exact(&mut [0]);
+        sent.is_ok() && got.is_ok()
+    };
+    let (mut a, mut a2) = open();
+    let (mut b, mut b2) = open();
+    l.e.sys().streams().add(&a2, Way::In);
+    l.e.sys().streams().add(&b2, Way::Out);
+    l.set_rights(phone.key(), DeviceRights::Approve);
+    l.e.run(Command::RenameDevice {
+        device: phone.key(),
+        name: "新名字".into(),
+    });
+    assert!(alive(&mut a, &mut a2) && alive(&mut b, &mut b2));
+    l.set_rights(phone.key(), DeviceRights::Operate);
+    assert!(!alive(&mut a, &mut a2) && alive(&mut b, &mut b2));
+    // 移除别的不碍事
+    l.e.run(Command::RemoveDevice { device: PHONE });
+    assert!(alive(&mut b, &mut b2));
+    l.e.run(Command::RemoveDevice {
+        device: phone.key(),
+    });
+    assert!(!alive(&mut b, &mut b2));
 }
 
 // ---------- 名字 ----------

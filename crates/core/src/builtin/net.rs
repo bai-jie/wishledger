@@ -207,6 +207,30 @@ impl Resolver for CheckedResolver {
     }
 }
 
+/// 查一个域名的地址，有一个不是公网的就不行。不是网页的连接（邮箱）用。
+pub(crate) fn public_addrs(
+    host: &str,
+    port: u16,
+    time: Duration,
+) -> Result<Vec<std::net::SocketAddr>, String> {
+    let uri: Uri =
+        (format!("https://{host}:{port}").parse()).map_err(|_| "服务器地址写得不对".to_string())?;
+    let resolver = CheckedResolver {
+        inner: DefaultResolver::default(),
+        #[cfg(any(test, debug_assertions))]
+        test_server: None,
+    };
+    let timeout = NextTimeout {
+        after: time.into(),
+        reason: ureq::Timeout::Resolve,
+        ..NextTimeout::default()
+    };
+    let found = resolver.resolve(&uri, &Config::default(), timeout);
+    found
+        .map(|a| a.to_vec())
+        .map_err(|e| net_error::explain(&e))
+}
+
 impl NetActor {
     pub fn new(options: &crate::core::SystemOptions) -> Self {
         Self {

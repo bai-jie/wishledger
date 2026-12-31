@@ -16,6 +16,7 @@ use crate::{
     devices::{DeviceRights, NewDevice},
     explain::ExplainAsk,
     ledger::NewRecord,
+    mail::fake::FakeMail,
     manifest::PermissionItem,
     secrets::SecretValue,
 };
@@ -217,8 +218,10 @@ impl World {
         let (site, f) = (site(), Fake::new());
         let here = Arc::new(AtomicBool::new(true));
         let h = here.clone();
+        let mail = FakeMail::start();
         let e = Env::with(|o| {
             o.net.test_server = Some(site.addr);
+            o.mail.test_server = Some(mail.addr);
             o.can_answer = true;
             o.reachable = Arc::new(move || h.load(Ordering::SeqCst));
         });
@@ -250,6 +253,7 @@ impl World {
         w.writing();
         w.clicking();
         w.watching();
+        w.mailing(&mail);
         w.wishing(&f);
         w.fixing(&f);
         w.explaining(&f);
@@ -564,6 +568,45 @@ impl World {
         }
         // 手动运行时，把现有的都交给它
         e.trigger("vv");
+    }
+
+    /// 来了新邮件：发件人、主题、附件的名字，和照信里写的去找的。
+    fn mailing(&self, mail: &FakeMail) {
+        let e = &self.e;
+        super::mail::add(e);
+        let inbox = json!([{"setting": "inbox"}]);
+        let body = "const mailbox = context.settings.inbox;
+            for (const m of (message as any).payload.mails) {
+              const [subject, other] = (await mail.read({ mailbox, id: m.id })).text.trim().split(' ');
+              await mail.list({ mailbox, subject });
+              try { await mail.list({ mailbox: other }); } catch {}
+            }
+            return '好';";
+        e.install(package(
+            "yy",
+            1,
+            json!({"settings": {"inbox": {"title": "邮箱", "type": "mailbox", "required": true}},
+                "permissions": {"mail.list": inbox, "mail.read": inbox},
+                "triggers": [{"event": "mail.received", "mailbox": inbox[0], "actor": "main"}]}),
+            &actor(body),
+        ));
+        super::mail::choose(e, "yy", "me@example.com/INBOX");
+        e.finish_pending("yy");
+        super::mail::pass(e, 0);
+        let m = |what: &str| mark(&format!("req-mail-{what}"));
+        let raw = format!(
+            "From: {0} <{0}@example.org>\r\nSubject: {1}\r\nContent-Type: multipart/mixed; boundary=xx\r\n\r\n\
+             --xx\r\nContent-Type: text/plain\r\n\r\n{2} me@example.com/{3} {4}\r\n\
+             --xx\r\nContent-Disposition: attachment; filename={5}\r\n\r\nx\r\n--xx--\r\n",
+            mark("run-mail-from"),
+            mark("run-mail-subject"),
+            m("asked"),
+            m("other"),
+            m("text"),
+            m("name"),
+        );
+        mail.deliver(raw, e.clock.load(Ordering::SeqCst));
+        super::mail::pass(e, 300_000);
     }
 
     /// 应用写文件：写的内容，和换掉、加在后面的旧内容。写什么从文件里读，免得留在源码里。
@@ -1125,6 +1168,11 @@ fn nothing_is_left_after_deleting_everything() {
         "cmd-picture",
         "run-g",
         "run-added",
+        "run-mail-from",
+        "run-mail-subject",
+        "req-mail-asked",
+        "req-mail-other",
+        "req-mail-name",
         "run-task",
         "run-task-big",
         "run-conversation",
@@ -1175,7 +1223,7 @@ fn nothing_is_left_after_deleting_everything() {
         assert!(before.contains_key(place), "没有放进 {place}");
     }
     // 读到的内容从来不记
-    for place in ["req-content", "req-gbk", "req-secret"] {
+    for place in ["req-content", "req-gbk", "req-secret", "req-mail-text"] {
         assert!(!before.contains_key(place), "记下了 {place}");
     }
     // 还没开始就拒绝的，填的内容不记
@@ -1276,7 +1324,7 @@ fn nothing_is_left_after_deleting_one_by_one() {
 
     // 逐个应用
     let w = World::new();
-    for app in ["ss", "bb", "aa", "rr", "uu", "vv", "ww", "agent"] {
+    for app in ["ss", "bb", "aa", "rr", "uu", "vv", "ww", "yy", "agent"] {
         w.e.delete(ContentScope::Many {
             app: Some(app.into()),
             before: None,

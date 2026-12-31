@@ -5,11 +5,12 @@
 //! 外壳说的（[`Ask`]）：
 //! - `{"page": {"id": 1, "path": "/main.js"}}` 页面要一个文件
 //! - `{"call": {"id": 2, "path": "/api/status", "body": "{}"}}` 页面的一个请求
-//! - `{"now": {"files": true, "looking": false, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
+//! - `{"now": {"files": true, "looking": false, "visible": true, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
 //!
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
 
 use std::{
+    borrow::Cow,
     io::{BufRead, Write},
     sync::{
         Arc,
@@ -23,7 +24,7 @@ use wishledger_core::{
     OpenError, System, SystemOptions,
     builtin::trash,
     news::News,
-    server::{tell_news, watch_files},
+    server::{answer_devices, start_watching, tell_news},
     web::{Web, page},
 };
 
@@ -43,6 +44,8 @@ struct Now {
     files: bool,
     /// 用户正看着待批准那一页
     looking: bool,
+    /// 界面开着；不开着时不连别的设备
+    visible: bool,
     /// 问得到用户：界面开着，或许可发通知
     reachable: bool,
     /// 系统许可弹出通知
@@ -63,7 +66,7 @@ enum Say<'a> {
         #[serde(skip_serializing_if = "str::is_empty")]
         kind: &'a str,
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        headers: Vec<(&'a str, &'a str)>,
+        headers: Vec<(&'a str, Cow<'a, str>)>,
         body: &'a str,
         /// `body` 是 base64
         #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -101,6 +104,7 @@ fn say(s: &Say) -> std::io::Result<()> {
 static STOP: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
+static VISIBLE: AtomicBool = AtomicBool::new(false);
 static REACHABLE: AtomicBool = AtomicBool::new(false);
 static POPS: AtomicBool = AtomicBool::new(false);
 /// 外壳又说了手机上怎样：可能改了时间或时区，重新算下一次，再说一遍。
@@ -111,6 +115,7 @@ static OVER: AtomicBool = AtomicBool::new(false);
 fn now(n: Now) {
     FILES.store(n.files, Ordering::Relaxed);
     LOOKING.store(n.looking, Ordering::Relaxed);
+    VISIBLE.store(n.visible, Ordering::Relaxed);
     REACHABLE.store(n.reachable, Ordering::Relaxed);
     POPS.store(n.pops, Ordering::Relaxed);
     AGAIN.store(true, Ordering::Relaxed);
@@ -162,6 +167,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
     o.may_pop = Arc::new(|| POPS.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
+    // 界面没有开着时不连别的设备，见 `keep_time`
+    system.links_asleep(true);
+    answer_devices(&system);
     let web = Web::inside(system.clone());
     std::thread::spawn(move || {
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -187,9 +195,9 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
         let _ = notices.ended().into_iter().try_for_each(tell);
     });
     let _ = say(&Say::Ready {});
-    let watcher = watch_files(&system);
+    let watchers = start_watching(&system);
     keep_time(&system);
-    watcher.stop();
+    watchers.stop();
     system.shut_down();
     OVER.store(true, Ordering::Relaxed);
     let _ = news.join();
@@ -205,10 +213,13 @@ fn keep_time(system: &System) {
         if AGAIN.swap(false, Ordering::Relaxed) {
             (told, next) = (None, None);
         }
+        system.links_asleep(!VISIBLE.load(Ordering::Relaxed));
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }
-        let busy = system.is_busy();
+        // 该看的邮箱看完以前也不能睡
+        let (looking, look) = system.mail_turns();
+        let busy = system.is_busy() || looking;
         let record = system.last_record().unwrap_or_default();
         if next.is_none_or(|(at, t, _)| at != record || t.elapsed() > Duration::from_secs(60)) {
             match system.next_timer() {
@@ -216,7 +227,8 @@ fn keep_time(system: &System) {
                 Err(e) => eprintln!("定时出错：{e}"),
             }
         }
-        let state = (busy, next.and_then(|(_, _, n)| n));
+        let timer = next.and_then(|(_, _, n)| n);
+        let state = (busy, timer.into_iter().chain(look).min());
         if told != Some(state) {
             let (busy, next) = state;
             if say(&Say::State { busy, next }).is_err() {

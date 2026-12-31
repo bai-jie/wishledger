@@ -29,6 +29,7 @@ use crate::{
     core::{Core, LoadedApp},
     failure::{self, ASKER, HALTED, NOT_IN_MANIFEST, WITHDRAWN},
     filling::can_fill,
+    handed::Handed,
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
     optional::{self, Closed, Group, NOT_GIVEN, Why},
@@ -112,6 +113,8 @@ pub struct Run {
 #[derive(Clone)]
 pub struct Asker {
     pub by: AskedBy,
+    /// 它交出来的参数；执行计划时没有
+    pub args: Arc<Value>,
     /// 它那次运行开始时的 `Core::stops`
     pub stops: u64,
 }
@@ -404,7 +407,7 @@ impl Core {
     fn process(&self, run: &Run, step: &Step, handler: &Handler) -> RequestResult {
         let collector = run.preview.as_deref();
         if let Some(a) = sending_args(step)
-            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends))
+            && let Err(e) = (self.sending(step.app, &a, &run.asked.sends, step.askers))
                 .map(|s| step.sending.get_or_init(|| s))
         {
             return self.finish(step, Err(e), None);
@@ -494,11 +497,19 @@ impl Core {
                 {
                     run.idle(ms);
                 }
-                if let (Ok(_), Some(read), Some(Resource::Path(at) | Resource::Picked(at))) =
-                    (&r, step.read.get(), preview.resources.first())
+                if let (
+                    Ok(got),
+                    Some(read),
+                    Some(Resource::Path(at) | Resource::Picked(at) | Resource::Mailbox(at)),
+                ) = (&r, step.read.get(), preview.resources.first())
                 {
                     let known = match (step.capability, &read.shrunk) {
                         (capability::RAW_CONTENT, _) => Some((read.sha256.clone(), at.clone())),
+                        (capability::MAIL_ATTACHMENT, _) => {
+                            let name = got["name"].as_str().unwrap_or_default();
+                            let what = format!("邮件附件“{name}”");
+                            Some((read.sha256.clone(), what))
+                        }
                         (_, Some(sum)) => {
                             let page = step.args["page"].as_u64();
                             let page = page.map_or(String::new(), |n| format!(" 第 {n} 页"));
@@ -635,6 +646,7 @@ impl Core {
                 .unwrap_or_default(),
             askers: step.askers.iter().map(|a| a.by.clone()).collect(),
             agreed: step.app.contracts.get(step.capability).cloned(),
+            handed: handed_to(step),
             raw_files: (step.raw_files)
                 .filter(|_| {
                     step.capability == capability::LLM
@@ -1291,6 +1303,17 @@ impl Core {
         }
         self.execute(&step, actor, &now, None)
     }
+}
+
+/// 应别的应用的请求往网站提交：直接请求它的那个应用交出来的。执行计划时没有。
+fn handed_to(step: &Step) -> Option<Handed> {
+    let last = (step.askers.last()).filter(|_| step.capability == capability::SEND)?;
+    let agreed = step.app.contracts.get(&last.by.capability)?;
+    (!last.args.is_null()).then(|| Handed {
+        from: last.by.app_id.clone(),
+        agreed: agreed.clone(),
+        args: last.args.clone(),
+    })
 }
 
 /// 格式对的 `net.send` 的参数。

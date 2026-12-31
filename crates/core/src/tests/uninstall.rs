@@ -62,7 +62,7 @@ fn detail(e: &Env, run: i64) -> RunDetail {
 }
 
 /// 除账本、许愿和记着卸载过的 `removed` 以外，哪些表里还有它的名字。
-fn mentions(e: &Env, app: &str) -> Vec<String> {
+pub fn mentions(e: &Env, app: &str) -> Vec<String> {
     let store = &e.sys().core().store;
     let mut out = vec![];
     let tables = "SELECT name FROM sqlite_master WHERE type = 'table'

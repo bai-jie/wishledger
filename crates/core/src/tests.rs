@@ -66,6 +66,8 @@ mod history;
 mod home;
 /// 外观：换上、试用、恢复。
 mod looks;
+/// 收邮件：邮箱、读信、有新邮件时运行。
+mod mail;
 /// 旧格式的数据升上来。
 pub(crate) mod migrate;
 /// 模型服务、模型配置和 `llm.ask`。
@@ -788,13 +790,15 @@ fn samples_pass_their_examples() {
         "quick-notes",
         "notes-digest",
         "word-digest",
+        "to-discord",
+        "to-feishu",
     ] {
         let r = e.install(sample(s));
         assert!(r.examples.len() >= 2);
         // 把文件内容发给模型；有界面，又能联网或问模型
         let risks = match s {
             "notes-digest" | "word-digest" => 2,
-            "page-watch" | "page-digest" | "chat" => 1,
+            "page-watch" | "page-digest" | "chat" | "to-discord" | "to-feishu" => 1,
             _ => 0,
         };
         assert_eq!(r.review.risks.len(), risks, "{s} {:?}", r.review.risks);
@@ -2365,6 +2369,7 @@ fn prompt_fences_untrusted_data() {
         askers: vec![],
         contract: None,
         agreed: None,
+        handed: None,
         tapped: false,
         live: false,
         once: Default::default(),

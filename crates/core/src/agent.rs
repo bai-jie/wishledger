@@ -254,6 +254,7 @@ pub(crate) fn app(workdir: &str) -> LoadedApp {
                 every: None,
                 if_missed: None,
                 folder: None,
+                mailbox: None,
                 only_if: None,
                 actor: "main".into(),
             }],

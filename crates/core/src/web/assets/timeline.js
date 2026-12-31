@@ -319,7 +319,7 @@ function runDetail(d, renew, body, merged, heading) {
       !e.erased && !e.in_progress && h("p", { class: "erase" }, action("删除这次运行的内容…",
         erase({ run: e.run_id }, "删除这次运行的内容？", merged > 1
           && `这一行是 ${merged} 次没有变化的运行，这里只删最近一次的；其余的在“我的 → 记录”里按应用和时间删。`),
-        { class: "link bad" }, "正在看有哪些内容…"))));
+        { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…"))));
 }
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
@@ -332,7 +332,7 @@ function undone(r, e, ops, level) {
     action("停用它", async () => {
       await run("disable", { app: e.app_id });
       fill(still, "应用停用了，不会再自己运行。");
-    }, {}, "正在停用…"));
+    }, { needs: "disable" }, "正在停用…"));
   return h("div", { class: "result", role: "status" },
     level && h(`h${level}`, {}, undid(r)), takenBack(r.done, ops, `h${(level ?? 2) + 1}`), skipped(r),
     r.removed_dirs.length > 0 && h("p", {}, "顺便删掉了已经空了的文件夹：", r.removed_dirs.map((x, i) => [i > 0 && "、", exact(x)])),
@@ -366,12 +366,15 @@ function operation(o, e, undo, erase, only) {
     changes(r),
     typeof r.diff === "string" && r.diff && part("改动内容", block(r.diff, { diff: true, max: 200 })),
     [["stdout", "标准输出"], ["stderr", "标准错误"]].map(([k, name]) => typeof r[k] === "string" && r[k] && part(name, block(r[k], { max: 200 }))),
-    r.truncated === true && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    r.truncated === true && o.capability !== "mail.read" && h("p", { class: "hint" }, "输出太长，超过上限的部分没有保存。"),
+    o.capability === "mail.list" && r.mails?.length > 0 && h("details", {}, h("summary", {}, `列出的 ${r.mails.length} 封`),
+      ul(r.mails.map((m) => [u(sender(m.from)), "：", u(m.subject || "（没有主题）")]), "plain dots")),
     o.purged?.length > 0 && h("p", { class: "hint" }, "内容已按“我的 → 记录”里选的保留时间清理：", parts(o.purged), "。"),
     o.omitted?.length > 0 && h("p", { class: "hint" }, "太大，没有显示：", parts(o.omitted), "。导出的历史里有。"),
     h("dl", { class: "facts" }, r.exit_code !== undefined && r.exit_code !== null && fact("退出码", String(r.exit_code)),
       r.stopped && fact("被中止", u(r.stopped)),
       ["fs.read", "fs.read_raw", "fs.read_image"].includes(o.capability) && read(r),
+      o.capability.startsWith("mail.") && mailed(r),
       why, o.reason && fact("它说的原因", u(o.reason))),
     h("div", { class: "buttons" },
       o.undoable && e.undoable > 1 && action("只撤销这一项", undo({ request: o.request_id }), { class: "link" }, "正在撤销…"),
@@ -379,7 +382,7 @@ function operation(o, e, undo, erase, only) {
         [o.trials > 0 && "换模型试过的回答也一起删。", e.kind === "action"
           ? "你在界面里填的和点的是哪一项不会删，这次运行的日志、应用说的话和别的请求里可能也还有同样的内容；要一起删就删除整次运行的。"
           : "这次运行的日志、应用说的话和别的请求里可能还有同样的内容；要一起删就删除整次运行的。"]),
-      { class: "link bad" }, "正在看有哪些内容…")));
+      { class: "link bad", needs: "delete_contents" }, "正在看有哪些内容…")));
 }
 /** 点开以后不再套着折起来的，长的由 `block` 自己截。 */
 const part = (name, ...what) => h("div", { class: "part" }, h("p", { class: "label" }, name), what);
@@ -400,13 +403,19 @@ function submitted(o) {
 }
 
 const PARTS = {
-  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容",
+  args: "请求的内容", reply: "回复", "reply.body": "网页正文", "reply.content": "文件内容", "reply.data": "文件内容", "reply.diff": "改动内容", "reply.mails": "列出的邮件",
   "reply.stdout": "标准输出", "reply.stderr": "标准错误", "reply.text": "模型的回答", "args.instructions": "发给模型的要求",
 };
 const parts = (names) => u(names.map((n) => PARTS[n] ?? (n === "args.content" ? "发出去的内容" : n)).join("、"));
 
 /** 读到的文件：内容不记，只有大小和校验和，文本还有编码，图片还有宽高。 */
 const read = (r) => [r.original_width && fact("图片", `${r.original_width}×${r.original_height}，应用看到的是 ${r.width}×${r.height}`), r.not_drawn && fact("没画全", u(r.not_drawn)), r.encoding && fact("编码", encoding(r.encoding)), (r.content ?? r.data) && fact("内容", u(r.content ?? r.data))];
+
+const sender = (p) => (p.name ? `${p.name}（${p.address}）` : p.address || "（没有写是谁）");
+/** 读到的邮件：谁来的、主题、附件的名字；正文和附件的内容不记，只有校验和。 */
+const mailed = (r) => [r.from && fact("发件人", u(sender(r.from))), typeof r.subject === "string" && fact("主题", u(r.subject || "（没有主题）")),
+  typeof r.name === "string" && fact("附件", u(r.name || "（没有名字）")), (r.text ?? r.data) && fact("内容", u(r.text ?? r.data)),
+  r.hidden > 0 && fact("没有给它看的", `${r.hidden} 封，像验证码、重置密码或登录提醒`)];
 
 /** 用的模型、词元数和花费。 */
 function used(o) {

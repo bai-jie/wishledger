@@ -91,11 +91,28 @@ export const unset = (permission) => (permission === "net.send" ? "ask" : "allow
 export const permissionTitle = (key) => ({ secret: "用密钥", state: "保存自己的数据" })[key] ?? capability(key);
 
 /** 请求的参数，常见的换成好懂的名字。 */
-export const argument = {
+const argument = {
   from: "原来的位置", to: "放到", dir: "文件夹", path: "文件", url: "网址", title: "标题", body: "内容",
   first_line: "从第几行开始", lines: "最多几行", content: "完整的新内容", secret: "带上密钥", type: "事件类型", payload: "事件内容", key: "名字", value: "值",
   use: "用途", instructions: "要求", schema: "回答的格式", messages: "对话",
 };
+
+/** 设置里存的“地址/文件夹”写成“me@qq.com 的收件箱”，和核心的 `Place::shown` 一样。 */
+export const mailbox = (value) => value.replace(/^([^/]*)\/([^]*)$/, (_, address, folder) => `${address} 的${folder === "INBOX" ? "收件箱" : `“${folder}”`}`);
+
+/** 读邮件的参数：有几个名字和别处一样，意思不同。 */
+const ofMail = {
+  mailbox: "邮箱", id: "哪一封（编号）", number: "第几个附件", from: "只看发件人里有", subject: "只看主题里有", unread: "只看没读过的",
+  after: "只看比这一封新的", before: "从这一封往前看", since_ms: "从什么时候起", until_ms: "到什么时候为止", limit: "最多几封",
+};
+export const argumentName = (capability, name) => (capability.startsWith("mail.") ? ofMail : argument)[name];
+/** 原样写着看不懂的值换个写法；别的没有。 */
+export function argumentValue(capability, name, v) {
+  if (!capability.startsWith("mail.")) return undefined;
+  if (name === "mailbox" && typeof v === "string") return exact(mailbox(v));
+  if (name.endsWith("_ms") && Math.abs(v) < 8.64e15) return time(v);
+  return typeof v === "boolean" ? (v ? "是" : "否") : undefined;
+}
 
 export const answers = { allow: "允许", deny: "拒绝", unsure: "拿不准", no_answer: "没有答复" };
 
@@ -126,6 +143,7 @@ const wants = {
   "fs.list": "看一个文件夹里有哪些文件", "fs.move": "移动一个文件", "fs.copy": "复制一个文件", "fs.trash": "把一个文件移到回收站", "fs.checksum": "算一个文件的校验和", "sys.info": "看这台机器的状态", "fs.read": "读一个文件", "fs.read_raw": "读一个文件的原样内容", "fs.read_image": "看一张图片",
   "fs.create": "写一个新文件", "fs.append": "在一个文件末尾加内容", "fs.replace": "把一个文件整个换成新的内容",
   "fs.write": "写一个文件", "fs.edit": "改一个文件", "time.now": "看时间", "random.bytes": "取随机数",
+  "mail.list": "看一个邮箱里有哪些邮件", "mail.read": "读一封邮件", "mail.attachment": "取一封邮件的附件",
   "notify": "给你发一条通知", "remind.set": "定一个提醒，到时给你发通知", "remind.cancel": "取消它定的提醒", "event.emit": "发出一个事件", "net.get": "读取一个网页", "llm.ask": "问模型",
   "state.get": "读它自己保存的数据", "state.list": "列出它自己保存的数据", "state.set": "改它自己保存的数据",
 };

@@ -12,7 +12,9 @@ UI_JOBS=2 最多同时跑两份，1 就是一份接一份。
 两边经标准输入输出各写一行 JSON。
 """
 
-import collections, http.server, json, os, pathlib, re, shutil, signal, struct, subprocess, sys, tempfile, threading, time, zlib
+import collections, hashlib, http.server, json, os, pathlib, re, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time, zlib
+
+import fake_mail
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 BIN = ROOT / "target/debug/wishledger"
@@ -21,6 +23,8 @@ IMAGE = os.environ.get("UI_IMAGE") or ("filestore-ui-check:latest" if BROWSER ==
 OUT = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else tempfile.mkdtemp(prefix="wishledger-ui-")).resolve()
 HOME, DATA, BOX = OUT / "home", OUT / "data", OUT / "box"
 DOWNLOADS = HOME / "Downloads"
+# “设备”那一份里的另外两台，各有自己的 home/ 和 data/
+FAR, BAD = OUT / "far", OUT / "bad"
 
 # 假的模型：按需求里的字决定怎么回答
 LLM = r'''
@@ -110,6 +114,25 @@ KEYED = {
     }),
     "main.ts": "export default async function main(_m: Message, context: Context) { return context.settings.key; }\n",
 }
+# 来了新邮件就运行的应用
+MAILS = {
+    "manifest.json": json.dumps({
+        "id": "mails", "version": 1, "name": "来信提醒", "icon": "mail", "color": "indigo",
+        "settings": {"inbox": {"title": "看哪个邮箱", "type": "mailbox", "required": True}},
+        "triggers": [{"event": "mail.received", "mailbox": {"setting": "inbox"}, "actor": "main"}],
+        "permissions": {"mail.list": [{"setting": "inbox"}], "mail.read": [{"setting": "inbox"}], "notify": True},
+    }),
+    "main.ts": """export default async function main(message: Message, context: Context) {
+  if (message.kind !== "event") return "";
+  const { mails, hidden } = message.payload as MailReceivedPayload;
+  for (const m of mails) {
+    const { text } = await mail.read({ mailbox: context.settings.inbox, id: m.id }, { reason: "看看说了什么" });
+    await notify({ title: m.subject, body: `${m.from.name}（${m.from.address}）：${text.trim()}` });
+  }
+  return `来了${mails.map((m) => `“${m.subject}”`).join("、")}，没给看 ${hidden} 封`;
+}
+""",
+}
 # 用模型的应用
 ASKER = {
     "manifest.json": json.dumps({
@@ -161,6 +184,32 @@ WEBHOOK = {
 export async function view(): Promise<View> { return { type: "button", label: "告诉大家", action: { name: "tell" } }; }
 export async function act(_a: UiAction, context: Context) { await tell(context); return "说了"; }
 export default async function main(_m: Message, context: Context) { return tell(context); }
+""",
+}
+# 自己什么也不提交，只应别的应用的请求提交；和请求它的
+SAY = {"contracts/note.say@1.json": json.dumps({
+    "id": "note.say@1", "title": "往网站发一句话", "reply": {},
+    "request": {"type": "object", "properties": {"text": {"type": "string", "title": "内容", "description": "要发的话"}}, "required": ["text"]},
+})}
+SAYER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "sayer", "version": 1, "name": "代发到网站", "triggers": [],
+        "permissions": {"net.send": ["notes.example.com"]}, "provides": {"note.say@1": {"actor": "main"}},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if (m.kind !== "request") return;
+  await net.send({ url: "http://notes.example.com/say", method: "POST", json: { content: (m.args as any).text } });
+}
+""",
+}
+CALLER = SAY | {
+    "manifest.json": json.dumps({
+        "id": "caller", "version": 1, "name": "每天一句", "triggers": [{"event": "manual", "actor": "main"}],
+        "permissions": {"note.say@1": True},
+    }),
+    "main.ts": """export default async function main(m: Message) {
+  if ((m as any).source === "manual/main") await request("note.say@1", { text: "今天也要好好吃饭" });
+}
 """,
 }
 # 在自己的界面里往网站提交的应用：直接提交、从弹出的面板里提交；手动运行也提交一条
@@ -650,12 +699,15 @@ def old(path):
     os.utime(path, (t, t))
 
 
-def command(*args):
-    return [str(BIN), "--home", str(HOME), "--data-dir", str(DATA), *args]
+def command(*args, at=OUT):
+    """`at`：哪一台的，平常是这一台。"""
+    return [str(BIN), "--home", str(at / "home"), "--data-dir", str(at / "data"), *args]
 
 
+# 在容器里运行的
+SCRIPTS = ["e2e.mjs", "link.mjs", "browsers.mjs"]
 # 每份大约要几秒，久的先跑。名字和 e2e.mjs 的 PARTS 一样
-PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 80}
+PARTS = {"过期": 320, "许愿": 150, "界面": 150, "模型": 120, "批准": 90, "基本": 110, "设备": 120}
 # 一份最多用约 700 MB 内存（2026-12-29 量的）。多开一份之前要有 ROOM MB 可用：别人编译一个最多约 5 GB。
 # 跑到一半只剩不到 LOW，就停掉最后开始的，过后从头再跑
 ROOM, LOW = 5700, 2000
@@ -663,27 +715,38 @@ ROOM, LOW = 5700, 2000
 
 class Host:
     server = None
+    far = bad = None
     mcps = []
     models = None
     site = None
+    mail = None
 
-    def cli(self, *args):
-        r = subprocess.run(command(*args), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+    def cli(self, *args, at=OUT):
+        r = subprocess.run(command(*args, at=at), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
         return {"code": r.returncode, "out": r.stdout, "err": r.stderr}
 
     def serve(self):
+        self.server = self.start()
+
+    def start(self, at=OUT):
         # 当作没装 claude：这样没有设置模型时才看得到引导
         path = [d for d in os.environ["PATH"].split(":") if not (pathlib.Path(d) / "claude").exists()]
         if not self.site:
+            self.mail = fake_mail.start()
             self.site = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
             threading.Thread(target=self.site.serve_forever, daemon=True).start()
-        self.server = subprocess.Popen(command("serve"), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
-                                       env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
-        for _ in range(100):
-            if (DATA / "socket").exists() and self.cli("apps")["code"] == 0:
-                return
-            time.sleep(0.1)
-        raise Exception("常驻进程没有启动")
+        server = subprocess.Popen(command("serve", at=at), stdin=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"),
+                                  env={**os.environ, "PATH": ":".join(path), "WISHLEDGER_TEST_MAIL": self.mail,
+                                       "WISHLEDGER_TEST_SITE": f"127.0.0.1:{self.site.server_port}"})
+        try:
+            for _ in range(100):
+                if (at / "data/socket").exists() and self.cli("apps", at=at)["code"] == 0:
+                    return server
+                time.sleep(0.1)
+            raise Exception("常驻进程没有启动")
+        except BaseException:
+            server.kill()
+            raise
 
     def url(self):
         r = self.cli("ui", "--no-open")
@@ -711,20 +774,21 @@ class Host:
         d = HOME / name
         return sorted(str(p.relative_to(d)) for p in d.rglob("*") if p.is_file())
 
-    def install(self, name, files):
-        d = OUT / name
+    def install(self, name, files, at=OUT):
+        d = at / name
         d.mkdir()
         for f, text in files.items():
+            (d / f).parent.mkdir(exist_ok=True)
             (d / f).write_text(text)
-        r = self.cli("install", str(d))
+        r = self.cli("install", str(d), at=at)
         assert r["code"] == 0, r
 
-    def sample(self, *apps):
+    def sample(self, *apps, at=OUT):
         """装上附带的样例并启用。"""
         for app in apps:
-            r = self.cli("install", str(ROOT / "apps" / app))
+            r = self.cli("install", str(ROOT / "apps" / app), at=at)
             assert r["code"] == 0, r
-            self.enable(app)
+            self.enable(app, at=at)
 
     def old_sample(self, app):
         """装上附带的应用以前的一版（tests/old-apps），选好文件夹，启用。"""
@@ -742,10 +806,10 @@ class Host:
         assert r["code"] == 0, r
         self.enable("drink-water")
 
-    def enable(self, app):
+    def enable(self, app, at=OUT):
         """不看就启用：别处已经测过怎么看、怎么确认。"""
         def ask(*args):
-            r = self.cli("--json", *args)
+            r = self.cli("--json", *args, at=at)
             assert r["code"] == 0, r
             return json.loads(r["out"])["data"]
         seen = ask("permissions", app).get("one_step")
@@ -813,6 +877,11 @@ class Host:
     def webhook(self):
         self.install("webhook", WEBHOOK)
 
+    def sayer(self):
+        for name, files in [("sayer", SAYER), ("caller", CALLER)]:
+            self.install(name, files)
+            self.enable(name)
+
     def jotter(self):
         self.install("jotter", JOTTER)
 
@@ -831,6 +900,19 @@ class Host:
 
     def filler(self):
         self.install("filler", FILLER)
+
+    def mails(self):
+        self.install("mails", MAILS)
+
+    def mail_comes(self, *letters):
+        fake_mail.comes(*letters)
+
+    def mail_code(self, code):
+        """邮箱那边换了授权码，以前的作废。"""
+        fake_mail.change_code(code)
+
+    def mail_heard(self):
+        return fake_mail.heard
 
     def site_got(self):
         return Site.got
@@ -906,8 +988,66 @@ class Host:
                 p.kill()
                 p.wait()
 
+    def devices(self):
+        """另外两台，都运行起来。书房电脑是真的，装着待办和“随手发”，还没有配对，由界面测试来配；
+        坏电脑配对好了，但不怀好意：它的页面是 hostile/ 里的，不管问什么都照着答。返回坏电脑的设备公钥。"""
+        self.ask({"command": "name_this_device", "name": "笔记本"})
+        kinds = {"/": ("text/html; charset=utf-8", "index.html"), "/evil.js": ("text/javascript; charset=utf-8", "evil.js")}
+        pack = json.dumps({path: {"kind": kind, "text": (ROOT / "tests/ui/hostile" / f).read_text()} for path, (kind, f) in kinds.items()}).encode()
+        (BAD / "files").mkdir(parents=True)
+        # 格式见 web/pack.rs
+        (BAD / "files/pages").write_bytes(hashlib.sha256(pack).hexdigest().encode() + b"\n" + zlib.compress(pack))
+        code = self.ask({"command": "start_pairing"})["data"]["code"]
+        self.bad = subprocess.Popen([str(BIN), "__try-link", "pretend", code, str(BAD / "files")],
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(OUT / "serve.log", "a"))
+        for _ in range(300):
+            p = self.ask({"command": "pairing"})["data"]
+            if p["is"] == "asking":
+                break
+            time.sleep(0.1)
+        bad = p["guest"]["key"]
+        self.ask({"command": "accept_pairing", "device": bad, "name": "坏电脑", "mine": True, "rights": "none"})
+        (FAR / "home").mkdir(parents=True)
+        self.far_serve()
+        self.far_ask({"command": "name_this_device", "name": "书房电脑"})
+        self.sample("todo", at=FAR)
+        self.install("jotter", JOTTER, at=FAR)
+        self.enable("jotter", at=FAR)
+        return {"bad": bad}
+
+    def far_serve(self):
+        self.far = self.start(FAR)
+
+    def far_terminate(self):
+        self.far.terminate()
+        self.far.wait(20)
+
+    def far_cli(self, *args):
+        return self.cli(*args, at=FAR)
+
+    def far_ask(self, command):
+        return self.ask(command, at=FAR)
+
+    def far_join(self, code):
+        """书房电脑来配对，不等这边同意。"""
+        threading.Thread(target=self.far_ask, args=({"command": "join_device", "code": code, "mine": True},), daemon=True).start()
+
+    def ask(self, command, at=OUT):
+        """直接交给常驻进程：没有命令行的，和命令行要在终端里问的。"""
+        # 路径太长的连不上，所以从目录进去
+        d = os.open(at / "data", os.O_RDONLY)
+        try:
+            with socket.socket(socket.AF_UNIX) as s:
+                s.connect(f"/proc/self/fd/{d}/socket")
+                s.sendall(json.dumps({"home": str(at / "home"), "ask": {"command": command}}).encode() + b"\n")
+                answer = json.loads(s.makefile().readline())
+        finally:
+            os.close(d)
+        assert "ok" in answer, answer
+        return answer["ok"]
+
     def stop(self):
-        for p in [*self.mcps, self.server]:
+        for p in [*self.mcps, self.server, self.far, self.bad]:
             if p and p.poll() is None:
                 p.send_signal(signal.SIGCONT)
                 p.kill()
@@ -986,7 +1126,8 @@ def every(names):
                 if to.exists():
                     bad.append(f"有两份都截了 {f.name}")
                 shutil.copy(f, to)
-    want = set(re.findall(r'\bstep\("([^"]+)"\)', (ROOT / "tests/ui/e2e.mjs").read_text())) - {"全部通过"}
+    scripts = "".join((ROOT / "tests/ui" / f).read_text() for f in SCRIPTS)
+    want = set(re.findall(r'\bstep\("([^"]+)"\)', scripts)) - {"全部通过"}
     del done["全部通过"]
     if set(names) == set(PARTS):
         bad += [f"没跑到：{t}" for t in sorted(want - set(done))]
@@ -1022,7 +1163,7 @@ def main():
     for f in ["旅行.jpg", "setup.dmg", "notes.txt"]:
         old(DOWNLOADS / f)
     (OUT / "llm.py").write_text(LLM)
-    for f in ["e2e.mjs", "browsers.mjs"]:
+    for f in SCRIPTS:
         shutil.copy(ROOT / "tests/ui" / f, BOX)
     host = Host()
     name = f"wishledger-ui-{os.getpid()}"

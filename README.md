@@ -72,7 +72,7 @@ wl trigger page-watch            # 手动触发一次
 wl install apps/todo             # 只有界面的应用：看过权限和界面，一步启用；之后在网页界面里打开
 wl view todo                     # 命令行里只能看界面的内容（JSON）
 
-wl serve                         # 常驻：定时、看新文件只在它运行时生效；通知打印在这里
+wl serve                         # 常驻：定时、看新文件和新邮件只在它运行时生效；通知打印在这里
 ```
 
 在界面的“模型”页填一个模型的接口地址和密钥，就能许愿，应用也能用模型。
@@ -93,6 +93,8 @@ wl install apps/word-digest && wl settings word-digest "folder=~/笔记" && wl n
 ```
 
 Excel 和 PDF 也有附带的“Excel 读取”“PDF 读取”，许愿时直接说要读什么就行。扫描成图片的 PDF 没有字可读，但大半是图片的页（另加了页码、公章也行），可以和照片、截图一样交给模型看（如“把收据照片整理成一张账单表”），要选一个能看图片的模型；苹果手机的 HEIC 要先转成 JPEG。
+
+要把消息发到 Discord 或飞书，先装附带的“发到 Discord”或“发到飞书”，填好频道、群的 webhook 网址；许愿时直接说“……发到 Discord”就行，默认每次发之前都先给你看。
 
 想和模型聊天，用附带的“聊天”（`apps/chat`）；许愿时也可以要“陪我练英语”这样能一句接一句说的应用。
 
@@ -227,6 +229,10 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 卸载安装包不会删你的数据。数据在哪、占多大、还有什么会留下，在“我的 → 数据在哪”里看，或运行 `wishledger place`。要全部删掉：先用上面的命令关掉自动启动，退出桌面版，再卸载，最后删 `~/.local/share/wishledger`。已经先卸载了的，自己删 `~/.config/autostart/wishledger-desktop*.desktop` 和 `~/.config/systemd/user/wishledger*.service`；留着也不会启动什么。应用动过的文件不受影响，但以后不能再撤销。
 
 密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
+
+### 在 VPS 上帮其他设备互相连接
+
+设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙，照 [docs/vps.md](docs/vps.md) 做。
 
 ### 安装（Mac）
 

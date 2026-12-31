@@ -3,6 +3,7 @@
 import { importApp, inspectApp, onPhone, run } from "/api.js";
 import { armed } from "/apps.js";
 import { action, block, button, confirm, download, empty, exact, fill, h, list as ul, message, thenGo, toast, turns, u } from "/dom.js";
+import { guest, onlyThere } from "/guest.js";
 import { tile } from "/icons.js";
 import { replace } from "/moves.js";
 import { hand, store } from "/phone.js";
@@ -54,6 +55,10 @@ const whole = (text) => {
 
 /** 分享一个应用。页面上看到的就是要发出去的那一份。 */
 export async function show(root, { id: app, reload }) {
+  if (guest()) {
+    fill(root, h("a", { class: "back", href: link("app", app) }, "回到应用"), empty(onlyThere("分享"), h("p", {}, "从别的设备打开时，存不了文件。")));
+    return { title: "分享" };
+  }
   const find = async () => (await run("apps")).find((a) => a.app === app);
   const info = await find();
   if (!info) {
@@ -62,7 +67,7 @@ export async function show(root, { id: app, reload }) {
   }
   const version = (a) => JSON.stringify([a?.active, a?.active ? null : a?.pending]);
   const settings = await run("settings", { app });
-  const stays = (s) => ["secret", "folder"].includes(s.spec.type);
+  const stays = (s) => ["secret", "folder", "mailbox"].includes(s.spec.type);
   const value = (s) => (info.active ? s.active_value : s.value) ?? "";
   const chosen = new Set();
   const begin = turns();
@@ -200,7 +205,7 @@ export function dropping(ready) {
   });
 }
 
-const other = () => h("div", { class: "importing" }, h("p", {}, "也可以自己选一个应用文件："), choosing(take));
+const other = () => h("div", { class: "importing", needs: "import_app" }, h("p", {}, "也可以自己选一个应用文件："), choosing(take));
 
 /** 收到的应用文件：装之前看里面有什么。 */
 export async function received(root) {

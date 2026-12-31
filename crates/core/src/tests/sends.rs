@@ -17,10 +17,12 @@ use crate::{
 };
 
 mod addresses;
+mod handed;
 mod limits;
+pub(super) mod others;
 mod terms;
 
-const KEY: &str = "net.send:a.example.com";
+pub(super) const KEY: &str = "net.send:a.example.com";
 
 fn online(s: &Site, f: impl FnOnce(&mut SystemOptions)) -> Env {
     Env::with(|o| {
@@ -70,7 +72,7 @@ fn sent(d: &RunDetail) -> Vec<&Operation> {
 }
 
 /// 触发，对每个待批准的照 `allow` 答复。
-fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
+pub(super) fn run_and_answer(e: &Env, app: &str, allow: bool) -> (RunDetail, Vec<PendingApproval>) {
     std::thread::scope(|s| {
         let t = s.spawn(|| e.trigger(app));
         let mut seen: Vec<PendingApproval> = vec![];
@@ -525,6 +527,87 @@ fn a_refusal_can_be_tried_again() {
     }
 }
 
+/// 服务回了 200，正文里说没有收下：编号不占用。没说的、看不懂的都算收下了。
+#[test]
+fn a_refusal_may_be_said_only_in_the_body() {
+    let s = site();
+    let e = online(&s, |_| {});
+    let body = format!(
+        "{TELL} return tell(() => net.send({{ url: 'http://a.example.com/hook', method: 'POST', text: 'x',
+          once: context.settings.once, accepted_if: {{ code: 0 }} }}));"
+    );
+    let mut p = sender("post", &body);
+    let once = json!({"once": {"title": "编号", "required": true}});
+    p.manifest.settings = serde_json::from_value(once).unwrap();
+    e.install(p);
+    let set = |once: &str| {
+        e.run(Command::SetSettings {
+            app: "post".into(),
+            values: [("once".to_string(), once.to_string())].into(),
+        });
+    };
+    set("一");
+    e.finish_pending("post");
+    choose(&e, "post", KEY, Choice::Allow);
+    let (mut n, mut now) = (0, "一");
+    for (once, status, got, says_) in [
+        (
+            "一",
+            "200 OK",
+            "{\"code\":19024}",
+            "sent 200  {\"code\":19024}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":\"0\"}",
+            "sent 200  {\"code\":\"0\"}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "{\"code\":0.0,\"x\":1}",
+            "sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        (
+            "一",
+            "200 OK",
+            "",
+            "already_sent 200  {\"code\":0.0,\"x\":1}",
+        ),
+        ("二", "200 OK", "{}", "sent 200  {}"),
+        ("二", "200 OK", "", "already_sent 200  {}"),
+        ("三", "200 OK", "好", "sent 200  好"),
+        ("三", "200 OK", "", "already_sent 200  好"),
+        (
+            "四",
+            "201 Created",
+            "[{\"code\":1}]",
+            "sent 201  [{\"code\":1}]",
+        ),
+        ("四", "200 OK", "", "already_sent 201  [{\"code\":1}]"),
+        // 出错的不看正文：不知道做了没有
+        (
+            "五",
+            "500 Internal Server Error",
+            "{\"code\":1}",
+            "sent 500  {\"code\":1}",
+        ),
+        ("五", "200 OK", "", "denied: 没有得到允许"),
+    ] {
+        if once != now {
+            set(once);
+            e.finish_pending("post");
+            now = once;
+        }
+        page(&s, "/hook", &answer(status, got));
+        let (d, _) = run_and_answer(&e, "post", false);
+        assert!(says(&d).starts_with(says_), "{once} {got}：{}", says(&d));
+        n += usize::from(says_.starts_with("sent"));
+        assert_eq!(hits(&s), n, "{once} {got}");
+    }
+}
+
 /// 没等到答复，之后批准并重新运行：前面发过的不再发。
 #[test]
 fn a_rerun_does_not_send_twice() {
@@ -644,7 +727,7 @@ fn many(id: &str, n: u32) -> Package {
 const ONCE: (bool, Option<Always>) = (false, None);
 const RUN: (bool, Option<Always>) = (true, None);
 
-fn always(most: Option<u32>) -> (bool, Option<Always>) {
+pub(super) fn always(most: Option<u32>) -> (bool, Option<Always>) {
     (false, Some(every(most)))
 }
 
@@ -1190,17 +1273,18 @@ fn both_ends_are_checked_when_another_app_asks() {
         (asked.len(), asked[0].askers.clone()),
         (1, vec!["ask".to_string()])
     );
-    // 那一头不允许
-    choose(&e, "post", KEY, Choice::Allow);
+    // 提交的那一头以后都允许，请求的那一头不允许
+    let (d, asked) = run_and_agree(&e, "ask", &[always(None)]);
+    assert!(says(&d).starts_with("sent") && asked.len() == 1);
     choose(&e, "ask", "post.send@1", Choice::Deny);
     e.trigger("ask");
-    assert_eq!(hits(&s), 1);
+    assert_eq!(hits(&s), 2);
     choose(&e, "ask", "post.send@1", Choice::Allow);
     e.trigger("ask");
-    assert_eq!(hits(&s), 2, "两头都允许");
+    assert_eq!(hits(&s), 3, "两头都允许");
     choose(&e, "post", KEY, Choice::Deny);
     assert!(says(&e.trigger("ask")).contains("没有得到允许"));
-    assert_eq!(hits(&s), 2);
+    assert_eq!(hits(&s), 3);
 }
 
 #[test]

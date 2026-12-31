@@ -4,6 +4,7 @@
 import { onPhone, run } from "/api.js";
 import { button, feel, h, fill, toast, turns, u } from "/dom.js";
 import { ease } from "/effects.js";
+import { may } from "/guest.js";
 import { icon, tile, hue } from "/icons.js";
 import { arrange as setPinned, isPinned, look, pin, sorted, watch } from "/look.js";
 import { carry as restyle, choice } from "/looks.js";
@@ -205,6 +206,10 @@ export async function show(root, { shared }) {
       else out.push({ ask: true, app: p.app, look: a, name: a?.name ?? p.app, count: 1, text: p.contract ? p.contract.ours ? p.contract.title : `它自己说是：${short(p.contract.title ?? "")}` : short(p.summary), href: "#/approvals", go: "去看看" });
     }
     for (const p of problems) {
+      if (!p.app) {
+        out.push({ bad: true, name: "帮忙连接", text: short(p.text), href: "#/devices/help", go: "看看" });
+        continue;
+      }
       const a = named.get(p.app);
       if (p.kind === "unanswered") {
         out.push({ look: a, name: a?.name ?? p.app, title: "，没等到你答复", text: "那时没有做。看一眼，可以批准并重新运行", href: "#/approvals", go: "看看" });
@@ -240,7 +245,7 @@ export async function show(root, { shared }) {
   /** 附带的有新版：只有一行，不算要你处理的。 */
   function newer() {
     const all = data.apps.filter((a) => a.bundled_update?.remind);
-    if (all.length === 0) return null;
+    if (all.length === 0 || !may("mute_bundled")) return null;
     const [one] = all;
     const quiet = async () => {
       try {

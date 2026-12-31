@@ -18,6 +18,7 @@ pub(crate) mod backup;
 mod check;
 mod v25;
 mod v26;
+mod v27;
 
 use std::path::Path;
 
@@ -28,7 +29,7 @@ use crate::ledger::{self, DbResult, FORMAT_VERSION, refused};
 type Step = fn(&Transaction) -> DbResult<()>;
 
 /// 升到哪一版 → 怎么升。
-const STEPS: &[(u32, Step)] = &[(25, v25::up), (26, v26::up)];
+const STEPS: &[(u32, Step)] = &[(25, v25::up), (26, v26::up), (27, v27::up)];
 
 /// 能升的最旧的格式。
 pub(crate) const OLDEST: u32 = STEPS[0].0 - 1;
@@ -140,7 +141,7 @@ pub(crate) mod tests {
 
     type Change = &'static str;
 
-    /// 当作某一步还做了这些 SQL，再走完整个升级。
+    /// 当作最后一步还做了这些 SQL，再走完整个升级。
     fn with(path: &Path, sql: Change) -> DbResult<()> {
         let mut conn = Connection::open(path)?;
         let tx = conn.transaction()?;
@@ -148,6 +149,9 @@ pub(crate) mod tests {
         let before = check::Before::of(&tx, from)?;
         for (kind, name) in own_schema(&tx)? {
             tx.execute_batch(&format!("DROP {kind} \"{name}\""))?;
+        }
+        for (_, step) in STEPS {
+            step(&tx)?;
         }
         tx.execute_batch(sql)?;
         tx.execute("UPDATE records SET format_version = ?1", [FORMAT_VERSION])?;

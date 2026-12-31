@@ -27,7 +27,7 @@ function backup(b, again) {
   return h("li", {}, h("div", { class: "place-size" }, h("span", {}, "升级前的备份"), h("span", {}, size(b.bytes))),
     h("p", { class: "hint" }, "更新前的整份数据，到期清理的内容也还在里面。",
       b.until ? [time(b.until), " 自动删"] : "几天后自动删", "，你删除内容时一起删。"),
-    h("div", { class: "buttons" }, action("现在就删", drop)));
+    h("div", { class: "buttons" }, action("现在就删", drop, { needs: "delete_upgrade_backup" })));
 }
 
 function sizes(p, again) {

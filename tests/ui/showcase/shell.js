@@ -1,6 +1,6 @@
 // 展示页的外框：左边列出状态，右边是真正的界面。网址 #状态编号 直接指到一个状态。
 
-import { load } from "/showcase/data.js";
+import { address, load } from "/showcase/data.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props, ...children) => {
@@ -28,7 +28,7 @@ window.addEventListener("hashchange", show);
 
 function show() {
   const s = all.find((x) => x.id === decodeURIComponent(location.hash.slice(1))) ?? all[0];
-  const url = `/?state=${encodeURIComponent(s.id)}${s.page}`;
+  const url = address(s);
   document.title = `${s.title} · wishledger 展示页`;
   $("title").textContent = `${s.group} / ${s.title}`;
   $("alone").href = url;
