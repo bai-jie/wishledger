@@ -6,7 +6,7 @@
 //! - own.rs：这一台的私钥、名字；数据目录复制到了另一台机器上怎么办。
 //! - pairing.rs：配对。hello.rs：两台连上后互相说一遍自己。
 //! - helping.rs：这一台有公网地址时，帮别的设备找到对方、中转。
-//! - words.rs：自己的几台之间签了名的话；introduce.rs：介绍一台新的。
+//! - words.rs：自己的几台之间签了名的话；introduce.rs：介绍一台新的；removal.rs：移除了一台。
 //! - waiting.rs：自己的几台一起知道有什么等着批准。
 
 mod hello;
@@ -14,6 +14,7 @@ mod helping;
 mod introduce;
 mod own;
 mod pairing;
+mod removal;
 #[cfg(test)]
 pub(crate) mod tests;
 mod waiting;
@@ -51,13 +52,15 @@ use hello::Front;
 use helping::Helping;
 pub(crate) use helping::{HELPING, Offer};
 pub use helping::{HelpingAt, HelpingNow};
-pub use introduce::{Introduced, IntroducedBy};
+pub use introduce::{Introduced, IntroducedBy, RemovedBefore};
 pub(crate) use introduce::{added, note_gone, removed};
 pub(crate) use own::NAME;
 use own::NoKeys;
 pub use own::machine;
 use pairing::Pairing;
 pub use pairing::{Guest, PairingNow};
+pub use removal::ToldRemoved;
+pub(crate) use removal::tell_removed;
 use waiting::Everywhere;
 pub use waiting::{Elsewhere, WaitingThere};
 use words::Words;
@@ -96,6 +99,12 @@ pub struct DevicesInfo {
     /// 别的自己的设备介绍来、等用户同意的
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub introduced: Vec<Introduced>,
+    /// 最近别的自己的设备说移除了、这一台也跟着移除了的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<ToldRemoved>,
+    /// 哪几台还不知道这一台移除过什么：不在线，连上了再说
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untold: Vec<String>,
 }
 
 /// 这一台的私钥怎样了。有事时不连别的设备，等用户决定。
@@ -565,6 +574,7 @@ impl Core {
         let own = self.own_card()?;
         let on = self.links_switched_on()?;
         let introduced = self.introduced(&all, &own.name)?;
+        let (removed, untold) = (self.told_removed(&all)?, self.untold(&all)?);
         let mut through = self.introducers()?;
         let (running, trouble, identity) = {
             let s = self.linking.state();
@@ -594,6 +604,8 @@ impl Core {
             trouble,
             devices: devices.collect(),
             introduced,
+            removed,
+            untold,
         })
     }
 

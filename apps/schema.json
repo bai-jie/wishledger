@@ -52606,12 +52606,27 @@
                       "type": "boolean"
                     },
                     "removed": {
-                      "description": "用户什么时候移除过它",
+                      "description": "介绍来的一台，以前移除过。",
                       "type": [
-                        "integer",
+                        "object",
                         "null"
                       ],
-                      "format": "int64"
+                      "properties": {
+                        "time": {
+                          "type": "integer",
+                          "format": "int64"
+                        },
+                        "by": {
+                          "description": "哪台自己的设备说移除的，那时叫它什么；没有的是用户在这一台上移除的",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "time"
+                      ]
                     }
                   },
                   "required": [
@@ -52623,6 +52638,54 @@
                     "time",
                     "same_name"
                   ]
+                }
+              },
+              "removed": {
+                "description": "最近别的自己的设备说移除了、这一台也跟着移除了的",
+                "type": "array",
+                "items": {
+                  "description": "别的自己的设备说移除了、这一台也跟着移除了的。",
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "name": {
+                      "description": "那时在这一台上叫它什么",
+                      "type": "string"
+                    },
+                    "by": {
+                      "description": "谁说的，那时叫它什么",
+                      "type": "string"
+                    },
+                    "by_key": {
+                      "description": "说的那台现在还认得，就是它的设备公钥",
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9a-fA-F]{64}$"
+                    },
+                    "time": {
+                      "description": "这一台什么时候听到的",
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name",
+                    "by",
+                    "time"
+                  ]
+                }
+              },
+              "untold": {
+                "description": "哪几台还不知道这一台移除过什么：不在线，连上了再说",
+                "type": "array",
+                "items": {
+                  "type": "string"
                 }
               }
             },

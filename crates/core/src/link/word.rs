@@ -46,6 +46,8 @@ pub enum Act {
         kind: DeviceKind,
         at: Address,
     },
+    /// 用户在我这里移除了它
+    Remove {},
 }
 
 /// 送过去的样子。

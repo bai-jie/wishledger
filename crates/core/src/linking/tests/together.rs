@@ -117,7 +117,7 @@ fn two_own_devices_meet_without_a_code() {
         ("笔记本", "手机", laptop.key(), phone.key())
     );
     assert_eq!(at_phone.by, ["书房"]);
-    assert_eq!((at_phone.same_name, at_phone.removed), (false, None));
+    assert!(!at_phone.same_name && at_phone.removed.is_none());
     // 两台上写着同样的数字
     assert!(at_phone.number.is_some());
     assert_eq!(at_phone.number, at_laptop.number);
@@ -409,4 +409,246 @@ fn a_device_that_was_off_hears_later() {
         introduced(&phone).into_iter().next()
     });
     assert_eq!(x.key, laptop.key());
+}
+
+fn remove_word(from: &One, to: &One, about: DeviceKey, number: i64) -> Word {
+    Word {
+        act: Act::Remove {},
+        ..says(from, to, about, number, "")
+    }
+}
+
+fn remove(one: &One, device: DeviceKey) {
+    one.run(Command::RemoveDevice { device });
+}
+
+/// 三台互相都认得。
+fn friends(net: &Net) -> [One; 3] {
+    let [desk, phone, laptop] = three(net);
+    let all = [&desk, &phone, &laptop];
+    let (a, b) = (meets(&all, &phone), meets(&all, &laptop));
+    agree(&phone, &a);
+    agree(&laptop, &b);
+    [desk, phone, laptop]
+}
+
+fn removed_events(one: &One) -> Vec<serde_json::Value> {
+    let all = one.core().store.records("type = 'event'", []).unwrap();
+    let mut all: Vec<_> = all.into_iter().map(|r| r.body).collect();
+    all.retain(|b| b["type"] == "device.removed");
+    all
+}
+
+/// 在书房移除笔记本：手机马上断开它、收回权限，写着是谁说的；重新配对一次又好了。
+#[test]
+fn removing_on_one_removes_everywhere() {
+    let net = Net::new();
+    let [desk, phone, laptop] = friends(&net);
+    let all = [&desk, &phone, &laptop];
+    let (d, l) = (desk.key(), laptop.key());
+    phone.run(Command::SetDeviceRights {
+        device: l,
+        rights: DeviceRights::Approve,
+    });
+    until("笔记本操作手机", || {
+        is(laptop.asks(phone.key()) == Ok(200))
+    });
+    // 笔记本介绍来、还没有同意的
+    let w = says(&laptop, &phone, new_key(), 50, "平板");
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
+    remove(&desk, l);
+    let told = until("告诉手机", || {
+        tick(&[&desk, &phone]);
+        phone.info().removed.into_iter().next()
+    });
+    assert_eq!(
+        (told.key, &*told.name, &*told.by, told.by_key),
+        (l, "笔记本", "书房", Some(d))
+    );
+    assert_eq!(names(&phone), ["书房"]);
+    assert!(introduced(&phone).is_empty());
+    assert_ne!(laptop.asks(phone.key()), Ok(200));
+    let events = removed_events(&phone);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["payload"]["by"], d.to_string());
+    // 书房说到了就不再说；手机不往下说
+    until("说到了", || {
+        tick(&all);
+        is(desk.info().untold.is_empty())
+    });
+    assert!(phone.info().untold.is_empty());
+    // 被移除的以后说什么都不听
+    let me = laptop
+        .core()
+        .linking
+        .state()
+        .on
+        .as_ref()
+        .unwrap()
+        .me
+        .clone();
+    let body = word::sign(&me, &remove_word(&laptop, &phone, d, 60));
+    assert_eq!(phone.core().hear_word(&l, &body).status, 403);
+    assert_eq!(names(&phone), ["书房"]);
+    // 又介绍它：写着是书房说移除过
+    let again = says(&desk, &phone, l, 90, "笔记本");
+    assert_eq!(send(&desk, &phone, &desk, &again).status, 200);
+    let x = introduced(&phone).remove(0);
+    assert_eq!(x.removed.unwrap().by.as_deref(), Some("书房"));
+    // 用户重新配对：以前那句“移除”重放也没有用
+    remove(&laptop, phone.key());
+    pair_up(&phone, &laptop, DeviceRights::None);
+    assert!(phone.info().removed.is_empty());
+    let old = remove_word(&desk, &phone, l, 10);
+    assert_eq!(send(&desk, &phone, &desk, &old).status, 200);
+    assert_eq!(names(&phone), ["书房", "笔记本"]);
+}
+
+#[test]
+fn a_forged_removal_does_nothing() {
+    let net = Net::new();
+    let [desk, phone, laptop] = friends(&net);
+    let (d, l) = (desk.key(), laptop.key());
+    // 笔记本冒充书房
+    let w = remove_word(&desk, &phone, d, 50);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 400);
+    let w = remove_word(&desk, &phone, l, 50);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 400);
+    assert_eq!(send(&laptop, &phone, &desk, &w).status, 400);
+    // 叫手机移除手机自己，不算
+    let w = remove_word(&laptop, &phone, phone.key(), 50);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 200);
+    assert_eq!(names(&phone), ["书房", "笔记本"]);
+    // 别人的设备说的不听
+    phone
+        .core()
+        .store
+        .tx(|tx| tx.execute("UPDATE devices SET mine = 0 WHERE name = '笔记本'", []))
+        .unwrap();
+    let w = remove_word(&laptop, &phone, d, 51);
+    assert_eq!(send(&laptop, &phone, &laptop, &w).status, 403);
+    assert_eq!(names(&phone), ["书房", "笔记本"]);
+    assert!(removed_events(&phone).is_empty());
+}
+
+/// 两台互相说移除对方：都收紧，第三台听先到的那一句，之后不听被移除的那台。
+#[test]
+fn two_that_remove_each_other_are_both_cut() {
+    let net = Net::new();
+    let [desk, phone, laptop] = friends(&net);
+    let (d, l) = (desk.key(), laptop.key());
+    // 都先断着，各自移除，再一起连上
+    remove(&desk, l);
+    remove(&laptop, d);
+    until("手机听到一句", || {
+        tick(&[&desk, &phone, &laptop]);
+        is(!phone.info().removed.is_empty())
+    });
+    for _ in 0..20 {
+        tick(&[&desk, &phone, &laptop]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let left = names(&phone);
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(phone.info().removed.len(), 1);
+    assert_eq!((names(&desk).len(), names(&laptop).len()), (1, 1));
+    // 没有哪台多得了权限
+    for one in [&desk, &laptop] {
+        assert!(
+            one.info()
+                .devices
+                .iter()
+                .all(|x| x.device.key == phone.key())
+        );
+    }
+}
+
+/// 不在线的连上以后才知道；重新启动过也记得要说。别人的设备移除了谁也不告诉。
+#[test]
+fn a_device_that_was_off_hears_of_a_removal_later() {
+    let net = Net::new();
+    let [mut desk, mut phone, laptop] = friends(&net);
+    let l = laptop.key();
+    phone.stop();
+    remove(&desk, l);
+    assert_eq!(desk.info().untold, ["手机"]);
+    desk.stop();
+    desk.start();
+    phone.start();
+    until("打开", || is(phone.open() && desk.open()));
+    assert_eq!(names(&phone), ["书房", "笔记本"]);
+    until("补告诉", || {
+        phone.core().linking.state().greeted.clear();
+        tick(&[&desk, &phone]);
+        is(names(&phone) == ["书房"] && desk.info().untold.is_empty())
+    });
+    let friend = net.one("朋友");
+    let answer = friend.join(&desk.code());
+    let g = desk.guest();
+    desk.run(Command::AcceptPairing {
+        device: g.key,
+        name: "朋友".into(),
+        mine: false,
+        rights: DeviceRights::None,
+    });
+    answer.recv_timeout(SOON).unwrap().unwrap();
+    remove(&desk, friend.key());
+    assert!(desk.info().untold.is_empty());
+}
+
+/// 说移除了一堆不认得的：记的有数，不碰认得的，也不让用户自己的记录挤掉。
+#[test]
+fn strange_removals_are_capped() {
+    let net = Net::new();
+    let (desk, phone) = (net.one("书房"), net.one("手机"));
+    pair_up(&desk, &phone, DeviceRights::None);
+    until("说得上话", || is(desk.asks(phone.key()).is_ok()));
+    let me = desk.core().linking.state().on.as_ref().unwrap().me.clone();
+    for n in 0..150_u8 {
+        let w = remove_word(&desk, &phone, DeviceKey([n; 32]), 100 + i64::from(n));
+        let a = phone.core().hear_word(&desk.key(), &word::sign(&me, &w));
+        assert_eq!(a.status, 200);
+    }
+    let sql = "SELECT COUNT(*) FROM devices_gone";
+    let kept = phone
+        .core()
+        .store
+        .tx(|tx| tx.query_row(sql, [], |r| r.get::<_, i64>(0)));
+    assert_eq!(kept.unwrap(), 100);
+    assert_eq!(names(&phone), ["书房"]);
+    assert!(phone.info().removed.is_empty() && removed_events(&phone).is_empty());
+}
+
+/// 介绍还等着那边处理、说不进去的时候，移除照样马上告诉。
+#[test]
+fn a_waiting_introduction_does_not_hold_back_a_removal() {
+    let net = Net::new();
+    let phone = net.with("手机", "手机", |o| o.limits.introductions = 2);
+    let (desk, laptop, pad) = (net.one("书房"), net.one("笔记本"), net.one("平板"));
+    for one in [&phone, &laptop, &pad] {
+        pair_up(&desk, one, DeviceRights::None);
+    }
+    let all = [&desk, &phone, &laptop, &pad];
+    let words = |desk: &One| {
+        let sql = "SELECT COUNT(*) FROM device_words WHERE device = ?1 AND number IS NOT NULL";
+        let to = phone.key().to_string();
+        let n = desk
+            .core()
+            .store
+            .tx(|tx| tx.query_row(sql, [to], |r| r.get::<_, i64>(0)));
+        n.unwrap()
+    };
+    until("一台说到了，另一台等着", || {
+        tick(&all);
+        is(introduced(&phone).len() == 1 && words(&desk) == 1)
+    });
+    let shown = introduced(&phone).remove(0).key;
+    remove(&desk, shown);
+    let start = Instant::now();
+    until("收起来了，换成等着的那台", || {
+        tick(&[&desk, &phone]);
+        is(introduced(&phone).first().is_some_and(|x| x.key != shown))
+    });
+    assert!(start.elapsed() < Duration::from_secs(20));
+    assert!(desk.info().untold.is_empty());
 }

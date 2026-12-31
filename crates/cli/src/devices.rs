@@ -40,7 +40,7 @@ pub enum DevicesAction {
     },
     /// 给一台设备改个名字
     Rename { device: String, name: String },
-    /// 移除一台设备，马上断开。再要用得重新配对
+    /// 移除一台设备，马上断开，也告诉你的其他设备。再要用得重新配对
     Remove { device: String },
     /// 给这一台起个名字，别的设备配对时看到它
     Name { name: String },

@@ -55,8 +55,15 @@ pub struct Introduced {
     pub number: Option<String>,
     /// 已经有一台叫这个名字，或就叫这一台的名字
     pub same_name: bool,
-    /// 用户什么时候移除过它
-    pub removed: Option<i64>,
+    pub removed: Option<RemovedBefore>,
+}
+
+/// 介绍来的一台，以前移除过。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RemovedBefore {
+    pub time: i64,
+    /// 哪台自己的设备说移除的，那时叫它什么；没有的是用户在这一台上移除的
+    pub by: Option<String>,
 }
 
 /// 一台认得的设备是由介绍来的，没有当面配对过。
@@ -144,7 +151,7 @@ pub(super) fn hear(
 }
 
 /// 记着移除过、不要的几台。
-fn gone(tx: &Transaction) -> DbResult<usize> {
+pub(super) fn gone(tx: &Transaction) -> DbResult<usize> {
     tx.prepare_cached("SELECT COUNT(*) FROM devices_gone")?
         .query_row([], |r| r.get::<_, i64>(0))
         .map(|n| n as usize)
@@ -277,13 +284,21 @@ impl Core {
 
     /// 等用户同意的几台，先听到的在前。
     pub(super) fn introduced(&self, known: &[Device], own: &str) -> DbResult<Vec<Introduced>> {
-        type One = (DeviceKey, String, DeviceKind, i64, Option<i64>, Vec<String>);
+        type One = (
+            DeviceKey,
+            String,
+            DeviceKind,
+            i64,
+            Option<RemovedBefore>,
+            Vec<String>,
+        );
         let all: Vec<One> = self.store.tx(|tx| {
             let mut all: Vec<One> = vec![];
             let mut stmt = tx.prepare_cached(
                 "SELECT i.device, i.by, i.name, i.kind, i.time, COALESCE(
                    (SELECT time FROM devices_gone g WHERE g.device = i.device),
-                   (SELECT removed FROM devices d WHERE d.key = i.device))
+                   (SELECT removed FROM devices d WHERE d.key = i.device)),
+                   (SELECT by_name FROM devices_gone g WHERE g.device = i.device AND how = 'told')
                  FROM device_introductions i ORDER BY i.time, i.device, i.by",
             )?;
             let mut rows = stmt.query([])?;
@@ -302,7 +317,13 @@ impl Core {
                         r.get(2)?,
                         json_column(&r.get::<_, String>(3)?)?,
                         r.get(4)?,
-                        r.get(5)?,
+                        match r.get::<_, Option<i64>>(5)? {
+                            Some(time) => Some(RemovedBefore {
+                                time,
+                                by: r.get(6)?,
+                            }),
+                            None => None,
+                        },
                         by.into_iter().collect(),
                     )),
                 }

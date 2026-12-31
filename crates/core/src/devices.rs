@@ -497,6 +497,17 @@ fn forget_removed(tx: &Transaction) -> DbResult<()> {
     .map(|_| ())
 }
 
+/// 不再认得一台，收回给它的。断开它要等提交以后，见 [`Core::after_drop`]。
+pub(crate) fn drop_in(tx: &Transaction, now: i64, key: &str) -> DbResult<()> {
+    tx.execute(
+        "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
+        params![key, now, code(DeviceRights::None)],
+    )?;
+    ports::list::forget_device(tx, key)?;
+    forget_removed(tx)?;
+    linking::removed(tx, key)
+}
+
 /// 删除历史之后：不在了的用户命令，也不用再记是哪台做的。
 pub(crate) fn forget(tx: &Transaction) -> DbResult<()> {
     tx.execute(
@@ -740,25 +751,27 @@ impl Core {
         device: &DeviceKey,
         chosen: bool,
     ) -> CommandResult<Vec<Device>> {
-        let left = self.change_device(device, |tx, key, _| {
-            tx.execute(
-                "UPDATE devices SET removed = ?2, rights = ?3, said = '' WHERE key = ?1",
-                params![key, self.now(), code(DeviceRights::None)],
-            )?;
-            ports::list::forget_device(tx, key)?;
-            forget_removed(tx)?;
-            linking::removed(tx, key)?;
+        let left = self.change_device(device, |tx, key, all| {
+            drop_in(tx, self.now(), key)?;
             if chosen {
                 let most = self.limits().devices_gone;
                 linking::note_gone(tx, most, self.now(), key, "removed")?;
+                linking::tell_removed(tx, key, all)?;
             }
             Ok(Ok(()))
         })?;
+        self.after_drop(device)?;
+        Ok(left)
+    }
+
+    /// 账本里已经移除了：断开它，忘掉怎么连它。
+    pub(crate) fn after_drop(&self, device: &DeviceKey) -> CommandResult<()> {
         self.streams.cut(device);
+        self.words_changed();
         self.recheck_ports();
         self.forget_ports(device);
         self.forget_link(device)?;
-        Ok(left)
+        Ok(())
     }
 
     /// 引起一次运行的用户命令是在哪台别的设备上做的。`parent`：那条命令，或它发出的事件。

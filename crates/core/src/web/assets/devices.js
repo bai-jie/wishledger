@@ -96,7 +96,8 @@ async function overview(root) {
       h("p", { class: "lead" }, "在一台设备上看、操作另一台上的 wishledger。内容只在你的设备之间传，都加密。"),
       reach, identity(d.identity, page.look),
       d.on && d.trouble && h("div", { class: "attention", role: "status" }, h("strong", {}, "现在连不上别的设备"), h("p", {}, u(d.trouble))),
-      introduced(d.introduced ?? []),
+      introduced(d.introduced ?? []), told(d.removed ?? []),
+      d.untold?.length > 0 && h("p", { class: "warning" }, "你移除过设备，", joined(d.untold), "还不知道。连上就告诉；急的话，到那台上也移除一次。"),
       h("section", {}, h("h2", {}, "其他设备"),
         d.devices.length > 0
           ? h("ul", { class: "rows" }, d.devices.map((x) => h("li", {}, h("a", { class: "row", href: `#/devices/${x.key}` },
@@ -127,6 +128,16 @@ function introduced(all) {
       h("span", { class: "button primary", "aria-hidden": "true" }, "看看"))))));
 }
 
+/** 别的自己的设备说移除了，这一台也跟着移除了的。 */
+function told(all) {
+  return all.length > 0 && h("section", {}, h("h2", {}, "在别的设备上移除的"),
+    h("p", {}, "这一台也不再认得它们。还要用就重新配对。不是你做的话，说的那台可能在别人手里：先移除它。"),
+    h("ul", { class: "rows" }, all.map((x) => {
+      const row = [h("span", { class: "row-main" }, h("strong", {}, "“", u(x.name), "”"), h("p", {}, "“", u(x.by), "”说的，", time(x.time)))];
+      return h("li", {}, x.by_key ? h("a", { class: "row", href: `#/devices/${x.by_key}` }, row, h("span", { class: "button", "aria-hidden": "true" }, "看说的那台")) : h("div", { class: "row" }, row));
+    })));
+}
+
 /** 介绍来的一台，要不要认得。 */
 async function meeting(root, key) {
   const page = watching(root, (d) => {
@@ -154,7 +165,7 @@ async function meeting(root, key) {
         h("p", {}, joined(x.by), "介绍了一台", kinds[x.kind], "，说它也是你的设备。", time(x.time), "。"),
         h("p", {}, "它说自己叫“", u(x.said), "”。这个名字是它自己起的，谁都能这样起。"),
         x.same_name && h("p", { class: "warning" }, "已经有一台叫这个名字。要是没有重新装过，这一台可能是冒充的。"),
-        x.removed && h("p", { class: "warning" }, "你移除过它：", time(x.removed), "。"),
+        x.removed && h("p", { class: "warning" }, x.removed.by ? ["“", u(x.removed.by), "”说移除过它："] : "你移除过它：", time(x.removed.time), "。"),
         x.number ? [h("p", {}, "拿起那台设备，打开它的“我的设备”：那里也有“", u(d.name), "”，写着同样的数字。没有、不一样，就不要同意。"), number(x.number)]
           : h("p", { class: "warning" }, "互联没有开着，核对不了。先在“我的设备”里打开。"),
         k.box));
@@ -255,7 +266,7 @@ async function one(root, key) {
       rights(x, page.look),
       renaming(x, page.look),
       h("section", { needs: "remove_device" }, h("h2", {}, "移除"),
-        h("p", {}, "马上断开，不再认得它，要用得重新配对。它在这一台上做过的事还留着记录。它那边也要移除一次：那里还记着这一台。"),
+        h("p", {}, "马上断开，不再认得它，要用得重新配对。它在这一台上做过的事还留着记录。", x.mine && "你的其他设备也会跟着移除它，不在线的连上以后再说。", "它那边也要移除一次：那里还记着这一台。"),
         h("div", { class: "buttons" }, action("移除", () => removing(x), { class: "danger" }))));
   });
   await page.look();
@@ -264,7 +275,7 @@ async function one(root, key) {
 
 async function removing(x) {
   const yes = await confirm({ title: ["移除“", u(x.name), "”？"], ok: "移除", danger: true,
-    body: [h("p", {}, "它正开着的页面会马上断开，以后连不上这一台。"), h("p", {}, "它已经看到、存下的内容收不回来。设备丢了的话，请同时到别的设备上也移除它。")] });
+    body: [h("p", {}, "它正开着的页面会马上断开，以后连不上这一台。"), h("p", {}, "它已经看到、存下的内容收不回来。", x.mine ? "你的其他设备连着的马上也移除它，不在线的连上以后才知道。" : "只在这一台上移除。")] });
   if (!yes) return;
   await run("remove_device", { device: x.key });
   toast("移除了");

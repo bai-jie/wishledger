@@ -460,8 +460,12 @@ pub fn introduced(x: &Introduced) -> String {
     if x.same_name {
         out += "\n  注意：已经有一台叫这个名字，这一台可能是冒充的";
     }
-    if let Some(t) = x.removed {
-        let _ = write!(out, "\n  注意：你移除过它，{}", time(t));
+    if let Some(t) = &x.removed {
+        let who = match &t.by {
+            Some(by) => format!("“{}”说", esc(by)),
+            None => "你".into(),
+        };
+        let _ = write!(out, "\n  注意：{who}移除过它，{}", time(t.time));
     }
     out
 }
@@ -483,6 +487,23 @@ fn devices(i: &DevicesInfo) -> String {
         }
     }
     let none = "没有配对过别的设备。加一台：wishledger devices pair，或 wishledger devices join";
+    for x in &i.removed {
+        let _ = write!(
+            out,
+            "\n“{}”说移除了“{}”，这一台也不再认得它，{}。不是你做的话，先移除说的那台",
+            esc(&x.by),
+            esc(&x.name),
+            time(x.time)
+        );
+    }
+    if !i.untold.is_empty() {
+        let names: Vec<_> = i.untold.iter().map(|n| format!("“{}”", esc(n))).collect();
+        let _ = write!(
+            out,
+            "\n{}还不知道你移除过的设备，连上就告诉",
+            names.join("、")
+        );
+    }
     for x in &i.introduced {
         let _ = write!(
             out,

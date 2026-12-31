@@ -1,4 +1,5 @@
-//! 自己的设备之间说的、签了名的话（`link/word.rs`）：什么时候说，听了算不算数。介绍一台新的在 introduce.rs。
+//! 自己的设备之间说的、签了名的话（`link/word.rs`）：什么时候说，听了算不算数。介绍一台新的在 introduce.rs，
+//! 移除了一台在 removal.rs。
 //!
 //! - 要说的先记在账本的 `device_words` 里，一台对一台最多一句，后来的换掉先前的。对方不在线就一直留着，
 //!   连上了再说；所以离线的早晚也会知道。
@@ -17,10 +18,10 @@ use std::{
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
-use super::{introduce, known_links};
+use super::{introduce, known_links, removal};
 use crate::{
     core::Core,
-    devices::{DeviceKey, devices_in},
+    devices::{Device, DeviceKey, devices_in},
     ledger::DbResult,
     link::{
         ask::{Answer, Unanswered},
@@ -39,6 +40,7 @@ const RETRY: Duration = Duration::from_secs(15);
 const REFUSED: Duration = Duration::from_secs(600);
 
 pub(super) const INTRODUCE: &str = "introduce";
+pub(super) const REMOVE: &str = "remove";
 
 /// 听到了第几句。
 #[derive(Serialize, Deserialize)]
@@ -130,9 +132,24 @@ pub(super) enum Taken {
     No(&'static str),
 }
 
+/// 听了以后，提交了账本还要做什么。
+enum Told {
+    Nothing,
+    /// 谁介绍了新的一台
+    Introduced(Device),
+    /// 谁说移除了哪一台
+    Removed(Device, Device),
+}
+
 impl Core {
     /// 可能有要跟别的设备说的了。
     pub(crate) fn words_changed(&self) {
+        // 刚有的不等上次没说成的：移除了一台，要马上告诉
+        self.linking
+            .words
+            .telling()
+            .values_mut()
+            .for_each(|t| t.next = None);
         self.linking.words.some();
     }
 
@@ -203,7 +220,8 @@ impl Core {
         RETRY
     }
 
-    /// 下一句要跟它说的；说不成了的顺便去掉。已经有编号的先说：它可能听到了一半。
+    /// 下一句要跟它说的；说不成了的顺便去掉。移除的先说：介绍可能要等那边的用户处理，
+    /// 不能挡着它。同一种里已经有编号的先说，它可能听到过了。
     fn next_word(&self, me: &Identity, who: &DeviceKey) -> DbResult<Option<Word>> {
         let time = self.now();
         let links = self.store.tx(known_links)?;
@@ -214,7 +232,7 @@ impl Core {
             let rows: Vec<(String, String, Option<i64>)> = tx
                 .prepare_cached(
                     "SELECT about, act, number FROM device_words WHERE device = ?1
-                     ORDER BY number IS NULL, number, act DESC, about",
+                     ORDER BY act = 'introduce', number IS NULL, number, about",
                 )?
                 .query_map([&to], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<DbResult<_>>()?;
@@ -233,6 +251,10 @@ impl Core {
                             (Some(_), None) => continue,
                             (None, _) => None,
                         }
+                    }
+                    // 又配对上了的，不用再说
+                    REMOVE if all.iter().all(|d| d.key.to_string() != about) => {
+                        Some(Act::Remove {})
                     }
                     _ => None,
                 };
@@ -304,14 +326,14 @@ impl Core {
             // 和做的事在同一个事务里：刚移除的，说的就不算了
             let all = devices_in(tx)?;
             let Some(by) = all.iter().find(|d| d.key == *who && d.mine) else {
-                return Ok((Taken::No("只听自己的设备的"), 0, None));
+                return Ok((Taken::No("只听自己的设备的"), 0, Told::Nothing));
             };
             let from = who.to_string();
             let heard = count(tx, &from)?.1;
             if w.number <= heard {
-                return Ok((Taken::Yes, heard, None));
+                return Ok((Taken::Yes, heard, Told::Nothing));
             }
-            let mut told = None;
+            let mut told = Told::Nothing;
             let taken = match &w.act {
                 _ if w.about == me => Taken::Yes,
                 Act::Introduce { name, kind, at } => {
@@ -322,8 +344,17 @@ impl Core {
                     };
                     let (taken, new) =
                         introduce::hear(tx, self.limits(), now, by, &w.about, &said, &all)?;
-                    told = new.then(|| by.clone());
+                    if new {
+                        told = Told::Introduced(by.clone());
+                    }
                     taken
+                }
+                Act::Remove {} => {
+                    let gone = removal::hear(tx, self.limits(), now, by, &w.about, &all)?;
+                    if let Some(d) = gone {
+                        told = Told::Removed(by.clone(), d);
+                    }
+                    Taken::Yes
                 }
             };
             if matches!(taken, Taken::Yes) {
@@ -336,8 +367,10 @@ impl Core {
         });
         match done {
             Ok((Taken::Yes, heard, told)) => {
-                if let Some(by) = told {
-                    self.notify_introduced(&by, &w.about);
+                match told {
+                    Told::Nothing => {}
+                    Told::Introduced(by) => self.notify_introduced(&by, &w.about),
+                    Told::Removed(by, d) => self.was_told_removed(&by, &d),
                 }
                 Answer::bytes(serde_json::to_vec(&Heard { heard }).expect("能写成 JSON"))
             }
