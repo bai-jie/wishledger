@@ -771,7 +771,7 @@ fn fence_draft(out: &mut String, nonce: &str, d: &Draft) {
 }
 
 const CHANGING: &str = "只改用户要求的部分，其余保持原样，`id` 不变；已有的设置尽量不改名，免得用户填过的值丢掉。\
-    旧例子都要留着：只有用户要求的改动使它不再正确时，才改它或去掉它，并在 `message` 里说明为什么；不要为了通过检查去改旧例子。\n\n";
+    新加的、改了的做法，都要有一个例子能看出来：`examples.json` 里加一个新的，旧代码不通过、新代码通过。旧例子都要留着：只有用户要求的改动使它不再正确时，才改它或去掉它，并在 `message` 里说明为什么；不要为了通过检查去改旧例子。\n\n";
 
 fn say_needs(out: &mut String, messages: &[Message]) {
     *out += "## 用户的需求\n\n";
