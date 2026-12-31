@@ -416,7 +416,7 @@ fn helping(h: &HelpingNow) -> String {
             let (address, port) = (esc(&at.address), at.port);
             format!("帮忙连接打开了：{address} 端口 {port}（TCP 和 UDP）")
         }
-        None => "帮忙连接没有打开。这台机器有公网地址的话：wishledger relay on --address <公网 IP 或域名>".into(),
+        None => "帮忙连接没有打开。这台一直开着、从外面连得到的话：wishledger relay on --address <公网 IP 或域名>".into(),
     };
     if !h.helpers.is_empty() {
         let _ = write!(out, "\n帮这一台的：{}", esc(&h.helpers.join("、")));

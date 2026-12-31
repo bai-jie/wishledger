@@ -47,6 +47,12 @@ at() {
   shift
   nsenter --net="/proc/${pid[$name]}/ns/net" "$@"
 }
+# 在后台一直运行的用它，后面加 &：`$!` 就是那个程序。用 at 的话 `$!` 常常是外面一层 shell，停不了它
+stay() {
+  local name=$1
+  shift
+  exec nsenter --net="/proc/${pid[$name]}/ns/net" "$@"
+}
 # 把一台接到这里的交换机上：机器 网卡 交换机 地址
 plug() { # 第五个是延迟，不写就是 10 毫秒
   ip link add "$1-$2" type veth peer name "$2" netns "${pid[$1]}"
@@ -104,7 +110,7 @@ if [[ ! " ${home[*]} apart real realhard realtcp whole wholehard " == *" $kind "
   for d in phone computer; do "$program" __try-link key "$log/$d.key" >"$log/$d.pub"; done
   cat "$log/computer.pub" >"$log/allow"
   [ "$kind" = stranger ] || cat "$log/phone.pub" >>"$log/allow"
-  at vps "$program" __try-link relay 44.0.113.10 --allow "$log/allow" >"$log/relay" 2>&1 &
+  stay vps "$program" __try-link relay 44.0.113.10 --allow "$log/allow" >"$log/relay" 2>&1 &
   relay=$!
   for _ in $(seq 200); do grep -q 名单里有 "$log/relay" && break; sleep 0.1; done
   grep -q 名单里有 "$log/relay" || { echo "中转没有准备好"; cat "$log/relay"; exit 1; }
@@ -125,7 +131,7 @@ if [[ $kind == real* || $kind == whole* ]]; then
   # 三台真的常驻进程：打开帮忙连接，各自和它配对，那两台再互相配对
   here=$(dirname "$0")
   on() { local d=$1; shift; "$program" --home "$log/$d/home" --data-dir "$log/$d/data" "$@"; }
-  begin() { at "$1" "$program" --home "$log/$1/home" --data-dir "$log/$1/data" serve >"$log/$1.log" 2>&1 & }
+  begin() { stay "$1" "$program" --home "$log/$1/home" --data-dir "$log/$1/data" serve >"$log/$1.log" 2>&1 & }
   # 它没开始以前不能问：自己去开数据目录的话，它就开不了了
   began() { for _ in $(seq 200); do grep -q 已启动 "$log/$1.log" && break; sleep 0.1; done; }
   for d in vps phone computer; do
@@ -207,7 +213,7 @@ if [[ $kind == real* || $kind == whole* ]]; then
   exit 0
 fi
 
-at computer "$program" __try-link wait "${wait[@]}" >"$log/wait" 2>&1 &
+stay computer "$program" __try-link wait "${wait[@]}" >"$log/wait" 2>&1 &
 there=
 for _ in $(seq 200); do
   there=$(sed -n "s/^wishledger __try-link to '\(.*\)'\$/\1/p" "$log/wait")

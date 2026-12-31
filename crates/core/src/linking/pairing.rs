@@ -15,14 +15,16 @@ use serde::{Deserialize, Serialize};
 use super::{Linking, OFF_SAYS, State, not_ready};
 use crate::{
     command::{CommandError, CommandErrorCode, CommandResult},
+    contract_value::unbase64,
     core::Core,
     devices::{Device, DeviceKey, DeviceKind, DeviceRights, NewDevice},
     link::{
-        code::Code,
+        code::{Code, Unreadable},
         network::Address,
         pair::{self, Card, Failed, Knock, LAST, No, Noted, Password, Said, read_head, write_head},
         secure::{Cut, Secure},
     },
+    picture,
     qr::Qr,
     secrets::SecretValue,
 };
@@ -85,6 +87,10 @@ pub struct Guest {
     /// 已经认得的，现在记的样子
     pub known: Option<Device>,
 }
+
+const BLURRED: &str =
+    "照片里没有认出二维码。把屏幕调亮，让二维码占照片的一大半，正对着拍，等对上焦、没有反光再按";
+const OTHER: &str = "照片里的二维码不是配对码。要拍另一台“我的设备 → 加一台”里显示的那个";
 
 #[derive(Default)]
 pub(super) struct Pairing {
@@ -497,6 +503,30 @@ impl Core {
                 None => state = self.linking.wait(state, LOOK),
             }
         }
+    }
+
+    /// 照片里的配对码。
+    pub(crate) fn read_pairing_photo(&self, photo: &str) -> CommandResult<String> {
+        let invalid = |m: String| CommandError::new(CommandErrorCode::Invalid, m);
+        let raw = unbase64(photo).ok_or_else(|| invalid("这张照片坏了，解不开".into()))?;
+        let helper = self.options.helper.as_ref();
+        let found = picture::codes(helper, &raw, &|| None).map_err(|e| invalid(e.message))?;
+        if found.is_empty() {
+            return Err(invalid(BLURRED.into()));
+        }
+        // 屏幕上可能还有别的二维码
+        let (mut wrong, mut says) = (0, Unreadable::NotACode);
+        for text in found {
+            match Code::read(&text) {
+                Ok(_) => return Ok(text),
+                Err(Unreadable::NotACode) => wrong += 1,
+                Err(e) => says = e,
+            }
+        }
+        Err(invalid(match says {
+            Unreadable::NotACode if wrong > 0 => OTHER.into(),
+            e => e.to_string(),
+        }))
     }
 
     /// 扫了、贴了另一台的配对码。那边的用户答复了才返回。`mine`：是不是自己的设备。
