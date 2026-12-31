@@ -34,7 +34,7 @@ use crate::{
     sandbox::Stop,
     sends::{InRun, Sending},
     text::clip,
-    types::{ErrorCode, Preview, RequestError, RequestResult, Resource},
+    types::{ErrorCode, Preview, RequestError, RequestResult},
 };
 
 /// 数据的开头部分，放进给人看的一句话里。
@@ -67,9 +67,9 @@ pub struct Cx<'a> {
     pub depth: u32,
     /// 预演时有值
     pub overlay: Option<&'a Overlay>,
-    /// 执行中遇到新的资源（如重定向到别的域名）时再次送审。先写明这一步具体要做什么，
+    /// 执行中遇到新的资源（如重定向到别的域名）时再次送审。`summary` 写明这一步具体要做什么，
     /// 用户和模型看到的就是它，里面不能有密钥
-    pub approve: &'a dyn Fn(String, Vec<Resource>) -> RequestResult<()>,
+    pub approve: &'a dyn Fn(Preview) -> RequestResult<()>,
     /// 界面上看着的一次对话：边答边显示，用户能停止
     pub(crate) chat: Option<&'a Chat>,
     /// 不必再等的原因，如应用停用
@@ -86,6 +86,8 @@ pub struct Cx<'a> {
     pub read: &'a OnceLock<FileRead>,
     /// 引起这次运行的那一下当场选的文件；不是用户刚点的、别的应用请求的没有
     pub(crate) picked: Option<Arc<Picks>>,
+    /// 用户刚点的那一下引起的，而且是它自己请求的。只有 broker 查过才是真，别处一律填假
+    pub(crate) tapped: bool,
     /// 由 agent 发出时有值
     pub session: Option<&'a Session>,
     /// 执行中才知道撤销需要什么时，再记一条“开始”；以最后一条为准

@@ -191,6 +191,7 @@ pub fn need(c: &Command) -> Need {
         | Versions { .. }
         | VersionChanges { .. }
         | Package { .. }
+        | BundledApp { .. }
         | AppData { .. }
         | AppDataList { .. }
         | AppDataValue { .. }

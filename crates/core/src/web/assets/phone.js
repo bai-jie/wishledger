@@ -1,6 +1,6 @@
 // 安卓版才有的：文件权限、在后台按时运行要用户打开的几样。外壳那一头在 android/ 里。
 
-import { ApiError, onPhone, shell } from "/api.js";
+import { ApiError, held, onPhone, shell } from "/api.js";
 import { action, confirm, exact, fill, h, message, toast } from "/dom.js";
 import { watch } from "/look.js";
 
@@ -151,8 +151,14 @@ function matchBars() {
     if (said === (said = JSON.stringify(back))) return;
     shell("bars", back).catch((e) => e.code || console.error(e));
   };
-  watch(tell);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", tell);
+  // 等到画这一页时再读：那时本来就要算样式，不为它多算一遍
+  let due;
+  const soon = () => {
+    cancelAnimationFrame(due);
+    due = requestAnimationFrame(tell);
+  };
+  watch(soon, true);
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", soon);
   tell();
 }
 
@@ -282,9 +288,45 @@ export async function hand(name, text) {
   if (!(await shell("share", { name, text })).shared) throw new ApiError("internal", "打不开分享面板，可以先存成文件");
 }
 
-/** 别的 app 交来、还没有看的文件；没有就是 undefined。 */
+/** 相机、相册开着多久都等。 */
+const PATIENT = 86_400_000;
+/** 记着填了一半的字，最多这么多：系统替外壳留着的地方很小。 */
+const PLACE = 60_000;
+
+/**
+ * 用系统的相机拍一张（`camera`），或从相册选一张（`album`）；没有拍、没有选就是 undefined。
+ * `place`：放回哪里。开着相机时系统可能收回我们的内存，那时这里等不到了，回来以后见 `photoBack`。
+ */
+export async function photo(from, place) {
+  let kept = JSON.stringify(place);
+  if (kept.length > PLACE) kept = JSON.stringify({ ...place, values: {} });
+  const got = await shell("photo", { from, place: kept }, PATIENT);
+  if (got.error !== undefined) throw new ApiError("invalid", got.error);
+  return got.id === undefined ? undefined : held(got);
+}
+
+/** 开着相机时界面被收回过：原来在填哪里、填了什么，和拍好的照片或没有拍成的原因，要等相机关了才有。没有就是 undefined。 */
+export async function photoBack() {
+  const { place, error, ...got } = await shell("photo-back", {}, PATIENT);
+  if (place === undefined) return undefined;
+  const { app, form, field, values } = JSON.parse(place);
+  const back = { app, form, values, files: new Map() };
+  try {
+    if (error !== undefined) throw new ApiError("invalid", error);
+    if (got.id !== undefined) back.files.set(field, await held(got));
+  } catch (e) {
+    back.problem = { field, says: message(e) };
+  }
+  return back;
+}
+
+/** 别的 app 交来、还没有看的：应用文件，或给应用收的 `{ shared }`（见 give.js 的 `read`）；没有就是 undefined。 */
 export async function received() {
-  const { name, text, error } = await shell("received");
+  const { name, text, error, shared } = await shell("received");
+  if (shared) {
+    if (shared.id === undefined) return { shared };
+    return { shared: await held(shared).then((file) => ({ ...shared, file }), (e) => ({ error: message(e) })) };
+  }
   if (name === undefined) return undefined;
   return error === undefined ? { name, file: new Blob([text]) } : { name, error };
 }

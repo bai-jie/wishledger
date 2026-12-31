@@ -18,6 +18,8 @@ let live = false;
 let y = 0;
 let size = "";
 let water;
+/** 抄过的那一排图标；`drawNav` 每次重画都是新的。 */
+let copied;
 let place = { w: 1, h: 1, y: 0, rowX: 0, rowY: 0 };
 
 const drop = slider({ onpass: () => feel("pick"), onpick, calm: () => !moving() });
@@ -62,7 +64,7 @@ export function seat() {
   if (!live || ul.offsetWidth === 0) return;
   const all = links();
   water ??= droplet(nav);
-  water.renew(ul);
+  if (copied !== ul) water.renew(copied = ul);
   const at = all.findIndex((a) => a.hasAttribute("aria-current"));
   const [w, h] = [all[0].offsetWidth, all[0].offsetHeight];
   const bend = !tired();

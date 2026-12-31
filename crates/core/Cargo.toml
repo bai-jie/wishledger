@@ -35,6 +35,8 @@ oxc_transformer = "0.164.0"
 # 只开要认的几种格式；解码只在沙箱的子进程里（picture/），不能开多线程
 image = { version = "0.25", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 libc = "0.2.192"
+# 编二维码（qr.rs）；没有别的依赖
+qrcodegen = "1.8.0"
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustix = { version = "1.1.7", features = ["event", "fs", "net", "param", "process"] }
 # 设备互联的安全层（link/secure.rs）。ureq 已经带着它，加密后端也一样
@@ -71,6 +73,8 @@ cranelift-codegen = { version = "=0.139.1", default-features = false, features =
 wasmtime = { version = "=52.0.1", default-features = false, features = ["cranelift", "std"] }
 
 [dev-dependencies]
+# 把画出来的二维码真的解一遍
+rqrr = { version = "0.11.0", default-features = false }
 rusqlite = { version = "0.44.0", features = ["trace"] }
 tempfile = "3.27.0"
 

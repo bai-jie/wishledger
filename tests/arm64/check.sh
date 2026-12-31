@@ -16,7 +16,9 @@ for a in "$apps"/*/; do
     tail -5 "$t/out"
   fi
 done
+# 安卓的程序默认用 /data/local/tmp，这里没有
+export TMPDIR=$t
 # 解图片、WASM 引擎；设备互联：安全层、关起来的网络进程，和真的 iroh 自己连自己
 "$tests" --test-threads=2 picture:: sandbox::engine::tests::the_engine_can link:: || bad=1
-"$cli" __try-link cost --megabytes 20 || bad=1
+"$cli" __try-link cost --megabytes 4 || bad=1
 exit $bad

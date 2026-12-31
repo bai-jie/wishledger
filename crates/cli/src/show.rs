@@ -5,7 +5,7 @@ use std::fmt::Write;
 
 use wishledger_core::{
     Response,
-    approver::{ASK_LLM, Answer, Asked, Outcome, Rule},
+    approver::{ASK_LLM, Answer, Asked, ListedRule, Outcome, Rule},
     asking::PendingApproval,
     builtin::time::local,
     capability::{self, TextEncoding},
@@ -1401,6 +1401,14 @@ fn package(p: &Package) -> String {
     clean(&out)
 }
 
+fn listed(r: &ListedRule) -> String {
+    let mut out = rule(&r.rule);
+    if r.expired {
+        out += "，已到期，现在每次问你";
+    }
+    out
+}
+
 pub fn rule(r: &Rule) -> String {
     let s = &r.spec;
     if let (Some(of), Some(app)) = (&r.switch, &s.app) {
@@ -1410,8 +1418,8 @@ pub fn rule(r: &Rule) -> String {
             r.choice().title(),
             esc(app),
             esc(&item_text(of)),
-            r.per_day
-                .map_or(String::new(), |n| format!("，{}", permissions::limit(&n)))
+            r.terms
+                .map_or(String::new(), |t| format!("，{}", permissions::terms(&t)))
         );
     }
     let outcome = match &s.outcome {
@@ -1535,6 +1543,7 @@ pub fn response(r: &Response) -> String {
         Response::AppDataValue(v) => data::value(v),
         Response::AppFile(f) => json_text(&f.to_text()),
         Response::AppFileInfo(i) => data::info(i),
+        Response::BundledApp(i) => data::bundled(i),
         Response::Imported(r) => clean(&format!(
             "{}\n{}",
             response(&Response::Installed(r.installed.clone())),
@@ -1669,7 +1678,7 @@ pub fn response(r: &Response) -> String {
             clean(&format!("{} {}", esc(&g.label), esc(&g.value)))
         }),
         Response::Timeline(t) => lines(t, entry, "还没有历史"),
-        Response::Rules(r) => lines(r, rule, "没有规则"),
+        Response::Rules(r) => lines(r, listed, "没有规则"),
         Response::RuleAdded { rule: r, notice } => clean(&match notice {
             Some(n) => format!("{}\n注意：{}", rule(r), esc(n)),
             None => rule(r),

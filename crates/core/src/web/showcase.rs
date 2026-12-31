@@ -9,6 +9,7 @@ use super::{CHARACTERS, NAMES};
 use crate::{
     capability,
     command::{CommandErrorCode, Response},
+    qr::Qr,
     timeline::{Operation, OperationStatus},
 };
 
@@ -24,6 +25,7 @@ fn result_of(command: &str) -> Option<&'static str> {
         "home" | "opened" => "home",
         "confirm_permissions" | "set_settings" | "enable" | "disable" | "rollback" => "app",
         "install_sample" | "update_bundled" => "installed",
+        "bundled_app" => "bundled_app",
         "enable_together" => "enabled_together",
         "permissions" | "set_permission" | "set_optional" => "permissions",
         "contract" => "contract",
@@ -203,6 +205,24 @@ fn check_operation(o: &Operation) -> Vec<String> {
     capability::format_problems(&o.capability, &o.args, reply.as_ref())
 }
 
+/// 二维码的格子要是核心编的，截图才真的扫得出。
+fn check_codes(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().flat_map(check_codes).collect(),
+        Value::Object(o) => {
+            let mut out: Vec<_> = o.values().flat_map(check_codes).collect();
+            if o.get("type").is_some_and(|t| t == "qr") {
+                let want = json!(Qr::new(o["text"].as_str().unwrap_or_default()).ok());
+                if o.get("code") != Some(&want) {
+                    out.push(format!("{} 的 code 应当是 {want}", o["text"]));
+                }
+            }
+            out
+        }
+        _ => vec![],
+    }
+}
+
 fn check(command: &str, data: &Value) -> Result<(), String> {
     if data == "$pending" {
         return Ok(());
@@ -237,9 +257,11 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         }
         "there_open" => return data.as_str().map(|_| ()).ok_or("要写一个状态的编号".into()),
         // 安卓版的外壳给的，见 `android/` 里的 Shell.kt
-        "phone_received" => return Ok(()),
+        "phone_received" | "phone_photo" | "phone_photo-back" => return Ok(()),
         // 安装包里的许可证清单，一行一项；没写就是自己编译的
         "third_party" => return Ok(()),
+        // 平时用真的（tests/sample_looks.rs），只有画不出来时才准备
+        "sample_looks" => return Err("只能写 $error".into()),
         "phone_browse" => return Ok(()),
         // `desktop_window`：在桌面版的窗口里
         "desktop_window" | "phone_ask" | "phone_explained" | "phone_keep" | "phone_restart"
@@ -287,12 +309,21 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
                 a.iter().all(|s| {
                     let mut keys: Vec<_> = s.as_object().into_iter().flat_map(Map::keys).collect();
                     keys.sort();
-                    keys == ["color", "description", "icon", "id", "name", "ui"]
+                    keys == [
+                        "color",
+                        "description",
+                        "helper",
+                        "icon",
+                        "id",
+                        "name",
+                        "shelf",
+                        "usual",
+                    ]
                 })
             });
             return ok
                 .then_some(())
-                .ok_or("每个样例只有 id、name、description、icon、color、ui".into());
+                .ok_or("每个样例的字段见 bundled.rs 的 Sample".into());
         }
         _ => {}
     }
@@ -313,6 +344,7 @@ fn check(command: &str, data: &Value) -> Result<(), String> {
         Response::Run(d) | Response::Triggered(d) => {
             d.operations.iter().flat_map(check_operation).collect()
         }
+        Response::AppView(_) => check_codes(data),
         _ => vec![],
     };
     problems.is_empty().then_some(()).ok_or(problems.join("；"))

@@ -15,10 +15,11 @@ use serde_json::Value;
 use crate::{
     agent::{AgentSpec, AgentStarted},
     app_file::{AppFile, FileInfo, FromFile, ImportResult},
-    approver::{Choice, Rule, RuleSpec},
+    approver::{Choice, ListedRule, Rule, RuleSpec},
     asking::PendingApproval,
     auto_allowed::AutoAllowed,
     broker::PlanItem,
+    bundled::BundledInfo,
     bundled_updates::BundledUpdate,
     contents::{ContentScope, ContentsReport, StorageInfo, WishCallContent},
     contract::{Contract, FoundContract},
@@ -31,7 +32,7 @@ use crate::{
     ledger::Record,
     llm::{LlmConfig, LlmUse},
     looks::{AppLook, Look, LookInfo, LookNow, LookPreview, wish::LookWish},
-    manifest::{Config, Manifest, Package, PermissionItem, SettingSpec},
+    manifest::{Config, Manifest, Package, PermissionItem, Receive, SettingSpec},
     models::{
         Cost, ListedModel, ModelConfig, ModelParams, ModelService, ModelsInfo, Price, ServiceInfo,
     },
@@ -41,7 +42,7 @@ use crate::{
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
-    sends::PerDay,
+    sends::{Always, Lasts, PerDay},
     timeline::{RunDetail, TimelineEntry},
     trial::{Trial, TrialInfo},
     types::Reply,
@@ -67,6 +68,10 @@ pub enum Command {
     /// 安装一个版本，成为待启用版本；例子不通过则拒绝
     Install {
         package: Box<Package>,
+    },
+    /// 附带的一个应用，装之前看它是什么、要什么
+    BundledApp {
+        app: String,
     },
     /// 附带的应用有新版（`AppInfo::bundled_update`）：装成待启用的版本，正在用的不变
     UpdateBundled {
@@ -94,6 +99,12 @@ pub enum Command {
         /// 往网站提交的选“允许”时：最多自动提交几次。不写就照现在的，没有选过就是 20 次
         #[serde(default)]
         per_day: Option<PerDay>,
+        /// 往网站提交的选“允许”时：自动提交多久，从现在算起。不写就照现在的；没有选过、已经到期的是一直
+        #[serde(default)]
+        lasts: Option<Lasts>,
+        /// 往网站提交的选“允许”时：只在用户操作它时直接提交，它自己运行时先问。不写就照现在的，没有选过是不分
+        #[serde(default)]
+        only_action: Option<bool>,
         /// 往网站提交的选“允许”时：只改正在用的版本。不写时，有待启用的版本就只为它选，启用时才生效
         #[serde(default)]
         active: bool,
@@ -476,7 +487,7 @@ pub enum Command {
         whole_run: bool,
         /// 批准往网站提交时：以后都允许。就是把这一条的权限开关改成“允许”
         #[serde(default)]
-        always: Option<PerDay>,
+        always: Option<Always>,
         /// 问的是用到时才要的权限时：“给它”和批准一起用，“不给”和拒绝一起用；不写就只算这一次
         #[serde(default)]
         optional: Option<OptionalAnswer>,
@@ -911,6 +922,9 @@ pub struct AppInfo {
     pub triggers: Vec<String>,
     /// 有自己的界面：同一个版本
     pub ui: bool,
+    /// 它的界面能收别的 app 分享来的什么：同一个版本
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub receives: Vec<Receive>,
     /// 应用上次说的最要紧的一条，不可信；没有启用、还没有画过就没有
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub glance: Option<Glance>,
@@ -1165,6 +1179,7 @@ pub enum Response {
     AppDataValue(AppDataValue),
     AppFile(Box<AppFile>),
     AppFileInfo(Box<FileInfo>),
+    BundledApp(Box<BundledInfo>),
     Imported(Box<ImportResult>),
     Triggered(Box<RunDetail>),
     AppView(Box<AppView>),
@@ -1217,7 +1232,7 @@ pub enum Response {
     AgentWorkdirs(Vec<String>),
     /// 对 agent 的请求的回复
     Reply(Reply),
-    Rules(Vec<Rule>),
+    Rules(Vec<ListedRule>),
     RuleAdded {
         rule: Rule,
         /// 要让用户知道的后果，如内容会发给云端

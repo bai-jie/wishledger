@@ -21,11 +21,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    approver::{Approver, Choice, DecideRequest, rules_in},
+    approver::{Approver, DecideRequest, rules_in},
     capability::{self, NetSendArgs, NetSendReply, SendResult, to_value},
     core::{Core, LoadedApp},
     ledger::DbResult,
-    limits::{self, LimitsNow},
+    limits::{self, LimitsNow, When},
     manifest::{ItemNow, PermissionItem},
     news::SYSTEM,
     review::hash,
@@ -40,6 +40,9 @@ const ONCE: &str = "once:";
 /// 选一次“这次运行里都允许”，最多自动提交几次；到了再问一次。
 pub const BATCH: u32 = 20;
 pub(crate) const ASKS: &str = "往网站提交内容收不回，每次都要问你";
+/// 选过“允许”，这一次为什么还是要问。
+pub(crate) const EXPIRED: &str = "你允许它自动提交的期限到了，先问你";
+pub(crate) const ALONE: &str = "你选了只在你操作它时直接提交，这一次不是，先问你";
 
 /// 用户选了“以后都允许”时，24 小时内最多自动提交几次；到了就每次都问。逐条批准的不算。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -62,13 +65,154 @@ impl Default for PerDay {
     }
 }
 
+/// 用户选了“以后都允许”时，自动提交多久；到了就回到每次都问。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Lasts {
+    /// 一直，直到用户改
+    Always,
+    Day,
+    Week,
+    /// 30 天
+    Month,
+}
+
+impl Lasts {
+    /// 到什么时候为止（毫秒时间戳）；一直的没有。
+    fn until(self, now: i64) -> Option<i64> {
+        let days = match self {
+            Self::Always => return None,
+            Self::Day => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+        };
+        Some(now + days * DAY)
+    }
+}
+
+/// 批准时选了“以后都允许”：自动提交到什么程度。没写的几项照以前选的，没有选过、已经到期的是默认。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Always {
+    /// 24 小时内最多几次，null 是不限；一定要写，免得漏写了就成了不限
+    #[serde(deserialize_with = "Option::deserialize")]
+    #[schemars(required)]
+    pub most: Option<u32>,
+    /// 多久；默认一直
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lasts: Option<Lasts>,
+    /// 只在用户操作时直接提交，它自己运行时先问；默认都直接提交
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub only_action: Option<bool>,
+}
+
+/// 用户对自动提交选了什么，见 `Always`。
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Chosen {
+    pub per_day: Option<PerDay>,
+    pub lasts: Option<Lasts>,
+    pub only_action: Option<bool>,
+}
+
+impl From<Always> for Chosen {
+    fn from(a: Always) -> Self {
+        Self {
+            per_day: Some(PerDay { most: a.most }),
+            lasts: a.lasts,
+            only_action: a.only_action,
+        }
+    }
+}
+
+/// 自动提交到什么程度，用户选“以后都允许”时定的。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Terms {
+    /// 24 小时内最多几次
+    pub per_day: PerDay,
+    /// 期限从什么时候算起（毫秒时间戳）；有期限才有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<i64>,
+    /// 到什么时候为止（毫秒时间戳）；没有就是一直
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
+    /// 用户选了只在他操作时直接提交，它自己运行时先问他
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub when: Option<When>,
+}
+
+impl Terms {
+    /// 期限到了没有。`now`：见 `Core::latest_now`。不知道从什么时候算起的，也当作到了。
+    pub(crate) fn expired(self, now: i64) -> bool {
+        (self.until).is_some_and(|t| t <= now || self.since.is_none())
+    }
+
+    /// 接着改的时候从哪里起：到期了的，期限重新算，别的照旧。
+    pub(crate) fn live(self, now: i64) -> Self {
+        let (since, until) = match self.expired(now) {
+            true => (None, None),
+            false => (self.since, self.until),
+        };
+        Self {
+            since,
+            until,
+            ..self
+        }
+    }
+
+    /// 改成用户选的，没选的不动。`now`：见 `Core::latest_now`。
+    pub(crate) fn with(self, c: Chosen, now: i64) -> Self {
+        let until = c.lasts.map(|l| l.until(now));
+        Self {
+            per_day: c.per_day.unwrap_or(self.per_day),
+            since: until.map_or(self.since, |u| u.map(|_| now)),
+            until: until.unwrap_or(self.until),
+            when: match c.only_action {
+                Some(only) => only.then_some(When::Action),
+                None => self.when,
+            },
+        }
+    }
+
+    /// 期限没有变长，也没有放开什么时候才算。
+    pub(crate) fn within(self, old: Self) -> bool {
+        let until = |t: Self| t.until.unwrap_or(i64::MAX);
+        until(self) <= until(old) && (old.when.is_none() || self.when == old.when)
+    }
+}
+
+/// 时间改了回来，说明从 `from` 起看到的系统时间是错的：那时选的期限不知道该到什么时候，当作刚刚到期。
+/// 为待启用的版本选的，当作没有选过。`now`：见 `Core::latest_now`。
+pub(crate) fn end_doubted(tx: &Transaction, from: i64, now: i64) -> DbResult<()> {
+    tx.execute(
+        "UPDATE rules SET body = json_set(body, '$.since', ?2, '$.until', ?2)
+         WHERE json_extract(body, '$.since') >= ?1",
+        [from, now],
+    )?;
+    tx.execute(
+        "UPDATE apps SET pending = json_set(pending, '$.sends', json('[]'))
+         WHERE EXISTS(SELECT 1 FROM json_each(pending, '$.sends') s
+                      WHERE json_extract(pending, s.fullkey || '.since') >= ?1)",
+        [from],
+    )?;
+    Ok(())
+}
+
+/// 读出待启用的版本选好的。有认不出的那一项，当作没选过：启用后每次都问。
+pub(crate) fn staged<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<StagedSend>, D::Error> {
+    let all = Vec::<Value>::deserialize(d)?;
+    let known = |v| serde_json::from_value(v).ok();
+    Ok(all.into_iter().filter_map(known).collect())
+}
+
 /// 用户给待启用的版本选的“自动提交”。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StagedSend {
     pub of: PermissionItem,
     /// 选的时候看到的是哪些网站
     pub sites: Vec<String>,
-    pub per_day: PerDay,
+    /// 期限从选的时候算起
+    #[serde(flatten)]
+    pub terms: Terms,
     /// 选的时候清单里写的限定
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limits: Option<LimitsNow>,
@@ -244,6 +388,7 @@ impl Core {
         request: i64,
     ) -> DbResult<Result<String, String>> {
         let now = self.steady_now()?;
+        let latest = self.latest_now()?;
         let approver = self.approver();
         let items = items(&approver, q);
         let origin = q.preview.check["origin"].as_str().unwrap_or_default();
@@ -254,14 +399,16 @@ impl Core {
                 let mut mine = rules
                     .iter()
                     .filter(|r| r.spec.app.as_ref() == Some(&q.app_id));
-                let rule = mine.find(|r| r.switch.as_ref() == Some(&i.of));
-                let Some(rule) = rule.filter(|r| r.choice_for(i) == Choice::Allow) else {
+                let Some(rule) = mine.find(|r| r.switch.as_ref() == Some(&i.of)) else {
                     return Ok((Err(ASKS.into()), None));
                 };
+                if let Some(why) = rule.why_ask(i, latest, q.tapped) {
+                    return Ok((Err(why.into()), None));
+                }
                 if let Some(why) = run_full(tx, &q.app_id, origin, i, 0)? {
                     return Ok((Err(why), None));
                 }
-                let most = rule.per_day.unwrap_or_default().most;
+                let most = rule.terms.unwrap_or_default().per_day.most;
                 let used = auto_sent(tx, &q.app_id, &i.of, now)?;
                 if most.is_some_and(|most| used >= most) {
                     let why = format!("24 小时内已经自动提交 {used} 次，到了你定的上限，先问你");
@@ -529,7 +676,7 @@ fn run_full(
     i: &ItemNow,
     asked: u32,
 ) -> DbResult<Option<String>> {
-    let Some(most) = i.limits.as_ref().and_then(|l| l.per_run) else {
+    let Some(most) = i.limits.as_ref().and_then(LimitsNow::per_run) else {
         return Ok(None);
     };
     let used: u32 = tx
@@ -549,7 +696,7 @@ fn note_run(
     request: i64,
     now: i64,
 ) -> DbResult<()> {
-    if i.limits.as_ref().is_some_and(|l| l.per_run.is_some()) {
+    if (i.limits.as_ref()).is_some_and(|l| l.per_run().is_some()) {
         tx.execute(
             "INSERT OR IGNORE INTO run_sends(app, origin, item, request, time)
              VALUES(?1, ?2, ?3, ?4, ?5)",

@@ -40,6 +40,9 @@ function wear(now) {
 async function answer(command, args = {}) {
   await ready;
   if (command === "app_act") ({ tap } = args);
+  // 量用时的脚本自己回答的（cost.mjs）
+  const own = window.showcase.answer?.(command, args);
+  if (own !== undefined) return own;
   // 先找写明了参数的，如 "run 101"
   const values = Object.values(args).filter((v) => ["string", "number"].includes(typeof v));
   const key = values.map((v) => `${command} ${v}`).find((k) => k in answers) ?? command;
@@ -77,9 +80,16 @@ export const onDesktop = () => "desktop_window" in answers;
 /** 准备了 `guest` 的状态，就是从别的设备打开的。 */
 export const away = () => "guest" in answers;
 export const shell = tracked((what, args) => answer(`phone_${what}`, args));
+/** 现画的一张照片，当作拍的、选的。 */
+const drawnPhoto = async (name) => {
+  const { data } = await photo(name, true);
+  return new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], name, { type: "image/jpeg" });
+};
+export const held = tracked(({ name }) => drawnPhoto(name));
 /** 外壳说的话：展示页里只有步骤里的 `gesture`。 */
 let hear = () => {};
 export const hears = (f) => { hear = f; };
+window.showcase.hear = (e) => hear(e);
 /** 像手指从左边划过来那样；`end` 是 go（松手返回）或 cancel（放回去）。 */
 async function gesture(end) {
   hear({ back: "start", left: true });
@@ -106,6 +116,8 @@ export const there = tracked(async (what) => {
 });
 /** 第三方的许可证清单；没有准备的就是自己编译的。 */
 export const thirdParty = tracked(async () => ("third_party" in answers ? answers.third_party.join("\n") : undefined));
+/** 小样就用真的；要看画不出来时才准备回复。 */
+export const sampleLooks = tracked(async () => ("sample_looks" in answers ? answer("sample_looks") : (await fetch("/sample-looks.json")).json()));
 export const importApp = () => run("import_app");
 export const inspectApp = () => run("inspect_app_file");
 export const installSample = (sample) => run("install_sample", { sample });
@@ -166,7 +178,7 @@ async function steps() {
     if (s.pick) {
       const e = await until(`选文件 ${s.pick}`, () => document.querySelector(`input[type=file][name="${s.pick}"]`));
       const given = new DataTransfer();
-      given.items.add(new File([new Uint8Array(s.size)], s.name));
+      given.items.add(s.size === undefined ? await drawnPhoto(s.name) : new File([new Uint8Array(s.size)], s.name));
       e.files = given.files;
       e.dispatchEvent(new Event("change", { bubbles: true }));
     }

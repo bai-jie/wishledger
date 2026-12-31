@@ -214,6 +214,56 @@ export async function act(a: UiAction): Promise<string> {
 }
 """,
 }
+# 要一张照片的应用：表单收在第二页弹出的面板里
+SNAPPER = {
+    "manifest.json": json.dumps({
+        "id": "snapper", "version": 1, "name": "拍收据", "icon": "camera", "color": "orange",
+        "ui": {"actor": "main", "receives": [{"action": "add", "image": "bill"}]}, "triggers": [], "permissions": {"fs.read_image": [{"picked": "file"}], "state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "tabs", tabs: [
+    { label: "记过的", children: [{ type: "text", text: value ? `上次：${value}` : "还没有记过" }] },
+    { label: "记一笔", children: [{ type: "popup", label: "新的一笔", children: [
+      { type: "form", submit: "记下", action: { name: "add" }, fields: [
+        { name: "shop", label: "哪家店", kind: "text" },
+        { name: "bill", label: "收据", kind: "file", photo: true, required: true },
+      ] },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const p = await fs.read_image({ path: "picked:bill" });
+  const said = `${a.values.shop}，${a.values.bill}，${p.original_width} × ${p.original_height}`;
+  await state.set({ key: "last", value: said });
+  return said;
+}
+""",
+}
+# 收分享来的：网址、标题、其余的字各填一栏，表单在弹出的面板里
+KEEPER = {
+    "manifest.json": json.dumps({
+        "id": "keeper", "version": 1, "name": "收藏夹<b>", "icon": "link", "color": "blue", "description": "存下看到的网页",
+        "ui": {"actor": "main", "receives": [{"action": "add", "link": "url", "title": "title", "text": "note"}]}, "triggers": [], "permissions": {"state": True},
+    }),
+    "main.ts": """export async function view(): Promise<View> {
+  const { value } = await state.get({ key: "last" });
+  return { type: "column", children: [
+    { type: "text", text: value ? `上次：${value}` : "还没有存过" },
+    { type: "popup", label: "存一个", children: [{ type: "form", submit: "存下", action: { name: "add" }, fields: [
+      { name: "url", label: "网址", kind: "text", required: true },
+      { name: "title", label: "标题", kind: "text" },
+      { name: "note", label: "备注", kind: "multiline" },
+    ] }] },
+  ] };
+}
+export async function act(a: UiAction): Promise<string> {
+  const said = [a.values.title, a.values.url, a.values.note].join("｜");
+  await state.set({ key: "last", value: said });
+  return said;
+}
+""",
+}
 EXPORTER = {
     "manifest.json": json.dumps({
         "id": "exporter", "version": 1, "name": "读书笔记", "icon": "note", "color": "green",
@@ -323,6 +373,26 @@ ALBUM = {
   ] };
 }
 export async function act(): Promise<void> { await state.set({ key: 'first', value: '5.png' }); }
+""",
+}
+# 二维码：能换的、弹出里的、太长画不出来的
+CODES = {
+    "manifest.json": json.dumps({
+        "id": "codes", "version": 1, "name": "给客人扫<b>", "icon": "home", "triggers": [], "ui": {"actor": "main"},
+        "permissions": {"state": True}}),
+    "main.ts": """export async function view(): Promise<View> {
+  const n = (await state.get({ key: 'n' })).value ?? 0;
+  return { type: 'column', children: [
+    { type: 'qr', text: 'WIFI:T:WPA;S:家里<b>;P:pass' + n + ';;', label: '扫一扫，连家里的 Wi-Fi', note: '名称 家里<b>' },
+    { type: 'row', children: [
+      { type: 'button', label: '换密码', action: { name: 'next' } },
+      { type: 'popup', label: '我的名片', children: [
+        { type: 'qr', text: 'BEGIN:VCARD\\nVERSION:3.0\\nN:王;小明\\nFN:王小明\\nEND:VCARD', label: '扫一扫，存下名片' }] },
+    ] },
+    ...(n ? [{ type: 'qr' as const, text: '长'.repeat(400), label: '整本通讯录' }] : []),
+  ] };
+}
+export async function act(): Promise<void> { await state.set({ key: 'n', value: 1 }); }
 """,
 }
 # 画布里画图片：一张好的能在上面画，一张没有了，一张不许看。画了几笔、坐标存起来
@@ -722,6 +792,9 @@ class Host:
         self.install("album", ALBUM)
         self.install("sketch", SKETCH)
 
+    def codes(self):
+        self.install("codes", CODES)
+
     def notes(self):
         for f in ["笔记/周会.md", "笔记/家里/装修.txt", "笔记/<b>粗/x.jpg", "笔记/末尾有空格 /x.jpg", ".ssh/config"]:
             old(HOME / f)
@@ -762,6 +835,12 @@ class Host:
     def picker(self):
         old(HOME / "别处/旁边的.txt")
         self.install("picker", PICKER)
+
+    def snapper(self):
+        self.install("snapper", SNAPPER)
+
+    def keeper(self):
+        self.install("keeper", KEEPER)
 
     def filler(self):
         self.install("filler", FILLER)

@@ -11,6 +11,7 @@ import * as apps from "/apps.js";
 import * as approvals from "/approvals.js";
 import * as explain from "/explain.js";
 import * as fix from "/fix.js";
+import * as give from "/give.js";
 import { may, meet } from "/guest.js";
 import * as home from "/home.js";
 import { ask, dressed, enter, hear, look, under, watch } from "/look.js";
@@ -19,7 +20,9 @@ import * as auto from "/auto.js";
 import * as me from "/me.js";
 import { drawNav as draw } from "/nav.js";
 import * as phone from "/phone.js";
+import * as prefill from "/prefill.js";
 import * as resources from "/resources.js";
+import * as samples from "/samples.js";
 import * as saved from "/saved.js";
 import * as rules from "/rules.js";
 import * as settings from "/settings.js";
@@ -37,8 +40,10 @@ const pages = [
   ["data", null, saved.show],
   ["share", null, share.show],
   ["received", "收到的应用", share.received],
+  ["give", "交给哪个应用", give.show],
   ["explain", null, explain.show],
   ["wish", "许愿", wish.show],
+  ["sample", "现成的应用", samples.one],
   ["fix", null, fix.one],
   ["timeline", "动态", timeline.show],
   ["approvals", "待批准", approvals.show],
@@ -66,8 +71,8 @@ let wishes = 0;
 
 function drawNav() {
   const n = shared.approvals.length;
-  draw(nav, { page: small() && current.name ? { ...current, name: moves.under(current.name, current.tab) } : current, approvals: n, wishes, online: shared.online, apps: shared.apps });
-  seat();
+  const { name, id, tab } = current;
+  if (draw(nav, { page: { name: small() && name ? moves.under(name, tab) : name, id }, approvals: n, wishes, online: shared.online, apps: shared.apps })) seat();
   document.title = `${n > 0 ? `（${n} 个待批准）` : ""}${current.title ?? "wishledger"}`;
 }
 
@@ -107,33 +112,39 @@ async function show(focus = true) {
   /** 放上去，滚到 `y`；第一次放时才动。 */
   const put = async (y, ...content) => {
     await go.out;
+    await moves.free(go.out);
     if (current !== here) return;
     const first = how;
     how = "none";
     await effects.swap({ how: first, was, now: name, app: id }, () => {
       if (current !== here) return;
-      moves.drop();
-      enter(name, id);
-      effects.at(name, dressed(name, id), tab);
-      // 换掉离开时的样子：变了的平滑让开，不跳
+      // 离开时的样子，手势露出来时在后面，不然已经放上来了
+      const old = document.getElementById("behind") ?? main;
       const change = () => {
+        moves.drop(y !== undefined);
+        enter(name, id);
+        effects.at(name, dressed(name, id), tab);
         fill(main, content);
         if (y !== undefined) window.scrollTo(0, y);
       };
-      if (go.nodes && first === "none" && here.early) effects.ease(main, change);
+      // 换掉它：变了的平滑让开，不跳
+      if (go.nodes && first === "none" && content[0] !== go.nodes) effects.ease(old, main, change);
       else change();
     });
   };
   try {
     // 有的页面不用等
     const drawing = Promise.resolve(f(root, { id, query, shared, reload: () => current === here && show(false) }));
-    drawing.catch(() => {});
+    let drawn = false;
+    drawing.then(() => { drawn = true; }, () => {});
     let early = go.nodes;
     if (!early && focus && await Promise.race([drawing.then(() => false), new Promise((r) => setTimeout(r, small() ? 100 : 250, true))])) {
       early = [up(), waiting()];
     }
+    // 手势还在把旧的移走：等它的时候多半已经画好了，那就只换一次
+    await go.out;
+    if (drawn) early = undefined;
     if (early) await put(go.y ?? 0, early);
-    here.early = true;
     const page = await drawing;
     if (current !== here) {
       page?.stop?.();
@@ -142,9 +153,10 @@ async function show(focus = true) {
     Object.assign(here, page);
     drawNav();
     // 先放的那一份可能已经滚过
-    await put(!focus ? undefined : go.nodes ? window.scrollY : go.y ?? 0, up(), root);
+    await put(!focus ? undefined : early && go.nodes ? window.scrollY : go.y ?? 0, up(), root);
     if (current !== here) return;
     here.done = true;
+    here.shown?.();
   } catch (e) {
     if (current !== here) return;
     if (e.code === "logged-out") return loggedOut();
@@ -153,6 +165,11 @@ async function show(focus = true) {
     await put(focus ? 0 : undefined, h("div", { class: "page" }, empty("这一页没有打开",
       h("p", {}, message(e)), button("再试一次", () => show()))));
     if (current !== here) return;
+    if (e.code === "offline") {
+      // 恢复以后自己再打开，不用等用户点
+      online(false);
+      here.changed = () => show(false);
+    }
   }
   if (focus && (go.y !== undefined || !here.focus?.())) main.focus({ preventScroll: true });
 }
@@ -280,7 +297,7 @@ watch(async () => {
   drawNav();
 });
 
-/** 外面交来的文件。还没登录完时先留着，登录完就看它。 */
+/** 外面交来的：应用文件，或分享来的 `{ shared }`。还没登录完时先留着，登录完就看它。 */
 let early;
 async function start() {
   // 返回手势露出的上一页，照它自己的样子
@@ -291,10 +308,11 @@ async function start() {
     effects.under({ page: name, lit: dressed(name, id), tab, color });
   });
   let ready = false;
-  const got = (file) => {
+  const got = (it) => {
     if (ended) return;
-    if (ready) share.take(file);
-    else early = file;
+    if (!ready) early = it;
+    else if (it.shared) give.take(it.shared);
+    else share.take(it);
   };
   // 桌面版的外壳给的：{name, text} 或 {name, error}。用 `preventDefault` 告诉它接到了，没接到的它会再给
   window.addEventListener("wishledger-file", (e) => {
@@ -303,8 +321,8 @@ async function start() {
     got(error === undefined ? { name, file: new Blob([text]) } : { name, error });
   });
   const ask = async () => {
-    const file = await phone.received().catch((e) => void (e.code || console.error(e)));
-    if (file) got(file);
+    const it = await phone.received().catch((e) => void (e.code || console.error(e)));
+    if (it) got(it);
   };
   window.addEventListener("wishledger-received", ask);
   share.dropping(() => ready && !ended && !barred && may("import_app"));
@@ -325,7 +343,16 @@ async function start() {
     online(false);
   }
   if (onPhone()) await ask();
-  if (early) {
+  // 开着相机时系统收回过界面：照片交回来以后，回到原来那张表单接着填
+  if (onPhone()) phone.photoBack().then((back) => {
+    if (!back || ended) return;
+    prefill.put(back.app, back);
+    const at = `#/open/${encodeURIComponent(back.app)}`;
+    // 别的 app 刚交来的先看
+    if (location.hash !== at && !early) location.hash = at;
+  }).catch((e) => void (e.code || console.error(e)));
+  if (early?.shared) history.replaceState(null, "", await give.hold(early.shared));
+  else if (early) {
     share.hold(early);
     history.replaceState(null, "", "#/received");
   }

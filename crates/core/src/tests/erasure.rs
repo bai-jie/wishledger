@@ -871,6 +871,8 @@ impl World {
             choice: Choice::Deny,
             seen: None,
             per_day: None,
+            lasts: None,
+            only_action: None,
             active: false,
         });
         e.fail(Command::SetOptional {

@@ -175,6 +175,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/shell.css" => css(file!("shell.css")),
         "/view.css" => css(file!("view.css")),
         "/effects.css" => css(file!("effects.css")),
+        // 小样，怎么来的见 tests/sample_looks.rs
+        "/sample-looks.json" => ("application/json", file!("sample-looks.json").as_bytes()),
         "/icon.svg" => ("image/svg+xml", file!("icon.svg").as_bytes()),
         "/main.js" => js(file!("main.js")),
         "/api.js" => js(file!("api.js")),
@@ -209,6 +211,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/canvas-prelude.js" => js(&CANVAS),
         "/engine.wasm" => ("application/wasm", engine::WASM),
         "/pictures.js" => js(file!("pictures.js")),
+        "/qr.js" => js(file!("qr.js")),
         "/widgets.js" => js(file!("widgets.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
@@ -222,6 +225,8 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/trial.js" => js(file!("trial.js")),
         "/saved.js" => js(file!("saved.js")),
         "/share.js" => js(file!("share.js")),
+        "/prefill.js" => js(file!("prefill.js")),
+        "/give.js" => js(file!("give.js")),
         "/uninstall.js" => js(file!("uninstall.js")),
         "/resources.js" => js(file!("resources.js")),
         "/settings.js" => js(file!("settings.js")),
@@ -275,6 +280,7 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
     use Command::*;
     match c {
         Permissions { .. }
+        | BundledApp { .. }
         | UpdateBundled { .. }
         | MuteBundled { .. }
         | SetPermission { .. }
@@ -646,15 +652,10 @@ impl Web {
                 Err(e) => error(e),
             },
             SAMPLE => {
-                let find = |s: Sample| {
-                    (bundled::packages().iter())
-                        .find(|p| p.manifest.id == s.sample)
-                        .cloned()
-                        .ok_or(invalid("没有这个样例"))
-                };
+                let find = |s: Sample| bundled::found(&s.sample).ok_or(invalid("没有这个样例"));
                 match body(content).and_then(find) {
                     Ok(p) => {
-                        let package = Box::new(p);
+                        let package = Box::new(p.clone());
                         self.run(from, Command::Install { package })
                     }
                     Err(e) => error(e),
@@ -690,17 +691,10 @@ impl Web {
         let Response::Home(home) = self.system.execute(Command::Home {})? else {
             return Err(invalid("内部错误"));
         };
-        let samples: Vec<_> = (bundled::packages().iter())
-            .map(|p| {
-                let m = &p.manifest;
-                let (icon, color) = m.look();
-                json!({"id": m.id, "name": m.name, "description": m.description, "icon": icon, "color": color, "ui": m.ui.is_some()})
-            })
-            .collect();
         let mut now = json!({
             "approvals": approvals,
             "last_record": self.system.last_record()?,
-            "samples": samples,
+            "samples": bundled::samples(),
             "look": self.system.look_now()?,
             "home": home,
             // 待批准的页面用来看出“实际位置”和写的是不是同一处

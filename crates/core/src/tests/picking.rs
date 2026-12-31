@@ -424,3 +424,26 @@ fn examples_pick_by_name() {
     let r = e.fail(Command::Install { package: p.into() });
     assert!(r.message.contains("{\"picked\": \"file\"}"), "{r:?}");
 }
+
+/// 要照片的字段：只能是 file，能看它的权限也要写；自动试的时候交的是图片的文件名。
+#[test]
+fn a_photo_is_a_picked_picture() {
+    let e = Env::with(can_answer);
+    let with = |permission: &str, field: &str| {
+        let mut p = app(json!({"triggers": [], "permissions": {permission: [{"picked": "file"}]}}));
+        p.sources.insert(
+            "main".into(),
+            format!(
+                "export async function view(): Promise<View> {{ return {{ type: 'form', action: {{ name: 'go' }}, submit: '记', fields: [{{ name: 'bill', label: '收据', {field}, photo: true, required: true }}] }}; }}
+                 export async function act(a: UiAction) {{ if (!a.values.bill.endsWith('.jpg')) throw new Error('不是图片：' + a.values.bill); return a.values.bill; }}"
+            ),
+        );
+        Command::Install { package: p.into() }
+    };
+    let r = e.fail(with("fs.read_image", "kind: 'text'"));
+    assert!(r.message.contains("photo 只能和 kind"), "{r:?}");
+    let r = e.fail(with("fs.read", "kind: 'file'"));
+    let want = "\"fs.read_image\": [{\"picked\": \"file\"}]";
+    assert!(r.message.contains(want), "{r:?}");
+    e.run(with("fs.read_image", "kind: 'file'"));
+}

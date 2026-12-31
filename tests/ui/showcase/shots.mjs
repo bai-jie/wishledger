@@ -81,6 +81,8 @@ async function worker() {
         const height = await page.evaluate(() => document.documentElement.scrollHeight);
         if (height > viewport.height) await page.setViewport({ ...viewport, height: Math.min(height, 8000) });
       }
+      // 小样快看得到时才画；画不出来的只有图标，等一会儿就算了
+      await page.waitForFunction(() => [...document.querySelectorAll(".sample-look")].every((e) => e.querySelector(".sample-frame") || e.getClientRects().length === 0), { polling: 50, timeout: 2000 }).catch(() => {});
       // 动画截最后的样子；一直在转的停不到最后，不管它
       await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => {
         for (const a of document.getAnimations()) try { a.finish(); } catch { /* 没有最后 */ }

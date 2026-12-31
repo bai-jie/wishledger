@@ -36,7 +36,9 @@ use crate::{
 /// 25：打开旧数据时会升级；设置表里记着升级前的备份。密钥可以是完整的网址，`apps` 的 `pending` 里有为它选的自动提交。
 /// 又有 `llm.ask` 的 `messages`、`stopped`，部件 `chat`。
 /// 外观多了材质、透明程度、底栏的样子等几项。清单和“允许”的规则可以有 `limits`。
-pub const FORMAT_VERSION: u32 = 25;
+/// 26：“允许”的规则、为待启用的版本选的自动提交可以有 `until`、`when`；清单和规则的限定可以有 `when`，
+/// 清单里读取网页的也可以有限定。
+pub const FORMAT_VERSION: u32 = 26;
 /// 一个值写成 JSON 超过这个长度就与记录分开存。
 const INLINE_LIMIT: usize = 4096;
 /// 最多往里拆几层：第一层是记录自己的字段，更里面的如 `/reply/ok/diff`。

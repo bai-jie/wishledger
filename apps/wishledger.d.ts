@@ -495,6 +495,14 @@ type View = {
   alt: string;
   /** 图下面的话 */
   caption?: string | null;
+} | /** 二维码，由系统画，给别的手机扫：连 Wi-Fi、打开网址、存名片。用户能展开看里面写了什么 */ {
+  type: "qr";
+  /** 扫出来的文字，最多 1000 字节（汉字一个算 3 字节） */
+  text: string;
+  /** 扫了会怎样，如 "扫一扫，连家里的 Wi-Fi" */
+  label: string;
+  /** 下面补充的一句，如 Wi-Fi 的名称 */
+  note?: string | null;
 } | {
   type: "list";
   /** 这一组的标题，如日期 */
@@ -708,6 +716,8 @@ type Field = {
   label: string;
   /** file 是由用户当场选一个文件，值是文件名；`act` 里用 `fs.read` 等读它，`path` 写 `picked:字段名`，那项权限写 `[{"picked": "file"}]` */
   kind: FieldKind;
+  /** 只用于 file：要的是一张照片。手机上用户可以当场拍，也可以从相册选；电脑上选一个图片文件。用 `fs.read_image` 读 */
+  photo?: boolean;
   /** 一开始填着的 */
   value?: string | null;
   required?: boolean;

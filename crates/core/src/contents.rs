@@ -1333,7 +1333,11 @@ const COMMAND_FIELDS: &[&str] = &[
     "/optional",
     "/refuse",
     "/always/most",
+    "/always/lasts",
+    "/always/only_action",
     "/per_day/most",
+    "/lasts",
+    "/only_action",
     "/choice",
     "/on",
     "/days",
@@ -1435,7 +1439,7 @@ fn kept(kind: &str, b: &Value, capability: &str) -> Value {
             for (k, x) in numbers.as_object().into_iter().flatten() {
                 // 这几样的字符串都是代号
                 if !x.is_string()
-                    || ["choice", "optional", "device", "rights"].contains(&k.as_str())
+                    || ["choice", "lasts", "optional", "device", "rights"].contains(&k.as_str())
                 {
                     v[k] = x.clone();
                 }

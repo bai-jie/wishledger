@@ -8,7 +8,10 @@
       编号里加 dark 截深色的，加 simple 截不要动、不要透明的，加 large 截大字的，加 scroll 截往下滚了一点的，加 wear=glass 全都换上 look.glass 那套外观（tonal 等同理）；
       并列出脚本错误、横向溢出、不合布局约定的（docs/interaction.md）、没有准备的回复；要 Docker，镜像和 UI_BROWSER 都和 run.py 的一样
   python3 tests/ui/showcase.py --shots 输出目录 --frames [状态…]
-      不截图，量不用显卡时滚动、换页每帧要多久（不写状态就量首页，约一分钟）
+      不截图，量不用显卡时滚动、换页每帧要多久（不写状态就量首页，约一分钟；加 slow=4 把处理器放慢到四分之一，更像手机）
+  python3 tests/ui/showcase.py --shots 输出目录 --cost [动作、外观或次数…]
+      不截图，量手机上滚动、换页、拖面板这些动作，每一帧主线程、样式、排版、绘制、合成各花多久（一次约一分钟）；
+      数字存在 cost.json，输出目录里有 before.json（改之前的那一份）就并排比较。机器空着时才准
 
 用的就是真正的前端（crates/core/src/web/assets/），只把 api.js 换成 showcase/api.js。
 示意数据在 showcase/states/，写法见那里的 README.md；和 Rust 的类型由
@@ -100,8 +103,8 @@ def shots(url, out, only, script="shots.mjs"):
         return subprocess.run(
             ["docker", "run", "--rm", "--init", "--name", name, "--network", "host", "-u", f"{os.getuid()}:{os.getgid()}",
              "-e", "HOME=/tmp", "-e", "TZ=Asia/Shanghai", "-e", f"UI_BROWSER={BROWSER}", "-v", f"{HERE}:/ui:ro", "-v", f"{out}:/out", "-w", "/out",
-             # 量帧时间时只给四个核，更像平常的电脑
-             *(["--cpus", "4"] if script != "shots.mjs" else []), IMAGE, "node", f"/ui/showcase/{script}", url, *only]).returncode
+             # 量帧时间时只给四个核，更像平常的电脑；cost.mjs 同时开三个浏览器，每个也是四个
+             *{"frames.mjs": ["--cpus", "4"], "cost.mjs": ["--cpus", "12", *(["-e", f"TRACE={os.environ['TRACE']}"] if os.environ.get("TRACE") else [])]}.get(script, []), IMAGE, "node", f"/ui/showcase/{script}", url, *only]).returncode
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
 
@@ -111,6 +114,7 @@ def main():
     p.add_argument("--port", type=int)
     p.add_argument("--shots", type=pathlib.Path, metavar="输出目录")
     p.add_argument("--frames", action="store_true", help="和 --shots 一起用：不截图，量滚动、换页时每帧的时间")
+    p.add_argument("--cost", action="store_true", help="和 --shots 一起用：不截图，量各种动作每一帧做了多少事")
     p.add_argument("only", nargs="*", help="只截这些状态或组")
     a = p.parse_args()
     port = a.port if a.port is not None else 0 if a.shots else 8790
@@ -121,7 +125,7 @@ def main():
     url = f"http://127.0.0.1:{server.server_port}"
     if a.shots:
         threading.Thread(target=server.serve_forever, daemon=True).start()
-        sys.exit(shots(url, a.shots.resolve(), a.only, "frames.mjs" if a.frames else "shots.mjs"))
+        sys.exit(shots(url, a.shots.resolve(), a.only, "frames.mjs" if a.frames else "cost.mjs" if a.cost else "shots.mjs"))
     print(f"展示页：{url}/showcase/  （Ctrl-C 结束）", flush=True)
     try:
         server.serve_forever()

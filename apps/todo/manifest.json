@@ -1,11 +1,11 @@
 {
   "id": "todo",
-  "version": 1,
+  "version": 2,
   "name": "待办",
   "description": "记下要做的事，排到哪天做，到点提醒你，做完了勾掉",
   "icon": "checklist",
   "color": "teal",
-  "ui": { "actor": "main" },
+  "ui": { "actor": "main", "receives": [{ "action": "add", "text": "title" }] },
   "permissions": {
     "state": true,
     "remind": true

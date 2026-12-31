@@ -4,9 +4,10 @@
 import { appBar } from "/appbar.js";
 import { colored } from "/effects.js";
 import { opened } from "/look.js";
-import { run, runWithFiles } from "/api.js";
+import { onPhone, run, runWithFiles } from "/api.js";
 import { action, button, empty, escape, feel, fill, h, hush, message, turns, u } from "/dom.js";
-import { firstReminder, hearing } from "/phone.js";
+import { firstReminder, hearing, photo } from "/phone.js";
+import * as prefill from "/prefill.js";
 import { board } from "/widgets.js";
 import { watchTap } from "/asking.js";
 import { skipped } from "/apps.js";
@@ -152,6 +153,7 @@ export async function show(root, { id, reload, shared }) {
   const queue = queueOf(id);
   const begin = turns();
   const paint = board({ act, enabled: () => drawn?.enabled, busy: queue.doing, stale: later, look: searchFor, code: () => run("app_canvas", { app: id, version: drawn.version }), picture: (which) => run("app_picture", { app: id, drawing, ...which }),
+    photo: onPhone() ? photo : undefined,
     // 面板弹出时，下面的都点不了：没做成的要在面板里说
     chat: {
       progress: (request, from) => run("chat_progress", { app: id, request, from }),
@@ -423,18 +425,22 @@ export async function show(root, { id, reload, shared }) {
       // 画布里自己记的不打断；真的慢了才说
       const slow = from === "chat" ? undefined : setTimeout(() => queue.page?.working(), from === "canvas" ? 3000 : 700);
       const tap = crypto.randomUUID();
-      queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true) });
+      // 对话、画布发来的，再做一次要由它们自己来
+      queue.tap = watchTap({ tap, label, here: () => !!queue.page, home: shared.home_folder, told: (mine, others) => queue.page?.working(mine, others, true), repeat: !from });
+      let again = false;
       try {
         const args = { app: id, version, action: a.name, data: a.data ?? null, values, label, tap };
         const d = await (files.size > 0 ? runWithFiles("app_act", args, files) : run("app_act", args));
         clearTimeout(slow);
-        queue.tap.end();
-        if (!d.entry.input_error && !d.entry.error) paint.submitted(key, values, files);
-        if (queue.page) queue.page.done(d, from);
+        // 前面已经做了一些的，不替他再做一遍
+        again = await queue.tap.end() && !d.entry.did;
+        if (!again && !d.entry.input_error && !d.entry.error) paint.submitted(key, values, files);
+        if (again) waited();
+        else if (queue.page) queue.page.done(d, from);
         else if (d.entry.input_error || d.entry.error) late(failure(d.entry), " ", link(d.entry.run_id, "看详情"));
       } catch (e) {
         clearTimeout(slow);
-        queue.tap.end();
+        await queue.tap.end();
         const what = REFUSED.includes(e.code) ? [h("strong", {}, "没有做："), u(message(e))] : unknown(e);
         if (queue.page) queue.page.tell("bad", what);
         else late(what);
@@ -443,6 +449,7 @@ export async function show(root, { id, reload, shared }) {
         queue.tap = null;
         await queue.page?.renew(queue.page === page ? back : undefined);
       }
+      if (again && !stopped) act(a, values, label, key, { from, files });
     });
   }
 
@@ -456,11 +463,24 @@ export async function show(root, { id, reload, shared }) {
   draw(true);
   rouse();
   if (queue.doing.size > 0) working();
+  /** 有替用户先填好的：放进表单，他看过再交。 */
+  const bring = () => {
+    const ready = prefill.take(id);
+    if (!ready) return;
+    if (!paint.bring(ready)) tell("bad", h("strong", {}, "没有放进去："), h("span", {}, "它现在的界面上没有那张表单。"));
+    else if (ready.says) tell("", h("span", {}, ready.says));
+  };
+  let deaf = () => {};
   return {
     title: `应用“${escape(info.name)}”`,
     changed: later,
+    shown: () => {
+      deaf = prefill.hear(bring);
+      bring();
+    },
     stop: () => {
       stopped = true;
+      deaf();
       if (queue.page === page) queue.page = null;
       queue.tap?.leave();
       paint.stop();

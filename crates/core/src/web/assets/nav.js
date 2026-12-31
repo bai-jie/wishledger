@@ -8,7 +8,7 @@ import { look } from "/look.js";
 /** 哪一页算在哪一项下面。 */
 const under = {
   apps: "apps", app: "apps", open: "apps", explain: "apps", data: "apps",
-  wish: "wish",
+  wish: "wish", sample: "wish",
   timeline: "timeline", fix: "timeline",
   me: "me", approvals: "me", rules: "me", auto: "me", resources: "me", settings: "me", place: "me", look: "me", phone: "me", help: "me", about: "me",
 };
@@ -22,12 +22,19 @@ const full = (sign) => { const e = icon(`${sign}-full`); e.classList.add("full")
 /** 打开应用最短的路：有界面的打开界面，还差一步的去补上，其余看它自己的一页。 */
 export const placeOf = (a) => `#/${a.ui && a.active && !a.next_step ? "open" : "app"}/${encodeURIComponent(a.app)}`;
 
+/** 现在画着的是照什么画的。 */
+let drawn;
+/** 画导航；和现在的一样就不画，返回 false。 */
 export function drawNav(nav, { page, approvals, wishes, online, apps }) {
+  const { nav: order, pinned: chosen } = look();
+  const at = partOf(page.name);
+  const pinned = chosen.map((id) => apps.find((a) => a.app === id)).filter(Boolean);
+  const on = at === "apps" && pinned.find((a) => a.app === page.id)?.app;
+  const now = JSON.stringify([at, page.name === "approvals", on, approvals, wishes, online, order, pinned]);
+  if (now === drawn) return false;
+  drawn = now;
   const focused = nav.contains(document.activeElement) && document.activeElement.getAttribute("href");
   const counts = { me: [approvals, `，${approvals} 个请求等你批准`], wish: [wishes, `，${wishes} 个问题等你回答`] };
-  const at = partOf(page.name);
-  const pinned = look().pinned.map((id) => apps.find((a) => a.app === id)).filter(Boolean);
-  const { nav: order } = look();
   const sorted = [...items].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b));
   fill(nav,
     h("p", { class: "brand" }, "wishledger"),
@@ -39,9 +46,10 @@ export function drawNav(nav, { page, approvals, wishes, online, apps }) {
     approvals > 0 && h("a", { class: "nav-ask", href: "#/approvals", "aria-current": page.name === "approvals" ? "page" : undefined },
       icon("approve"), h("span", {}, "待批准"), h("span", { class: "count" }, approvals)),
     pinned.length > 0 && h("div", { class: "nav-pinned" }, h("p", {}, "固定的应用"),
-      h("ul", {}, pinned.map((a) => h("li", {}, h("a", { href: placeOf(a), "aria-current": page.id === a.app && at === "apps" ? "page" : undefined },
+      h("ul", {}, pinned.map((a) => h("li", {}, h("a", { href: placeOf(a), "aria-current": on === a.app ? "page" : undefined },
         tile(a, "small"), u(a.name)))))),
     // 从别的设备来看的，最上面一条写着连没连上
     !guest() && h("p", { class: `connection ${online ? "" : "lost"}`, role: "status" }, online ? "后台在运行" : "连不上后台"));
   if (focused) nav.querySelector(`a[href="${CSS.escape(focused)}"]`)?.focus();
+  return true;
 }

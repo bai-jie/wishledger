@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     bounds::{MAX_DEPTH, check_text_up_to},
     builtin::{Overlay, state::check_data},
-    capability::to_value,
+    capability::{LLM, to_value},
     command::{CommandError, CommandErrorCode, CommandResult, InstallResult, ItemProblem},
     contract_file::ContractFile,
     core::Core,
@@ -25,7 +25,7 @@ use crate::{
         Config, Example, Manifest, Package, PermissionSpec, ScopeItem, SettingKind, check_setting,
     },
     picking::{self, WHAT},
-    review::{HAS_UI, about, trigger_texts},
+    review::{about, trigger_texts, ui_texts},
     text::json_text,
     ui::look::{Color, Icon},
     uninstall::{AppData, data_of},
@@ -284,20 +284,28 @@ fn stays(m: &Manifest, key: &str) -> bool {
     matches!(kind, Some(SettingKind::Secret | SettingKind::Folder))
 }
 
-/// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置。
-fn asked_for(p: &Package) -> Vec<String> {
+/// 清单里申请的权限，一项一行。范围照清单写，设置决定的只说是哪个设置；`fresh`：装上时设置都是默认的，把默认值也写出来。
+pub(crate) fn asked_for(
+    p: &Package,
+    fresh: bool,
+    contract: impl Fn(&str, &ContractFile) -> String,
+) -> Vec<String> {
     let m = &p.manifest;
     let item = |i: &ScopeItem| match i {
         ScopeItem::Literal(s) => s.clone(),
         ScopeItem::Setting { setting } => {
-            let title = m.settings.get(setting).map_or(setting, |s| &s.title);
-            format!("设置“{title}”决定的")
+            let spec = m.settings.get(setting);
+            let title = spec.map_or(setting, |s| &s.title);
+            match spec.and_then(|s| s.default.as_ref()) {
+                Some(value) if fresh => format!("{value}（设置“{title}”，可以改）"),
+                _ => format!("设置“{title}”决定的"),
+            }
         }
         ScopeItem::Picked { .. } => WHAT.into(),
     };
     let lines = |(k, spec): (&String, &PermissionSpec)| -> Vec<String> {
         let what = match p.contracts.get(k) {
-            Some(c) => format!("它自己说是：{}", c.title),
+            Some(c) => contract(k, c),
             None => about(k).into(),
         };
         match spec {
@@ -319,7 +327,12 @@ fn asked_for(p: &Package) -> Vec<String> {
             }
         }
     };
-    m.permissions.iter().flat_map(lines).collect()
+    // 用模型不写在权限里，写了用途就有
+    let uses: Vec<_> = m.llm_uses.values().map(|u| &*u.title).collect();
+    let model = format!("{LLM}（{}）：{}", about(LLM), uses.join("、"));
+    (m.permissions.iter().flat_map(lines))
+        .chain((!uses.is_empty()).then_some(model))
+        .collect()
 }
 
 /// 文件里的设置，用得了的和用不了的。
@@ -455,7 +468,7 @@ impl Core {
             Some(a) => Some(self.app_info(a)?.name),
         };
         let mut triggers = trigger_texts(m, None);
-        triggers.extend(m.ui.iter().map(|_| HAS_UI.into()));
+        triggers.extend(ui_texts(m));
         let titled = |k: &String| match m.settings.get(k) {
             Some(s) => format!("{k}（{}）", s.title),
             None => k.clone(),
@@ -470,7 +483,7 @@ impl Core {
             color,
             kind: f.kind,
             exported_at,
-            permissions: asked_for(&p),
+            permissions: asked_for(&p, false, |_, c| format!("它自己说是：{}", c.title)),
             triggers,
             settings: f.settings.keys().take(MAX_LISTED).map(titled).collect(),
             data: AppData {

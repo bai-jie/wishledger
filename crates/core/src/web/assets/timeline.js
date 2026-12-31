@@ -4,7 +4,7 @@ import { run } from "/api.js";
 import {
   action, block, button, confirm, empty, exact, failure, fill, h, inlineOrBlock, list as ul, message, named, toast, turns, u,
 } from "/dom.js";
-import { skipped } from "/apps.js";
+import { skipped, takenBack } from "/apps.js";
 import { deleteContents, ERASED } from "/contents.js";
 import { fixing } from "/fix.js";
 import { tile } from "/icons.js";
@@ -248,7 +248,7 @@ function entryRow(e, today) {
     // 顺利的说一声就够了；有没恢复的，或它还会自己再做的，要停下来说
     const { r } = did;
     if (r.done.length > 0 && r.skipped.length === 0 && (!r.enabled || e.kind === "action")) toast([`撤销了 ${r.done.length} 项`, undoLimits(now)].filter(Boolean).join("，"));
-    else await confirm({ title: "撤销的结果", body: undone(r, now), ok: "知道了" });
+    else await confirm({ title: undid(r), body: undone(r, now, d.operations), ok: "知道了", told: true });
   }, { "aria-label": `撤销：${e.summary.slice(0, 40)}` }, "正在撤销…"));
   const row = h("li", { class: "entry-row", "data-run": e.run_id }, head, undo, body);
   return row;
@@ -289,7 +289,7 @@ function runDetail(d, renew, body, merged, heading) {
   };
   const undo = (args) => async () => {
     const did = await undoing(d, args);
-    if (did) redraw(did.fresh, undone(did.r, did.fresh.entry));
+    if (did) redraw(did.fresh, undone(did.r, did.fresh.entry, ops, Number(heading.slice(1))));
   };
   const erase = (what, title, also) => async () => {
     if (await deleteContents(what, title, also)) redraw(await run("run", { run: e.run_id }));
@@ -324,16 +324,18 @@ function runDetail(d, renew, body, merged, heading) {
 
 const fact = (name, value) => [h("dt", {}, name), h("dd", {}, value)];
 
-function undone(r, e) {
+const undid = (r) => (r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成");
+
+/** `level`：标题是第几级；放在对话框里的不写，对话框自己有。 */
+function undone(r, e, ops, level) {
   const still = h("p", {}, "应用还在启用中，下次运行可能又会这样做。",
     action("停用它", async () => {
       await run("disable", { app: e.app_id });
       fill(still, "应用停用了，不会再自己运行。");
     }, { needs: "disable" }, "正在停用…"));
   return h("div", { class: "result", role: "status" },
-    h("strong", {}, r.done.length > 0 ? `撤销了 ${r.done.length} 项` : "没有撤销成"),
-    ul(r.done.map((x) => exact(x)), "plain"), skipped(r),
-    r.removed_dirs.length > 0 && [h("p", {}, "顺便删掉了已经空了的文件夹："), ul(r.removed_dirs.map((x) => exact(x)), "plain")],
+    level && h(`h${level}`, {}, undid(r)), takenBack(r.done, ops, `h${(level ?? 2) + 1}`), skipped(r),
+    r.removed_dirs.length > 0 && h("p", {}, "顺便删掉了已经空了的文件夹：", r.removed_dirs.map((x, i) => [i > 0 && "、", exact(x)])),
     r.done.length > 0 && undoLimits(e) && h("p", {}, undoLimits(e), "。"),
     r.enabled && still);
 }

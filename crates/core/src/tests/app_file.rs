@@ -688,9 +688,13 @@ fn looking_at_a_file_changes_nothing() {
     let mut m = json!(f.manifest);
     m["permissions"]["fs.read"] = read;
     m["ui"] = json!({"actor": "main"});
+    m["llm_uses"] = json!({"sum": {"title": "总结成几句话"}});
     let mut f3 = f.clone();
     f3.manifest = serde_json::from_value(m).unwrap();
     let all = inspect(&e, &f3).unwrap().permissions;
+    // 要用模型的，不在清单的权限里，也要看得到
+    let model = all.iter().find(|x| x.starts_with("llm.ask（")).unwrap();
+    assert!(model.ends_with("：总结成几句话"), "{model}");
     let lines: Vec<_> = all.iter().filter(|x| x.starts_with("fs.read")).collect();
     assert_eq!(lines.len(), 2, "{all:?}");
     assert!(

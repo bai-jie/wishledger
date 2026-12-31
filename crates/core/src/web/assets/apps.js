@@ -9,7 +9,6 @@ import { guest, may, onlyThere } from "/guest.js";
 import { needs } from "/phone.js";
 import { cannotDraw, failedRun, lastFailure } from "/fix.js";
 import { IN_RECORDS, arrival } from "/saved.js";
-import { update } from "/samples.js";
 import { sharePage } from "/share.js";
 import { leaving, missing } from "/uninstall.js";
 import { afterSeen } from "/approvals.js";
@@ -105,7 +104,7 @@ export async function one(root, { id }) {
         ready && more(info, redraw)),
         info.description && h("p", { class: "hint" }, u(info.description))),
       ready && h("div", { class: "buttons wide" }, controls(info, review, redraw)),
-      info.bundled_update && newer(info),
+      info.bundled_update && newer(info, redraw),
       info.paused_reason && h("div", { class: "risk" }, h("strong", {}, "系统暂停了它："), u(info.paused_reason)),
       info.watch_problem && h("div", { class: "risk" }, h("strong", {}, "现在不会因新文件运行："), u(info.watch_problem)),
       info.failures > 0 && h("div", { class: "risk" },
@@ -146,12 +145,15 @@ const waitingThere = (info) => h("section", { class: "steps", "aria-labelledby":
   h("div", { class: "folds" }, h("a", { class: "fold", href: `#/wish?app=${encodeURIComponent(info.app)}` }, "让模型接着改")));
 
 /** 它是附带的，程序里带的比正在用的新。 */
-const newer = (info) => h("section", { class: "result app-newer", "aria-labelledby": "newer", needs: "update_bundled" },
+const newer = (info, redraw) => h("section", { class: "result app-newer", "aria-labelledby": "newer", needs: "update_bundled" },
   h("h2", { id: "newer" }, `附带的有新版（版本 ${info.bundled_update.version}）`),
   h("p", {}, info.bundled_update.changed
     ? "你改过它，更新会换成附带的，改过的地方就没有了；改过的版本还在，能换回。"
     : "先给你看改了什么、要不要更多权限，你同意才换。", "设置和保存的数据都留着。"),
-  h("div", { class: "buttons" }, update(info)));
+  h("div", { class: "buttons" }, action("更新", async () => {
+    await run("update_bundled", { app: info.app });
+    await redraw();
+  }, { "aria-label": `更新${escape(info.name)}` }, "正在检查…")));
 
 /**
  * 按设置行事的按钮。设置改了还没保存就先不做：做的不会是用户以为的那样，做完换了一步，填的也没了。
@@ -526,19 +528,29 @@ const isMove = (i) => i.capability === "fs.move" && typeof i.args.from === "stri
   && i.preview.summary === `把 ${i.args.from} 移动到 ${i.args.to}` && !elsewhere(i);
 /** 经过符号链接等，实际位置和写的不是一处。 */
 const elsewhere = (i) => i.capability === "fs.move" && i.preview.resources.some((r, n) => !r.value.endsWith(String([i.args.from, i.args.to][n]).replace(/^~/, "")));
-function moved(items) {
+function moved(items, { move = "移到", old = "原来叫", most = items.length, heading = "h3" } = {}) {
   const to = new Map();
   for (const i of items) {
     const [folder] = parts(i.args.to);
     if (!to.has(folder)) to.set(folder, []);
     to.get(folder).push(i);
   }
-  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h("h3", {}, `移到 `, exact(folder), `，${all.length} 个`),
-    h("ul", { class: "rows" }, all.map((i) => {
-      const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
-      return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
-        h("p", { class: "hint" }, "从 ", exact(from), was !== name && ["，原来叫 ", exact(was)]));
-    }))));
+  const rows = (some) => h("ul", { class: "rows" }, some.map((i) => {
+    const [[from, was], [, name]] = [parts(i.args.from), parts(i.args.to)];
+    return h("li", {}, h("p", {}, exact(name), " ", !i.undoable && tag(["不能撤销", "warn"])),
+      h("p", { class: "hint" }, "从 ", exact(from), was !== name && [`，${old} `, exact(was)]));
+  }));
+  return [...to].map(([folder, all]) => h("section", { class: "moves" }, h(heading, {}, `${move} `, exact(folder), `，${all.length} 个`),
+    rows(all.slice(0, most)),
+    all.length > most && h("details", {}, h("summary", {}, `还有 ${all.length - most} 个`), rows(all.slice(most)))));
+}
+
+/** 撤销了的：移回去的按文件夹分开，和移的时候一样；别的照核心写的。`ops`：那次运行的操作；`heading`：小标题是第几级。 */
+export function takenBack(done, ops, heading) {
+  const back = new Map(ops.filter((o) => o.capability === "fs.move" && o.args).map((o) => [`把 ${o.args.to} 移回 ${o.args.from}`, o.args]));
+  const others = done.filter((x) => !back.has(x));
+  const moves = done.filter((x) => back.has(x)).map((x) => ({ args: { from: back.get(x).to, to: back.get(x).from }, undoable: true }));
+  return [moved(moves, { move: "移回", old: "刚才叫", most: 5, heading }), others.length > 0 && ul(others.map((x) => exact(x)), "plain")];
 }
 
 /** 预演中没成的，核心写成“能力：原因”。 */

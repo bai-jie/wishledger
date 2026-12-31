@@ -188,11 +188,20 @@ const base64 = (file) => new Promise((done, failed) => {
 
 /**
  * 问安卓版的外壳：`status` 手机上打开了哪些、`ask` 去系统里打开、`keep` 保持运行、
+ * `photo` 拍一张或选一张照片，`photo-back` 界面被系统收回过、回来以后还有没有放回去的；
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
  * `share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
  */
-export const shell = (what, args = {}) => post(`/shell/${what}`, args, 600_000);
+export const shell = (what, args = {}, timeout = 600_000) => post(`/shell/${what}`, args, timeout);
+
+/** 外壳替页面拿着的一份内容，只给一次。不经消息通道：照片有好几 MB。 */
+export async function held({ id, name }) {
+  const r = await fetch(`/held/${id}`, { cache: "no-store" }).catch(() => undefined);
+  const body = r?.ok && await r.blob().catch(() => undefined);
+  if (!body) throw new ApiError("invalid", "没有拿到内容，请再来一次");
+  return new File([body], name, { type: body.type });
+}
 
 /** 在这一台上打开别的设备（there.js）：`open` 要一个放进框里的网址，`look` 看它怎样了，`close` 不看了。 */
 export async function there(what, device) {
@@ -212,6 +221,15 @@ export async function thirdParty() {
   }
   if (r.status === 404) return undefined;
   throw new ApiError("internal", `清单没有读出来（${r.status}）`);
+}
+
+/** 现成的应用的小样：应用 ID → 它画的界面。 */
+export async function sampleLooks() {
+  try {
+    return await (await fetch("/sample-looks.json")).json();
+  } catch {
+    throw new ApiError("offline", "小样没有读出来");
+  }
 }
 
 /** 应用文件里有什么：什么也不改，不运行里面的代码。 */

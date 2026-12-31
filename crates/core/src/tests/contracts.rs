@@ -500,6 +500,8 @@ fn what_is_handed_over_is_shown_before_approval() {
             choice: Choice::Ask,
             seen: None,
             per_day: None,
+            lasts: None,
+            only_action: None,
             active: false,
         });
         std::thread::scope(|s| {

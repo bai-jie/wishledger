@@ -12,10 +12,14 @@ use serde_json::{Map, Value, json};
 use super::view::{
     MAX_ACTION_DATA, MAX_BYTES, MAX_CANVAS_DATA, MAX_CANVAS_IMAGES, MAX_ENTRIES, MAX_GLANCE_MINI,
     MAX_ITEMS, MAX_LABEL, MAX_LEVELS, MAX_LINE, MAX_MINI, MAX_OPTIONS, MAX_PAGES, MAX_PATH,
-    MAX_PICTURES, MAX_POINTS, MAX_ROWS, MAX_SAY, MAX_SAY_LINES, MAX_SAYS, MAX_SHORT, MAX_TABS,
-    MAX_TAGS, MAX_TEXT, MAX_TODOS,
+    MAX_PICTURES, MAX_POINTS, MAX_QRS, MAX_ROWS, MAX_SAY, MAX_SAY_LINES, MAX_SAYS, MAX_SHORT,
+    MAX_TABS, MAX_TAGS, MAX_TEXT, MAX_TODOS,
 };
-use crate::{builtin::changes::sha256, text::is_invisible};
+use crate::{
+    builtin::changes::sha256,
+    qr::{self, Qr},
+    text::is_invisible,
+};
 
 /// 一段文字最多几行。
 const MAX_LINES: usize = 2000;
@@ -100,6 +104,7 @@ struct Fit {
     pictures: usize,
     /// 没有显示的图片
     lost: usize,
+    qrs: usize,
     /// 最外面的是 `column`
     column: bool,
 }
@@ -290,6 +295,33 @@ impl Fit {
                 if text(o, "path").is_some_and(|p| p.len() > MAX_PATH) {
                     let m = "这张图片显示不了：它的路径太长。";
                     return Ok(notice(text(o, "alt"), m.into(), Some("图片的 path 太长")));
+                }
+            }
+            "qr" => {
+                if o.contains_key("code") {
+                    return Err("二维码的 code 由系统填，应用不能写".into());
+                }
+                short(o, "label", 100);
+                short(o, "note", MAX_LINE);
+                // 截短了就扫出别的东西，所以整个不画
+                let all = text(o, "text").unwrap_or_default().to_string();
+                self.qrs += 1;
+                if self.qrs > MAX_QRS {
+                    let m = format!("这个二维码没有画：一次最多 {MAX_QRS} 个。");
+                    let hint = Some("二维码太多；放进只显示一条的地方，如让用户先选");
+                    return Ok(notice(text(o, "label"), m, hint));
+                }
+                if all.len() > qr::MAX_BYTES {
+                    let m = format!(
+                        "这个二维码画不出来：内容太长（{} 字节，最多 {}，汉字一个算 3 字节）。",
+                        all.len(),
+                        qr::MAX_BYTES
+                    );
+                    return Ok(notice(text(o, "label"), m, Some("二维码的 text 太长")));
+                }
+                // 空的由后面的检查说
+                if let Ok(q) = Qr::new(&all) {
+                    o.insert("code".into(), json!(q));
                 }
             }
             "button" | "checkbox" => {
@@ -698,6 +730,26 @@ mod tests {
             200
         );
         assert!(sent.to_string().contains("还有 2 张"));
+    }
+
+    /// 截短了会扫出别的东西，所以要么画全，要么说为什么没画。
+    #[test]
+    fn a_code_is_whole_or_not_drawn() {
+        let code = |text: &str| json!({"type": "qr", "text": text, "label": "扫一扫"});
+        let whole = "愿".repeat(333);
+        let sent = json!(fine(&code(&whole)));
+        assert_eq!(sent["text"], whole);
+        assert_eq!(sent["code"], json!(Qr::new(&whole).unwrap()));
+
+        let page = |all: Vec<Value>| json!({"type": "column", "children": all});
+        let sent = broken(&page(vec![code(&"愿".repeat(334)), code("a")]), "太长");
+        assert!(sent.to_string().contains("1002 字节"));
+        assert_eq!(sent["children"][0]["label"], "扫一扫");
+        assert!(sent["children"][1]["code"]["cells"].is_string());
+
+        let sent = broken(&page(vec![code("a"); MAX_QRS + 2]), "太多");
+        assert_eq!(notices(&sent), 2);
+        assert_eq!(sent.to_string().matches("\"cells\"").count(), MAX_QRS);
     }
 
     #[test]

@@ -29,6 +29,9 @@ export const words = {
   nav: [["apps", "应用"], ["wish", "许愿"], ["timeline", "动态"], ["me", "我的"]],
 };
 
+/** 点过几下换外观的：看一份的回答晚到时，以后点的为准。 */
+let last = 0;
+
 let ticking;
 /** 预览或试用时，每一页都有的一条；它自己只用底色。 */
 export function bar() {
@@ -50,7 +53,7 @@ export function bar() {
   const e = h("section", { id: "look-bar", class: "guard", "aria-label": "换外观", "data-what": what },
     h("p", { role: "status" }, draft ? [h("strong", {}, "正在预览。"), "只有这个窗口里是这样，还没有换上。"]
       : [h("strong", {}, "换上了，看得清吗？"), "没有点“保留”的话，", left, "后换回去。"]),
-    h("div", { class: "buttons" }, draft
+    h("div", { class: "buttons", onclick: () => { last += 1; } }, draft
       ? [action("用这个", () => use(previewing()), { class: "primary" }), button("不看了", () => preview(undefined))]
       : [action("保留", () => endTrying(true), { class: "primary" }), action("换回去", () => endTrying(false))]));
   if (old) old.replaceWith(e);
@@ -207,14 +210,14 @@ async function main(root) {
 
   function drawPresets() {
     fill(presets, h("h2", {}, "现成的"), choices(info.presets, async (p) => {
+      const n = ++last;
       const { look, paint, changes } = await run("preview_look", { look: p.look });
-      preview({ look, paint, changes });
+      if (n === last) preview({ look, paint, changes });
     }));
   }
 
   const drawForm = () => fill(form, h("h2", {}, "自己调"), controls(base(), apps, tweak));
 
-  let last = 0;
   /** 手动改一项：由核心检查、算颜色，画在这个窗口里。 */
   async function tweak(look) {
     const n = ++last;
@@ -251,7 +254,9 @@ async function main(root) {
               if (await deleteContents({ look: s.id }, "删除这句话？", "外观还在，仍然可以换上。")) await reload();
             }, { class: "link bad" }))),
         !s.current && action("看看", async () => {
+          const n = ++last;
           const d = await run("preview_look", { look: s.look });
+          if (n !== last) return;
           preview({ look: d.look, paint: d.paint, changes: d.changes, saved: s.id });
           window.scrollTo(0, 0);
         }, { "aria-label": `看看 ${escape(s.text ?? from(s))}` })))),
