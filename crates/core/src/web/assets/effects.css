@@ -6,8 +6,9 @@
   display: block; position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .6s;
 }
 :root:not([data-effects="off"]) body[data-lit] #light { opacity: 1; }
-/* 各自单独成一层：不然 WebKit 滚动时每一帧都重画它们，没有显卡时一秒只有四十多帧 */
-:root:not([data-effects="off"]) #light, :root:not([data-effects="off"]) #light i { will-change: transform; }
+/* 各自单独成一层：不然 WebKit 滚动时每一帧都重画它们，没有显卡时一秒只有四十多帧。
+   安卓版不是 WebKit，三团画在一层里，少占内存、少叠两遍；移过去的那一会儿，浏览器自己会分开 */
+:root:not([data-effects="off"]) #light, :root:not([data-effects="off"], [data-phone]) #light i { will-change: transform; }
 #light i { position: absolute; width: 90vmax; height: 90vmax; border-radius: 50%; transition: transform 1.4s cubic-bezier(.2, .7, .2, 1), opacity .8s; opacity: var(--glow); background: radial-gradient(closest-side, var(--tint), transparent); }
 :root { --glow: .5; }
 /* 全部动作共用的两条曲线，touch.js 用 motion.js 里的弹簧换掉；浏览器不认识弹簧时用这里的 */
@@ -38,7 +39,7 @@ body.offline #light { opacity: 0 !important; }
   --good: color-mix(in srgb, var(--good-plain) 70%, var(--ink));
 }
 
-/* 玻璃：浮着的底栏、圆按钮；卡片只是稍微透一点，不模糊 */
+/* 玻璃：浮着的圆按钮；卡片只是稍微透一点，不模糊。底栏是实的：模糊它后面的，滚动时每一帧都要重做，却几乎看不出来 */
 :root:not([data-effects="off"]) [data-lit] {
   --glass: color-mix(in srgb, var(--surface) calc(100% - 22% * var(--clear, 1)), transparent);
   --shine: inset 0 1px 0 #ffffffb0;
@@ -53,19 +54,11 @@ body.offline #light { opacity: 0 !important; }
 }
 :root:not([data-effects="off"]) [data-lit] .page :is(.result, .rows, .card, .steps) .rows { background: none; box-shadow: none; }
 :root[data-effects="strong"] [data-lit] { --solid: 66%; }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  :root:not([data-effects="off"]) [data-lit] .page :is(.home-head, .app-bar) .round {
-    background: var(--glass); box-shadow: var(--shine), var(--shadow);
-  }
-  @media (max-width: 760px) {
-    :root:not([data-effects="off"]) #nav .nav-main {
-      /* WebKit、Firefox 没有显卡时说支持却不模糊，所以只透一点，不模糊也读得清 */
-      background: color-mix(in srgb, var(--surface) calc(100% - 5% * var(--clear, 1)), transparent); -webkit-backdrop-filter: blur(18px) saturate(170%); backdrop-filter: blur(18px) saturate(170%);
-      box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047;
-    }
-    /* 会从按钮、图标上面滑过去：同样要够 4.5:1 */
-    :root:not([data-effects="off"]) #nav a:not([aria-current]) { color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
-  }
+:root:not([data-effects="off"]) [data-lit] .page :is(.home-head, .app-bar) .round { background: var(--glass); box-shadow: var(--shine), var(--shadow); }
+@media (max-width: 760px) {
+  :root:not([data-effects="off"]) #nav .nav-main { box-shadow: var(--shine, 0 0), 0 0 0 .5px var(--edge), 0 12px 32px -8px #00000047; }
+  /* 没选中的字也深一些：字小，又总要看 */
+  :root:not([data-effects="off"]) #nav a:not([aria-current]) { color: color-mix(in srgb, var(--muted) 70%, var(--ink)); }
 }
 
 /* 材质是玻璃：内容是实的，只有浮着的才透：底栏、应用顶上的圆按钮、菜单、弹出的面板。明暗、大小照 iOS 27 的组件，
@@ -151,7 +144,7 @@ body.offline #light { opacity: 0 !important; }
 :root:not([data-effects="off"]) [data-lit][data-material="tonal"] { --solid: 100%; --shine: 0 0 #0000; }
 [data-lit]:is([data-material="tonal"], [data-material="glass"]) .ask-box::before { display: none; }
 @media (max-width: 760px) {
-  :root:not([data-effects="off"]) [data-material="tonal"] #nav .nav-main, :root:not([data-effects="off"]) [data-bar="dock"]:not([data-material="glass"]) #nav .nav-main { background: var(--surface); box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root:not([data-effects="off"]) [data-material="tonal"] #nav .nav-main, :root:not([data-effects="off"]) [data-bar="dock"]:not([data-material="glass"]) #nav .nav-main { box-shadow: none; }
 }
 
 /* 输入框的一圈光：等你说话。点进去才转 */
@@ -198,9 +191,7 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
 /* 退路 */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
   #light { display: none !important; }
-  :root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now, .round), :root:root:not([data-effects="off"]) [data-lit] #nav#nav .nav-main, :root:root:not([data-effects="off"]) [data-lit][data-lit] :is(.home-head, .app-bar) .round {
-    background-color: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none;
-  }
+  :root:not([data-effects="off"]) [data-lit] .page :is(.rows, .app-card, .ask-box, .result, .empty, .choices, .wish-now, .round), :root:root:not([data-effects="off"]) [data-lit][data-lit] :is(.home-head, .app-bar) .round { background-color: var(--surface); }
 }
 
 /* 手机上来回换页（moves.js 决定往哪边）：整页从右边推进来，盖住底栏；返回时缩小、往右退，露出上一页和它的底栏。手势松手后也是这样（moves.js） */
@@ -250,9 +241,6 @@ html::view-transition-old(root), html::view-transition-new(root) { animation-dur
   :root:not([data-effects="off"]) .waiting .blank { animation: breathe-blank 1s ease-in-out infinite alternate; }
 }
 @keyframes breathe-blank { to { opacity: .45; } }
-
-/* 画不过来：底栏也不模糊 */
-[data-tired]:root #nav .nav-main { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 
 /* 手机上按下：等不到 :active 就先有 */
 @media (prefers-reduced-motion: no-preference) {

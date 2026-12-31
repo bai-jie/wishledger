@@ -2906,6 +2906,10 @@ async function phoneWork() {
   const row = "#main > .page-me a.row";
   await p.waitForSelector(row);
   await still();
+  // 背景的光不一团占一层，默认的底栏不模糊后面的
+  const style = (sel, k) => p.$$eval(sel, (all, k) => all.map((e) => getComputedStyle(e)[k]), k);
+  assert.deepEqual(await style("#light, #light i", "willChange"), ["transform", "auto", "auto", "auto"]);
+  assert.deepEqual(await style("#nav > .nav-main", "backdropFilter"), ["none"]);
   const seen = [];
   // 正好有别的变化、页面自己重画的那一次不算
   await until("按下一行再滚动，只重算几个元素，不重新排版", async () => {
