@@ -5,6 +5,7 @@
 import { onPhone, openDevice, run, scan } from "/api.js";
 import { armed } from "/apps.js";
 import { action, button, confirm, copy, field, fill, h, handIn, message, refill, toast, turns, u } from "/dom.js";
+import { give, giveIt, offered, take, toChange } from "/giving.js";
 import { guest, may } from "/guest.js";
 import { helping } from "/helping.js";
 import { icon } from "/icons.js";
@@ -26,13 +27,15 @@ export function show(root, { id }) {
   }
   if (id === "add") return add(root);
   if (/^new-[0-9a-f]{64}$/.test(id ?? "")) return meeting(root, id.slice(4));
+  if (/^give-[0-9a-f]{64}$/.test(id ?? "")) return give(root, id.slice(5));
+  if (/^gift-[0-9a-f]{64}$/.test(id ?? "")) return take(root, id.slice(5));
   if (id === "help") return helping(root);
   if (id) return one(root, id);
   return overview(root);
 }
 
 /** 改到一半的表单，几秒后重画时留着。存好以后调用 `saved`，等的时候又改了的不算。 */
-function keeping(key, props, ...content) {
+export function keeping(key, props, ...content) {
   let edits = 0;
   const form = h("form", { ...props, onsubmit: (e) => e.preventDefault(), oninput: () => { edits += 1; form.setAttribute("data-changed", ""); } }, content);
   const save = (f, redraw) => async () => {
@@ -56,8 +59,14 @@ function state(d, on) {
   return status(["不在线", ""]);
 }
 
+/** 连同给密钥的那些一起问；从别的设备看时没有。 */
+const both = async () => {
+  const [d, giving] = await Promise.all([run("devices"), may("giving") ? run("giving") : undefined]);
+  return { ...d, giving };
+};
+
 /** 问到的变了才重画，几秒问一次。 */
-function watching(root, draw) {
+export function watching(root, draw, ask = both) {
   const turn = turns();
   let told;
   let clock;
@@ -66,12 +75,12 @@ function watching(root, draw) {
   const look = async (now = false) => {
     clearTimeout(clock);
     const t = turn(now);
-    const d = await run("devices");
+    const d = await ask();
     await t.free();
     if (over) return;
     if (!t.late()) {
-      // 来回的时间一直在变，不为它重画；最后在线只看到分钟
-      const same = JSON.stringify(d, (k, v) => (k === "seen" ? Math.floor(v / 60_000) : k === "round_trip" ? undefined : v));
+      // 来回的时间一直在变，不为它重画，还剩几秒也是；最后在线只看到分钟
+      const same = JSON.stringify(d, (k, v) => (k === "seen" ? Math.floor(v / 60_000) : ["round_trip", "seconds"].includes(k) ? undefined : v));
       if (t.must() || same !== told) draw(d);
       told = same;
       t.drawn();
@@ -96,7 +105,7 @@ async function overview(root) {
       h("p", { class: "lead" }, "在一台设备上看、操作另一台上的 wishledger。内容只在你的设备之间传，都加密。"),
       reach, identity(d.identity, page.look),
       d.on && d.trouble && h("div", { class: "attention", role: "status" }, h("strong", {}, "现在连不上别的设备"), h("p", {}, u(d.trouble))),
-      introduced(d.introduced ?? []), told(d.removed ?? []),
+      offered(d.giving?.offered ?? []), introduced(d.introduced ?? []), told(d.removed ?? []), toChange(d.giving?.given ?? [], page.look),
       d.untold?.length > 0 && h("p", { class: "warning" }, "你移除过设备，", joined(d.untold), "还不知道。连上就告诉；急的话，到那台上也移除一次。"),
       h("section", {}, h("h2", {}, "其他设备"),
         d.devices.length > 0
@@ -263,6 +272,7 @@ async function one(root, key) {
           : [h("p", {}, "这一台在它上面：", rightNames[x.gives] ?? "还不知道能做什么，连上一次以后才知道", "。"),
             h("div", { class: "buttons" }, button("打开它的页面", () => openDevice(key), { class: "primary", disabled: !d.on || (x.through && x.gives === null) }))]),
       introducedBy(x, d.name),
+      x.mine && giveIt(d.giving, x),
       rights(x, page.look),
       renaming(x, page.look),
       h("section", { needs: "remove_device" }, h("h2", {}, "移除"),

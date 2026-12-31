@@ -21,6 +21,7 @@ use crate::{
     server::answer_devices,
 };
 
+mod giving;
 mod together;
 mod waiting;
 

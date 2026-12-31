@@ -194,9 +194,11 @@
 
 代码在 `linking/waiting.rs`，网页是 `elsewhere.js`，弹哪些在 `crates/desktop/src/notices.rs`。
 
-## 把密钥给自己的另一台（方案，还没有做）
+## 把密钥给自己的另一台
 
 在这一台上选几条密钥和用它的模型服务、模型配置，给自己的另一台设备**一份**。不是同步：以后两边各改各的。
+
+代码在 `linking/giving.rs`，存进密钥库的是 `secrets.rs` 的 `save_given`，网页是 `giving.js`；命令行是 `wishledger devices give`、`take`、`given`、`changed`。
 
 ### 谁能给谁
 

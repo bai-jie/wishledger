@@ -44,7 +44,10 @@ use crate::{
         ask::Answers,
         links::{Line, Links},
     },
-    linking::Elsewhere,
+    linking::{
+        Elsewhere,
+        giving::{Picks, Take},
+    },
     locks::Guard,
     mail::{self, forget_sensitive},
     manifest::{
@@ -271,6 +274,11 @@ impl System {
         self.core.introduced_count().unwrap_or_default()
     }
 
+    /// 几台要给这一台密钥，移除了的设备手里还有几条要换掉。
+    pub(crate) fn giving_count(&self) -> (usize, usize) {
+        self.core.giving_count().unwrap_or_default()
+    }
+
     /// 别的自己的设备上等着批准的。查不了就当没有，下次再查。
     pub(crate) fn waiting_elsewhere(&self) -> Vec<Elsewhere> {
         self.core.waiting_elsewhere().unwrap_or_default()
@@ -424,6 +432,14 @@ impl System {
                 }
                 // 授权码可能填错了格子
                 body["account"] = json!({"address": mail::servers::address(&account.address)});
+            }
+            // 名称里可能贴错了东西，和新建密钥时一样
+            Command::TakeSecrets { secrets, .. } => {
+                for (i, t) in secrets.iter().enumerate() {
+                    if t.title.contains("://") {
+                        body["secrets"][i]["title"] = json!(HIDDEN);
+                    }
+                }
             }
             // 里面有口令
             Command::JoinDevice { .. } => body["code"] = json!(HIDDEN),
@@ -1109,6 +1125,51 @@ impl System {
             Command::DeclineIntroduced { device } => {
                 c.decline_introduced(&device)?;
                 Response::Devices(Box::new(c.devices_info()?))
+            }
+            Command::Giving {} => Response::Giving(Box::new(c.giving_info()?)),
+            Command::GiveSecrets {
+                device,
+                secrets,
+                services,
+                configs,
+                exposed,
+            } => {
+                let picks = Picks {
+                    secrets,
+                    services,
+                    configs,
+                };
+                c.give_secrets(&device, picks, exposed)?;
+                Response::Giving(Box::new(c.giving_info()?))
+            }
+            Command::StopGiving { device } => {
+                c.stop_giving(&device)?;
+                Response::Giving(Box::new(c.giving_info()?))
+            }
+            Command::TakeSecrets {
+                device,
+                checksum,
+                secrets,
+                services,
+                configs,
+                default,
+            } => {
+                let take = Take {
+                    secrets,
+                    services,
+                    configs,
+                    default,
+                };
+                let notice = c.take_secrets(&device, &checksum, take)?;
+                Response::Taken { notice }
+            }
+            Command::DeclineSecrets { device, checksum } => {
+                c.decline_secrets(&device, &checksum)?;
+                Response::Giving(Box::new(c.giving_info()?))
+            }
+            Command::ForgetGiven { device, secret } => {
+                c.forget_given(&device, &secret)?;
+                Response::Giving(Box::new(c.giving_info()?))
             }
             Command::HelpOthers { address, port } => {
                 Response::Helping(Box::new(c.help_others(&address, port)?))

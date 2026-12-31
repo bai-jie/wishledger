@@ -25,6 +25,7 @@ use crate::{
     core::{Core, LoadedApp, json_column},
     keyring::{MasterKey, Trouble},
     ledger::DbResult,
+    linking::giving,
     manifest::{Config, ItemNow, Manifest, Scope, SettingKind, SettingSpec},
     optional::{carry, only_optional},
     text::is_deceptive,
@@ -507,6 +508,32 @@ pub(crate) struct DraftSecret {
     pub value: SecretValue,
 }
 
+/// 别的设备给的一条。
+pub(crate) struct GivenValue<'a> {
+    pub title: &'a str,
+    pub site: &'a str,
+    /// 换掉这一条的值；没有就是新的一条
+    pub replace: Option<&'a str>,
+    pub value: &'a SecretValue,
+}
+
+fn plainly(why: &str) -> String {
+    format!("密钥存成了明文，只有你的账号能读。没有用系统的钥匙串：{why}")
+}
+
+fn register(tx: &Transaction, id: &str, spec: &SecretSpec) -> DbResult<()> {
+    tx.execute(
+        "INSERT OR REPLACE INTO secrets(id, body) VALUES(?1, ?2)",
+        params![id, to_value(spec).to_string()],
+    )
+    .map(|_| ())
+}
+
+/// 新的一条能不能叫这个名字。
+pub(crate) fn check_title(title: &str, send_to: &str) -> CommandResult<()> {
+    new_spec(title, send_to).map(|_| ())
+}
+
 /// 一条新密钥的登记：核对名称和网站。
 fn new_spec(title: &str, send_to: &str) -> CommandResult<SecretSpec> {
     let title = title.trim().to_string();
@@ -744,9 +771,7 @@ impl Core {
         };
         kept.values.insert(id.into(), v);
         self.write_kept(&kept)?;
-        Ok(kept
-            .why
-            .map(|why| format!("密钥存成了明文，只有你的账号能读。没有用系统的钥匙串：{why}")))
+        Ok(kept.why.as_deref().map(plainly))
     }
 
     /// 解开一条；主密钥不在了、内容对不上时是 `None`。
@@ -976,23 +1001,21 @@ impl Core {
                 spec.address = Some(new_number()?);
             }
         }
-        let register = |spec: &SecretSpec| {
-            self.store.tx(|tx| {
-                tx.execute(
-                    "INSERT OR REPLACE INTO secrets(id, body) VALUES(?1, ?2)",
-                    params![id, to_value(spec).to_string()],
-                )
-            })
-        };
         // 先换编号再换网址：中途退出、存不进去，以前同意的也已经不算了，不会发到新网址去
         if spec.address.is_some() && !is_new {
-            register(&spec)?;
+            self.store.tx(|tx| register(tx, &id, &spec))?;
         }
+        let new_value = value.is_some();
         let notice = match value {
             Some(v) => self.save_value(&id, &spec.send_to, v)?,
             None => None,
         };
-        register(&spec)?;
+        self.store.tx(|tx| {
+            if new_value {
+                giving::changed(tx, &id)?;
+            }
+            register(tx, &id, &spec)
+        })?;
         let all = self.list_secrets()?;
         all.into_iter()
             .find(|s| s.id == id)
@@ -1036,6 +1059,40 @@ impl Core {
         Ok((id, DraftSecret { spec, value }))
     }
 
+    /// 存几条的值，`then` 在同一个事务里登记它们。`then` 说不行（那时不能已经改了什么）、出错，
+    /// 值就都恢复成原来的。要拿着 `secrets` 的锁。返回做成了没有，和要告诉用户的话。
+    fn save_values(
+        &self,
+        values: &[(&str, &str, &SecretValue)],
+        then: impl FnOnce(&Transaction) -> DbResult<bool>,
+    ) -> CommandResult<(bool, Option<String>)> {
+        if values.is_empty() {
+            return Ok((self.store.tx(then)?, None));
+        }
+        let mut kept = self.read_kept().map_err(failed)?;
+        let key = self.prepare(&mut kept)?;
+        let mut old = vec![];
+        for (id, site, value) in values {
+            let v = match &key {
+                None => KeptValue::Plain((*value).clone()),
+                Some((master, key)) => seal(master, key, id, site, value)?,
+            };
+            old.push((*id, kept.values.insert((*id).into(), v)));
+        }
+        self.write_kept(&kept)?;
+        let done = self.store.tx(then);
+        if !matches!(done, Ok(true)) {
+            for (id, was) in old {
+                match was {
+                    Some(v) => kept.values.insert(id.into(), v),
+                    None => kept.values.remove(id),
+                };
+            }
+            self.write_kept(&kept)?;
+        }
+        Ok((done?, kept.why.as_deref().map(plainly)))
+    }
+
     /// 存卡上填的新密钥，`then` 在登记它们的同一个事务里；`then` 说不行，就都不留下。
     /// 返回做成了没有，和要告诉用户的话。
     pub(crate) fn save_drafts(
@@ -1050,45 +1107,83 @@ impl Core {
                 return Ok((false, None));
             }
         }
-        let undo = || -> CommandResult<()> {
-            if drafts.is_empty() {
-                return Ok(());
-            }
-            let mut kept = self.read_kept().map_err(failed)?;
-            kept.values.retain(|id, _| !drafts.contains_key(id));
-            self.write_kept(&kept)
-        };
-        let mut notice = None;
-        for (id, d) in drafts {
-            match self.save_value(id, &d.spec.send_to, d.value.clone()) {
-                Ok(n) => notice = n.or(notice),
-                Err(e) => {
-                    undo()?;
-                    return Err(e);
-                }
-            }
-        }
-        // 事务里返回 false 也要撤掉登记
-        let done = self.store.tx(|tx| {
+        let values: Vec<_> = (drafts.iter())
+            .map(|(id, d)| (id.as_str(), d.spec.send_to.as_str(), &d.value))
+            .collect();
+        self.save_values(&values, |tx| {
             if !then(tx)? {
                 return Ok(false);
             }
             for (id, d) in drafts {
-                tx.execute(
-                    "INSERT INTO secrets(id, body) VALUES(?1, ?2)",
-                    params![id, to_value(&d.spec).to_string()],
-                )?;
+                register(tx, id, &d.spec)?;
             }
             Ok(true)
-        });
-        match done {
-            Ok(true) => Ok((true, notice)),
-            Ok(false) => undo().map(|()| (false, None)),
-            Err(e) => {
-                undo()?;
-                Err(e.into())
+        })
+    }
+
+    /// 存别的设备给的几条（linking/giving.rs）。`then` 在登记它们的同一个事务里，拿到各条的名字；
+    /// 它说不行时不能已经改了什么。有一样不成就都不留下，换掉的恢复原来的值。返回要告诉用户的话。
+    pub(crate) fn save_given(
+        &self,
+        all: &[GivenValue],
+        then: impl FnOnce(&Transaction, &[String]) -> DbResult<CommandResult<()>>,
+    ) -> CommandResult<Option<String>> {
+        let _one = self.secrets.lock().unwrap();
+        let (mut ids, mut specs) = (vec![], vec![]);
+        for g in all {
+            g.value.check().map_err(invalid)?;
+            let spec = new_spec(g.title, g.site)?;
+            if let Some(id) = g.replace {
+                self.not_mail_code(id, "改")?;
+                self.check_secret(id, &spec.send_to, false)?
+                    .map_err(invalid)?;
+                ids.push(id.to_string());
+            } else {
+                let id = self.free_id(&spec.send_to, &ids.iter().collect::<Vec<_>>())?;
+                ids.push(id);
             }
+            specs.push(spec);
         }
+        let values: Vec<_> = (all.iter().zip(&ids).zip(&specs))
+            .map(|((g, id), s)| (id.as_str(), s.send_to.as_str(), g.value))
+            .collect();
+        let mut why = Ok(());
+        let (_, notice) = self.save_values(&values, |tx| {
+            why = then(tx, &ids)?;
+            if why.is_err() {
+                return Ok(false);
+            }
+            for ((g, id), spec) in all.iter().zip(&ids).zip(&specs) {
+                match g.replace {
+                    Some(id) => giving::changed(tx, id)?,
+                    None => register(tx, id, spec)?,
+                }
+            }
+            Ok(true)
+        })?;
+        why.map(|()| notice)
+    }
+
+    /// 现在存不存得进新的密钥，不行就说为什么；会弹窗、会等。返回要告诉用户的话。
+    /// 让别的设备把值交过来以前先看。
+    pub(crate) fn ready_to_save(&self) -> CommandResult<Option<String>> {
+        let _one = self.secrets.lock().unwrap();
+        let mut kept = self.read_kept().map_err(failed)?;
+        self.prepare(&mut kept)?;
+        self.write_kept(&kept)?;
+        Ok(kept.why.as_deref().map(plainly))
+    }
+
+    /// 一条的值换过没有，比这个就知道，不用打开它；换一种存法也算换过。只在内存里比，不写到别处。
+    pub(crate) fn value_mark(&self, id: &str) -> CommandResult<Option<String>> {
+        let kept = self.read_kept().map_err(failed)?;
+        let Some(v) = kept.values.get(id) else {
+            return Ok(None);
+        };
+        let mut b = serde_json::to_vec(v).map_err(|_| failed("看不了密钥".into()))?;
+        let mark = crate::builtin::changes::sha256(&b);
+        b.fill(0);
+        Ok(Some(mark))
     }
 
     /// 先删值再删登记：中途失败时还看得到它，可以再删一次。
@@ -1103,7 +1198,10 @@ impl Core {
         let mut kept = self.read_kept().map_err(failed)?;
         kept.values.remove(id);
         self.write_kept(&kept)?;
-        (self.store).tx(|tx| tx.execute("DELETE FROM secrets WHERE id = ?1", [id]))?;
+        self.store.tx(|tx| {
+            giving::changed(tx, id)?;
+            tx.execute("DELETE FROM secrets WHERE id = ?1", [id])
+        })?;
         Ok(())
     }
 

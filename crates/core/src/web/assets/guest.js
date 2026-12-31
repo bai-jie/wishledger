@@ -25,7 +25,8 @@ const APPROVE = new Set(`
 const NEVER = new Set(`
   install check find_contracts types start_agent agent_request end_agent agent_workdirs
   rename_device set_device_rights remove_device name_this_device set_linking set_identity
-  start_pairing join_device pairing accept_pairing stop_pairing accept_introduced decline_introduced help_others stop_helping helping_now
+  start_pairing join_device pairing accept_pairing stop_pairing accept_introduced decline_introduced
+  giving give_secrets stop_giving take_secrets decline_secrets forget_given help_others stop_helping helping_now
   delete_history unlock_secrets move_secrets
 `.trim().split(/\s+/));
 

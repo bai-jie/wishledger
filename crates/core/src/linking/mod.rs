@@ -7,8 +7,10 @@
 //! - pairing.rs：配对。hello.rs：两台连上后互相说一遍自己。
 //! - helping.rs：这一台有公网地址时，帮别的设备找到对方、中转。
 //! - words.rs：自己的几台之间签了名的话；introduce.rs：介绍一台新的；removal.rs：移除了一台。
+//! - giving.rs：把密钥、模型服务给自己的另一台一份。
 //! - waiting.rs：自己的几台一起知道有什么等着批准。
 
+pub(crate) mod giving;
 mod hello;
 mod helping;
 mod introduce;
@@ -47,6 +49,12 @@ use crate::{
         reopen::Patience,
         secure::Identity,
     },
+};
+use giving::Giving;
+pub use giving::{
+    CanGiveConfig, CanGiveSecret, CanGiveService, CanGiveTo, Given, GivingInfo, GivingNow,
+    GivingTo, Offered, OfferedConfig, OfferedSecret, OfferedService, SameSecret, SameService,
+    TakeSecret, TakeService,
 };
 use hello::Front;
 use helping::Helping;
@@ -185,6 +193,7 @@ pub(crate) struct Linking {
     switching: Mutex<()>,
     helping: Helping,
     everywhere: Everywhere,
+    giving: Giving,
     words: Words,
 }
 
@@ -512,6 +521,7 @@ impl Core {
         }
         self.greet_all()?;
         self.tell_words()?;
+        self.ask_stored()?;
         self.tell_waiting()
     }
 
@@ -623,6 +633,7 @@ impl Core {
         }
         self.linking.everywhere.forget(device);
         self.linking.words.forget(device);
+        self.linking.giving.forget(device);
         self.forget_offer(device)?;
         self.settle_links();
         Ok(())

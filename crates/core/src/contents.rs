@@ -339,6 +339,9 @@ pub(crate) fn erase_in(
         return Ok(Err(not_ready("它的内容已经删除过了")));
     }
     if let Some(by) = by {
+        if let ContentScope::Many { app: None, before } = what {
+            crate::linking::giving::forget_titles(tx, *before)?;
+        }
         let body = json!({"what": what, "runs": report.runs, "requests": report.requests,
             "wishes": report.wishes, "explanations": report.explanations, "looks": report.looks,
             "records": report.records, "bytes": report.bytes, "skipped": report.skipped_total});

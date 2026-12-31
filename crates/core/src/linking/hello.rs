@@ -10,7 +10,7 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::{
-    On,
+    On, giving,
     helping::{Offer, TRY},
     known_links, waiting, words,
 };
@@ -67,6 +67,8 @@ impl Answers for Front {
     fn accepts(&self, who: &DeviceKey, path: &str) -> usize {
         match path {
             PATH | TRY => MOST,
+            giving::OFFER | giving::AGREE | giving::STATE => giving::MOST,
+            giving::VALUES => giving::MOST_VALUES,
             waiting::PATH => waiting::MOST,
             words::PATH => words::MOST,
             wire::PATH => wire::MOST,
@@ -94,6 +96,17 @@ impl Answers for Front {
             return match self.core.upgrade() {
                 Some(core) => core.hear_word(who, &body),
                 None => Answer::text(503, "正在退出"),
+            };
+        }
+        if [giving::OFFER, giving::AGREE, giving::VALUES, giving::STATE].contains(&path) {
+            let Some(core) = self.core.upgrade() else {
+                return Answer::text(503, "正在退出");
+            };
+            return match path {
+                giving::OFFER => core.hear_offer(who, &body),
+                giving::AGREE => core.hear_agree(who, &body),
+                giving::VALUES => core.hear_values(who, body),
+                _ => core.hear_state(who, &body),
             };
         }
         if path != PATH {

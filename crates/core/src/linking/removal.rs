@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{
+    giving,
     introduce::gone,
     words::{REMOVE, put},
 };
@@ -84,6 +85,7 @@ pub(super) fn hear(
         }
         return Ok(None);
     };
+    giving::lost(tx, now, &it, &d.name)?;
     drop_in(tx, now, &it)?;
     if room {
         tx.execute(&sql("REPLACE"), params![it, now, from, by.name, d.name])?;
@@ -148,5 +150,8 @@ impl Core {
             by.name
         );
         self.notify(SYSTEM, &title, &body, "devices");
+        if let Err(e) = self.notify_lost(&d.key, &d.name) {
+            eprintln!("查不了给过“{}”哪些密钥：{e}", d.name);
+        }
     }
 }

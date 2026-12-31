@@ -552,6 +552,60 @@ fn model_name(s: &str) -> CommandResult<String> {
     Ok(s.into())
 }
 
+/// 别的设备给的模型服务（linking/giving.rs），照用户自己填时一样核对；单价也看。
+pub(crate) fn check_given_service(s: &mut ModelService) -> CommandResult<()> {
+    s.check()?;
+    if s.prices.len() > MAX_PRICES || !s.prices.values().all(Price::is_valid) {
+        return Err(invalid("模型服务的单价不合格"));
+    }
+    s.prices.keys().try_for_each(|m| model_name(m).map(|_| ()))
+}
+
+/// 别的设备给的模型配置。
+pub(crate) fn check_given_config(c: &mut ModelConfig) -> CommandResult<()> {
+    c.model = model_name(&c.model)?;
+    c.title = label("名称", &c.title, 60)?;
+    if c.title.is_empty() {
+        c.title = c.model.clone();
+    }
+    c.params.check().map_err(invalid)
+}
+
+pub(crate) fn services_in(tx: &Transaction) -> DbResult<BTreeMap<String, ModelService>> {
+    rows(tx, "model_services")
+}
+
+pub(crate) fn configs_in(tx: &Transaction) -> DbResult<BTreeMap<String, ModelConfig>> {
+    rows(tx, "model_configs")
+}
+
+/// 新加一个核对过的模型服务，返回它的编号。
+pub(crate) fn add_service(tx: &Transaction, s: &ModelService) -> DbResult<String> {
+    let all = services_in(tx)?;
+    let site = s.site().unwrap_or_default();
+    let id = new_id(&s.title, &site, |id| all.contains_key(id));
+    write_row(tx, "model_services", &id, s)?;
+    Ok(id)
+}
+
+/// 新加一套核对过的模型配置；同一个模型、参数也一样的已经有了，就用那套。
+pub(crate) fn add_config(tx: &Transaction, c: &ModelConfig) -> DbResult<String> {
+    let all = configs_in(tx)?;
+    let same =
+        |x: &ModelConfig| (&x.service, &x.model, &x.params) == (&c.service, &c.model, &c.params);
+    if let Some((id, _)) = all.iter().find(|(_, x)| same(x)) {
+        return Ok(id.clone());
+    }
+    let id = new_id(&c.title, &c.model, |id| all.contains_key(id));
+    write_row(tx, "model_configs", &id, c)?;
+    Ok(id)
+}
+
+/// 没有另外选的用途都用这一套。
+pub(crate) fn use_by_default(tx: &Transaction, id: &str) -> DbResult<()> {
+    write_row(tx, "model_uses", DEFAULT, &id)
+}
+
 type Table<T> = BTreeMap<String, T>;
 
 /// 一个应用声明的用途：用途 → 说明。
