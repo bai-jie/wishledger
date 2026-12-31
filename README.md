@@ -228,9 +228,9 @@ update-mime-database ~/.local/share/mime; update-desktop-database ~/.local/share
 
 密钥用钥匙串加密时，钥匙串里还有一条主密钥，不会自动删：在 KWalletManager 或“密码和密钥”里搜 `wishledger` 删掉。它只能解开 wishledger 自己存的密钥；数据目录还要用（或有备份）就别删。
 
-### 在 VPS 上帮其他设备互相连接
+### 帮其他设备互相连接
 
-设备不在同一个 Wi-Fi 下时，要有一台有公网地址的帮忙，照 [docs/vps.md](docs/vps.md) 做。
+设备不在同一个 Wi-Fi 下时，要有一台一直开着、从外面连得到的帮忙，比如 VPS，或家里有公网地址的电脑。照 [docs/helping.md](docs/helping.md) 做。
 
 ### 安装（Mac）
 
