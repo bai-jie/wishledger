@@ -94,6 +94,11 @@ class Shell(private val at: MainActivity) {
                     none
                 },
             )
+            // 打开另一台设备，在单独的窗口里
+            "device" -> {
+                FarActivity.open(at, args.getString("device"))
+                done(none)
+            }
             "restart" -> {
                 Core.restart()
                 done(none)

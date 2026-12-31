@@ -191,7 +191,7 @@ const base64 = (file) => new Promise((done, failed) => {
  * `photo` 拍一张或选一张照片，`photo-back` 界面被系统收回过、回来以后还有没有放回去的；
  * `restart` 重新启动核心、`bars` 底色、`back` 返回由谁做、`feel` 轻轻震一下、`ready` 第一屏画好了；
  * `save` 选一个文件，再用 `write` 一段段写，最后 `end`；
- * `share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
+ * `device` 在另一个窗口里打开另一台设备；`share` 打开系统的分享面板；`browse` 用浏览器打开一版的下载页；`received` 取别的 app 交来的文件。
  */
 export const shell = (what, args = {}, timeout = 600_000) => post(`/shell/${what}`, args, timeout);
 
@@ -202,6 +202,9 @@ export async function held({ id, name }) {
   if (!body) throw new ApiError("invalid", "没有拿到内容，请再来一次");
   return new File([body], name, { type: body.type });
 }
+
+/** 去看、去操作另一台设备：手机上由外壳另开一个窗口，别处换成 there.js 那一页。 */
+export const openDevice = (device) => (onPhone() ? shell("device", { device }) : location.assign(`/there/${device}`));
 
 /** 在这一台上打开别的设备（there.js）：`open` 要一个放进框里的网址，`look` 看它怎样了，`close` 不看了。 */
 export async function there(what, device) {

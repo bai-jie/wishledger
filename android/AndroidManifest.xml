@@ -45,6 +45,10 @@
         <data android:mimeType="application/json"/>
       </intent-filter>
     </activity>
+    <!-- 打开着另一台设备的窗口：只有我们自己打得开 -->
+    <activity android:name=".FarActivity" android:exported="false" android:label="wishledger"
+        android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode"
+        android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true"/>
     <provider android:name=".SharedFiles" android:authorities="io.github.wishledger.wishledger.shared"
         android:exported="false" android:grantUriPermissions="true"/>
     <!-- 相机 app 把拍的照片写进来 -->
