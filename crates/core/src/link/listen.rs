@@ -70,21 +70,25 @@ fn meet(
 ) -> Option<(Secure, Purpose, Seat)> {
     let mut s = secure::accept(stream, me, HANDSHAKE).ok()?;
     s.until(Some(Instant::now() + HANDSHAKE));
-    let mut refuse = |why| {
-        let _ = write_head(&mut s.writing, &Reply::Refused(why));
-        None
-    };
-    if !answers.knows(&s.peer) {
-        return refuse(Refusal::Stranger);
-    }
-    let Some(seat) = Seat::take(proven, PROVEN) else {
-        return refuse(Refusal::Busy);
-    };
+    // 先听它要做什么，再看认不认得：来配对的都还不认得
     let purpose = match read_head(&mut s.reading) {
-        Ok(Opening { purpose }) => purpose,
-        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => return refuse(Refusal::Purpose),
+        Ok(Opening { purpose }) => Some(purpose),
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidData => None,
         Err(_) => return None,
     };
-    write_head(&mut s.writing, &Reply::Go).ok()?;
+    let go = match purpose {
+        // 认不出的用途也只说不认得：陌生人不用知道我们会什么
+        _ if !answers.knows(&s.peer) => Err(Refusal::Stranger),
+        None => Err(Refusal::Purpose),
+        Some(purpose) => match Seat::take(proven, PROVEN) {
+            Some(seat) => Ok((purpose, seat)),
+            None => Err(Refusal::Busy),
+        },
+    };
+    let reply = go
+        .as_ref()
+        .map_or_else(|why| Reply::Refused(*why), |_| Reply::Go);
+    write_head(&mut s.writing, &reply).ok()?;
+    let (purpose, seat) = go.ok()?;
     Some((s, purpose, seat))
 }

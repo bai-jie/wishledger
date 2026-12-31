@@ -180,6 +180,13 @@ fn a_stranger_is_told_no_and_nothing_is_done() {
     assert_eq!(peer.ask("/echo", b"x").unwrap_err(), no);
     // 大的还没有发完就回绝了，也看得到原因
     assert_eq!(peer.ask("/big", &vec![0; 4 << 20]).unwrap_err(), no);
+    // 陌生人说什么用途都一样，不告诉它我们会什么
+    for purpose in [serde_json::json!("ask"), serde_json::json!({"port": 1})] {
+        let mut s = secure::connect(r.stream(), &identity(), r.far_key, SOON).unwrap();
+        write_head(&mut s.writing, &serde_json::json!({"purpose": purpose})).unwrap();
+        let reply: Reply = read_head(&mut s.reading).unwrap();
+        assert_eq!(reply, Reply::Refused(Refusal::Stranger));
+    }
     // 移除以后，留着的流照样能用到断开为止，新的就不行了；断开由上层做
     r.desk.known.lock().unwrap().clear();
     assert_eq!(r.peer.ask("/echo", b"x").unwrap_err(), no);
