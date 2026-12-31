@@ -1134,12 +1134,15 @@ const READS: &[&str] = &[
     capability::FILE_CONTENT,
     capability::RAW_CONTENT,
     capability::IMAGE_CONTENT,
+    capability::CHECKSUM,
     "fs.list",
 ];
 const WRITES: &[&str] = &[
     "fs.write",
     "fs.edit",
     "fs.move",
+    capability::COPY,
+    capability::TRASH,
     "fs.create",
     "fs.append",
     "fs.replace",
@@ -1189,8 +1192,9 @@ fn capability_matches(r: &RuleSpec, name: &str) -> bool {
 /// 规则里写的能力管不管 `name`。
 pub(crate) fn rule_covers(c: &str, name: &str) -> bool {
     covers(c, name)
-        // 不许读内容的地方，换一种读法也不许
-        || capability::OTHER_READS.contains(&name) && covers(c, capability::FILE_CONTENT)
+        // 不许读内容的地方，换一种读法、复制出去也不许
+        || (capability::OTHER_READS.contains(&name) || name == capability::COPY)
+            && covers(c, capability::FILE_CONTENT)
 }
 
 /// 规则里写的能力（可以是 "fs.*"）包不包括 `name`。

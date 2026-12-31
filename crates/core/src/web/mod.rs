@@ -222,6 +222,7 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/pictures.js" => js(file!("pictures.js")),
         "/qr.js" => js(file!("qr.js")),
         "/widgets.js" => js(file!("widgets.js")),
+        "/files.js" => js(file!("files.js")),
         "/progress.js" => js(file!("progress.js")),
         "/wish.js" => js(file!("wish.js")),
         "/explain.js" => js(file!("explain.js")),
@@ -374,6 +375,8 @@ fn check_allowed(c: &Command) -> CommandResult<()> {
         | ExplainProgress { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | TrialProgress { .. }
         | Wishes { .. }
         | Explanations { .. }

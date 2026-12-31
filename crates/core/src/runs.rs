@@ -284,7 +284,7 @@ impl Core {
             logs: Mutex::default(),
             session: None,
             action: r.kind == RunKind::Action,
-            halted: Arc::default(),
+            files: Arc::default(),
             unanswered: AtomicBool::new(false),
         });
         let context = to_value(&Context {
@@ -888,6 +888,8 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            run_id: 0,
+            files: &Arc::default(),
             in_run: None,
             sending: None,
             read: &OnceLock::new(),

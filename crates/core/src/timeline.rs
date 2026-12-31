@@ -828,6 +828,11 @@ fn summarize(kind: RunKind, ops: &[Operation], running: bool) -> String {
     if files > 0 && kind != RunKind::Agent {
         parts.push(format!("读取文件 {files} 次"));
     }
+    let sums =
+        count(&|o| o.capability == capability::CHECKSUM && o.status == OperationStatus::Succeeded);
+    if sums > 0 {
+        parts.push(format!("算了 {sums} 个文件的校验和"));
+    }
     let asked = count(&|o| o.capability == "llm.ask" && o.status == OperationStatus::Succeeded);
     if asked > 0 {
         parts.push(format!("问了模型 {asked} 次"));

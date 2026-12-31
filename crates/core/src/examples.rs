@@ -444,6 +444,26 @@ fn fill(r: &mut ExampleRequest) {
             }
         }
         "fs.move" => put(v, json!({"to": args["to"], "created_dirs": []})),
+        "fs.copy" => put(
+            v,
+            json!({"to": args["to"], "size": 1000, "modified_ms": 0, "created_dirs": []}),
+        ),
+        "fs.trash" => put(v, json!({"size": 1000})),
+        "fs.checksum" => put(
+            v,
+            json!({"sha256": "0".repeat(64), "size": 1000, "modified_ms": 0}),
+        ),
+        "sys.info" => {
+            let folders = args["folders"].as_array().map_or(0, Vec::len);
+            put(v, json!({"folders": vec![Value::Null; folders]}));
+            let disks = ["system", "home"].map(|k| v.get(k).cloned());
+            for (k, d) in ["system", "home"].iter().zip(disks) {
+                if let Some(mut d) = d.filter(Value::is_object) {
+                    put(&mut d, json!({"id": 0, "total": 1000, "free": 500}));
+                    v[*k] = d;
+                }
+            }
+        }
         "fs.create" | "fs.append" | "fs.replace" => {
             put(
                 v,
@@ -584,6 +604,14 @@ mod tests {
             ("fs.read_raw", json!({"path": "~/a.pdf"}), json!({})),
             ("fs.read_image", json!({"path": "~/a.jpg"}), json!({})),
             ("fs.move", json!({"from": "~/a", "to": "~/b"}), json!({})),
+            ("fs.copy", json!({"from": "~/a", "to": "~/b"}), json!({})),
+            ("fs.trash", json!({"path": "~/a"}), json!({})),
+            ("fs.checksum", json!({"path": "~/a"}), json!({})),
+            (
+                "sys.info",
+                json!({"folders": ["~/a"]}),
+                json!({"system": {}}),
+            ),
             ("fs.create", file.clone(), json!({})),
             ("fs.append", file.clone(), json!({})),
             ("fs.replace", file, json!({})),

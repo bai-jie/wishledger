@@ -52,6 +52,42 @@ declare namespace fs {
     /** 新建的目录 */
     created_dirs: string[];
   }>;
+  /** 把文件复制到另一个文件夹，可以在另一个磁盘（U 盘、网络盘）上；原来的不动，不覆盖已有文件，自动新建目标目录。权限：目录。 */
+  function copy(args: {
+    /** 原来的文件（只能是普通文件），不会动它 */
+    from: string;
+    /** 复制到哪里（含文件名），可以在另一个磁盘上；已存在时失败，不覆盖。扩展名要和原来的一样 */
+    to: string;
+  }, options?: RequestOptions): Promise<{
+    /** 实际目标路径 */
+    to: string;
+    /** 大小（字节） */
+    size: number;
+    /** 原来的文件的修改时间（毫秒时间戳），副本的也一样 */
+    modified_ms: number;
+    /** 新建的目录 */
+    created_dirs: string[];
+  }>;
+  /** 把文件移到系统的回收站，不真的删除；清空回收站以前都能还原。权限：目录。 */
+  function trash(args: {
+    /** 要移走的文件（只能是普通文件），绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** 大小（字节）。用户清空回收站以后才会真的腾出来 */
+    size: number;
+  }>;
+  /** 算文件的校验和（SHA-256），用来认出内容一样的文件；内容不交给应用。权限：目录。 */
+  function checksum(args: {
+    /** 文件（只能是普通文件，多大都行），绝对路径或以 `~/` 开头 */
+    path: string;
+  }, options?: RequestOptions): Promise<{
+    /** SHA-256，64 个小写的十六进制字符；相同就是内容完全一样 */
+    sha256: string;
+    /** 大小（字节） */
+    size: number;
+    /** 算的时候的修改时间（毫秒时间戳）；和以后列出来的不同，就是又变了，要重新算 */
+    modified_ms: number;
+  }>;
   /** 读取文本文件，最大 1 MB。权限：目录。 */
   function read(args: {
     /** 文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有 */
@@ -137,6 +173,69 @@ declare namespace fs {
     path: string;
     /** 是否新建 */
     created: boolean;
+  }>;
+}
+
+declare namespace sys {
+  /** 看磁盘还剩多少、内存、负载、开机多久、电量；看不到主机名、网络地址和别的程序。权限：开 / 关。 */
+  function info(args: {
+    /** 还要看哪些文件夹所在的磁盘；只能写用户在这个应用的设置里选的文件夹 */
+    folders?: string[] | null;
+  }, options?: RequestOptions): Promise<{
+    /** 系统盘；手机上没有这一项 */
+    system?: {
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null;
+    /** 个人文件夹所在的磁盘。常常就是系统盘，看 `id` */
+    home?: {
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null;
+    /** 和 `folders` 一一对应；文件夹不在（磁盘没有接上）的是 null */
+    folders: ({
+      /** 同一个磁盘的相同：不要当成两个磁盘重复显示 */
+      id: number;
+      /** 一共多少字节 */
+      total: number;
+      /** 还能用多少字节 */
+      free: number;
+    } | null)[];
+    /** 内存；取不到时没有 */
+    memory?: {
+      /** 一共多少字节 */
+      total: number;
+      /** 还能给程序用多少字节，含随时能收回的缓存 */
+      available: number;
+    } | null;
+    /** 负载：平均有几件事在等 CPU，比 `cpus` 大就是忙不过来；取不到时没有 */
+    load?: {
+      /** 最近 1 分钟的平均 */
+      one: number;
+      /** 最近 5 分钟的平均 */
+      five: number;
+      /** 最近 15 分钟的平均 */
+      fifteen: number;
+    } | null;
+    /** CPU 有几个核 */
+    cpus?: number | null;
+    /** 开机多久了（秒）；取不到时没有 */
+    uptime_s?: number | null;
+    /** 电池；没有电池、取不到时没有 */
+    battery?: {
+      /** 电量，0 到 100 */
+      percent: number;
+      /** 接着电源：正在充，或已经充好 */
+      charging: boolean;
+    } | null;
   }>;
 }
 

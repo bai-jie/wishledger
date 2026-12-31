@@ -424,10 +424,24 @@ fn moves_files(a: &LoadedApp) -> bool {
     a.permissions.contains_key("fs.move")
 }
 
-/// a 能把 b 读不到的文件移进 b 读的文件夹。自己这样做会被拒绝（`fs::brings_in`），
+fn copies_files(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::COPY)
+}
+
+fn trashes_files(a: &LoadedApp) -> bool {
+    a.permissions.contains_key(capability::TRASH)
+}
+
+/// a 能把 b 读不到的文件移进、复制进 b 读的文件夹。自己这样做会被拒绝（`fs::brings_in`），
 /// 两个应用之间没有请求也没有事件，拦不住，只能提醒。
 fn feeds(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
-    let Some(Scope::Folders(moves)) = a.permissions.get("fs.move") else {
+    ["fs.move", capability::COPY]
+        .iter()
+        .any(|c| feeds_by(a, c, b, home))
+}
+
+fn feeds_by(a: &LoadedApp, capability: &str, b: &LoadedApp, home: &Path) -> bool {
+    let Some(Scope::Folders(moves)) = a.permissions.get(capability) else {
         return false;
     };
     let moves: Vec<_> = moves.iter().map(|f| resolve_scope(f, home)).collect();
@@ -467,7 +481,7 @@ fn folders(x: &LoadedApp, keys: &[&str], home: &Path) -> Vec<PathBuf> {
 
 /// a 能往 b 看着的文件夹里放文件，b 就会因新文件运行。只看文件夹的第一层，放进子文件夹的不算。
 fn fills_watched(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
-    let puts = [&["fs.move"], capability::SAVES].concat();
+    let puts = [&["fs.move", capability::COPY], capability::SAVES].concat();
     let puts = folders(a, &puts, home);
     let may_list = folders(b, &["fs.list"], home);
     (b.manifest.triggers.iter())
@@ -486,9 +500,9 @@ fn starts(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
             || fills_watched(a, b, home))
 }
 
-/// a 能写文件的文件夹和 b 能读、能列出的重叠：内容和文件名都能用来交数据。
+/// a 能写文件、复制文件的文件夹和 b 能读、能列出的重叠：内容和文件名都能用来交数据。
 fn leaves_files(a: &LoadedApp, b: &LoadedApp, home: &Path) -> bool {
-    let from = folders(a, capability::SAVES, home);
+    let from = folders(a, &[capability::SAVES, &[capability::COPY]].concat(), home);
     if from.is_empty() {
         return false;
     }
@@ -718,11 +732,21 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
         let v = to(&sending, uses_model);
         add("它读到的文件内容可能经这些应用发给模型服务", &v, last);
     }
-    let changes: [(Is, _, _); 2] = [
+    let changes: [(Is, _, _); 4] = [
         (
             moves_files,
             "这些应用能让它移动文件",
             "它能让这些应用移动文件",
+        ),
+        (
+            copies_files,
+            "这些应用能让它复制文件",
+            "它能让这些应用复制文件",
+        ),
+        (
+            trashes_files,
+            "这些应用能让它把文件移到回收站",
+            "它能让这些应用把文件移到回收站",
         ),
         (writes_files, "这些应用能让它写文件", "它能让这些应用写文件"),
     ];
@@ -739,13 +763,13 @@ pub(crate) fn risks(app: &LoadedApp, others: &[&LoadedApp], home: &Path) -> Vec<
     };
     let v = pairs(&|a| feeds(a, app, home));
     add(
-        "这些应用能把你没有选的文件移进它读的文件夹，它就读得到了",
+        "这些应用能把你没有选的文件放进它读的文件夹，它就读得到了",
         &v,
         last,
     );
     let v = pairs(&|b| feeds(app, b, home));
     add(
-        "它能把别处的文件移进这些应用读的文件夹，它们就读得到了",
+        "它能把别处的文件放进这些应用读的文件夹，它们就读得到了",
         &v,
         last,
     );

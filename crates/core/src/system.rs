@@ -24,11 +24,12 @@ use crate::{
     broker::{Asker, Collector, PlanItem},
     builtin::{
         Cx,
-        fs::{FsActor, at_home, private_place},
+        copy::forget_disks,
+        fs::{at_home, private_place},
         remind::{REMIND, drop_reminders, hold_reminders},
     },
     bundled,
-    capability::{self, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
+    capability::{self, COPY, FS_ADDED, FsRestoreReply, ManualEvent, to_value},
     checker, codegen,
     command::*,
     core::{
@@ -37,7 +38,7 @@ use crate::{
     },
     devices::{self, DeviceKey, Sent},
     examples::{ExampleResult, Tried, run_examples},
-    failure::ASKER,
+    failure::{ASKER, HALTED},
     ledger::{DbResult, NewRecord, RecordType, append, field},
     locks::Guard,
     manifest::{
@@ -47,6 +48,7 @@ use crate::{
     model_call::Question,
     news::{Notice, Waiting},
     optional::is_on,
+    progress::FileWork,
     providers::{Need, forget_dropped, remember},
     review::{PermissionReview, trigger_texts},
     runs::{RunKind, RunStart, end_record},
@@ -190,9 +192,10 @@ impl System {
         Ok(self.core.next_timer()?)
     }
 
-    /// 看各应用要看的文件夹里有没有新文件。常驻进程每两秒在单独的线程里调用一次：
+    /// 看各应用要看的文件夹里有没有新文件，清理没复制完的。常驻进程每两秒在单独的线程里调用一次：
     /// 网络盘断开时会卡很久，不能耽误定时。
     pub fn watch_files(&self) -> CommandResult<()> {
+        self.core.clear_unfinished()?;
         Ok(self.core.watch_files()?)
     }
 
@@ -799,6 +802,13 @@ impl System {
             }
             Command::StopChat { app, request } => {
                 c.stop_chat(&app, request);
+                Response::Done
+            }
+            Command::FileProgress { app } => {
+                Response::FileProgress(c.file_progress(app.as_deref()))
+            }
+            Command::StopFiles { run } => {
+                c.stop_files(run);
                 Response::Done
             }
             Command::TrialProgress { request } => {
@@ -1561,9 +1571,14 @@ impl Core {
             removed_dirs: vec![],
             enabled: true,
         };
+        // 整份计划算一次运行：上限一起算，点停止就都不做了
+        let files = Arc::new(FileWork::default());
+        let halted = || files.halted.load(Ordering::Relaxed);
         for item in &plan.items {
-            let r = if self.stops(&plan.app) == stops {
-                self.execute_plan_item((run_id, plan.run_id), &loaded, item, stops)
+            let r = if halted() {
+                Err(RequestError::new(ErrorCode::Denied, HALTED))
+            } else if self.stops(&plan.app) == stops {
+                self.execute_plan_item((run_id, plan.run_id), &loaded, item, stops, &files)
             } else {
                 Err(RequestError::new(ErrorCode::Denied, "执行中途应用被停用"))
             };
@@ -1589,8 +1604,8 @@ impl Core {
             )?;
             sends::plan_done(tx, &plan.app)
         })?;
-        // 执行时又停用、换了版本、改了设置的，新的没有启用
-        result.enabled = if enables {
+        // 执行时又停用、换了版本、改了设置的，新的没有启用；点了停止的也不启用，不然到点又接着做
+        result.enabled = if enables && !halted() {
             let seen = Seen { stops, package };
             (self.activate(&plan.app, &loaded, Some(&seen), |_| Ok(()))?).is_some()
         } else {
@@ -1605,9 +1620,10 @@ impl Core {
         main: &LoadedApp,
         item: &PlanItem,
         stops: u64,
+        files: &Arc<FileWork>,
     ) -> RequestResult {
         if item.app_id == main.id() {
-            return self.execute_item(runs, main, item, stops, &[]);
+            return self.execute_item(runs, main, item, stops, &[], files);
         }
         let askers: Vec<_> = (item.askers.iter())
             .map(|by| Asker {
@@ -1638,7 +1654,7 @@ impl Core {
                 ErrorCode::Changed,
                 format!("应用 {} 已停用或换了版本", item.app_id),
             ))?;
-        self.execute_item(runs, &app, item, stops, &askers)
+        self.execute_item(runs, &app, item, stops, &askers, files)
     }
 
     /// 待启用的配置成为正在用的，在同一个事务里做 `then`。
@@ -1685,6 +1701,7 @@ impl Core {
             None => vec![],
         };
         self.carry_optional(tx, loaded, before)?;
+        forget_disks(tx, app)?;
         a.active = Some(loaded.config.clone());
         let staged = a.pending.take().filter(|p| p.config == loaded.config);
         apply_staged(tx, app, staged.map(|p| p.sends).unwrap_or_default())?;
@@ -1991,6 +2008,7 @@ impl Core {
         a.enabled = true;
         a.paused = None;
         a.failures = 0;
+        forget_disks(tx, loaded.id())?;
         // 停用期间的定时不算错过，出现的文件不算新的
         self.reset_watches(tx, loaded.id(), &[])?;
         hold_reminders(tx, loaded.id(), self.now())?;
@@ -2183,12 +2201,11 @@ impl Core {
         }
         // 这次运行自动新建、现在已空的目录
         let mut removed = vec![];
-        if !result.done.is_empty()
-            && let Some(fs) = &self.fs_actor()
-        {
+        if !result.done.is_empty() {
+            let fs = &self.files;
             let dirs: Vec<String> = all
                 .iter()
-                .filter(|o| o.changes() && o.capability == "fs.move")
+                .filter(|o| o.changes() && ["fs.move", COPY].contains(&&*o.capability))
                 .filter_map(|o| o.reply.as_ref()?["created_dirs"].as_array())
                 .flatten()
                 .filter_map(|d| d.as_str().map(str::to_string))
@@ -2204,15 +2221,6 @@ impl Core {
                 .parent(run_id),
         )?;
         Ok(result)
-    }
-
-    fn fs_actor(&self) -> Option<FsActor> {
-        let meta = self.options.data_dir.metadata().ok()?;
-        Some(FsActor {
-            home: self.options.home.clone(),
-            data_dir: (meta.dev(), meta.ino()),
-            access: self.options.file_access.clone(),
-        })
     }
 
     pub(crate) fn undo_one(&self, run_id: i64, o: &Operation) -> RequestResult<(String, Value)> {
@@ -2258,6 +2266,8 @@ impl Core {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            run_id: 0,
+            files: &Arc::default(),
             in_run: None,
             sending: None,
             read: &OnceLock::new(),

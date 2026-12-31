@@ -162,6 +162,8 @@ impl Reader<'_> {
             cancelled: &|| None,
             model_time: Duration::ZERO,
             file_bytes: &AtomicU64::new(0),
+            run_id: 0,
+            files: &Arc::default(),
             in_run: None,
             sending: None,
             read: &OnceLock::new(),

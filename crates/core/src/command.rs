@@ -38,7 +38,7 @@ use crate::{
     },
     optional::OptionalAnswer,
     picking::PickedFile,
-    progress::{ChatProgress, ExplainProgress, TrialProgress, WishProgress},
+    progress::{ChatProgress, ExplainProgress, FileProgress, TrialProgress, WishProgress},
     providers::{ProviderCheck, Selection},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, SecretValue},
@@ -631,6 +631,15 @@ pub enum Command {
         app: String,
         request: i64,
     },
+    /// 正在复制、算校验和的运行做到哪里了。`app`：只看这个应用的
+    FileProgress {
+        #[serde(default)]
+        app: Option<String>,
+    },
+    /// 停止一次运行里的复制：做到一半的那个不留下，后面的不再做，已经做完的不动
+    StopFiles {
+        run: i64,
+    },
     /// 一次提问正在进行的试问
     TrialProgress {
         request: i64,
@@ -838,6 +847,7 @@ impl Command {
                 | AskInstead { .. }
                 | EndWholeRun { .. }
                 | StopChat { .. }
+                | StopFiles { .. }
                 | SetSecret { .. }
                 | SetModelService { .. }
                 | RemoveModelService { .. }
@@ -1213,6 +1223,7 @@ pub enum Response {
     WishProgress(Option<Box<WishProgress>>),
     ExplainProgress(Option<Box<ExplainProgress>>),
     ChatProgress(Option<Box<ChatProgress>>),
+    FileProgress(Vec<FileProgress>),
     TrialProgress(Vec<TrialProgress>),
     FixCheck(Box<FixCheck>),
     VersionChanges {

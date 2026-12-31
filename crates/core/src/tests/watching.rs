@@ -249,6 +249,35 @@ fn own_moves_and_undo_do_not_trigger_again() {
     assert!(e.dl("a.txt").exists());
 }
 
+/// 自己复制进来的也不算新文件，撤销也不会再触发。
+#[test]
+fn own_copies_do_not_trigger_again() {
+    let e = Env::new();
+    let folder = json!([{"setting": "folder"}]);
+    let m = json!({
+        "settings": {"folder": {"title": "文件夹", "type": "folder", "required": true}},
+        "permissions": {"fs.list": folder, "fs.copy": folder},
+        "triggers": [{"event": "fs.added", "folder": {"setting": "folder"}, "actor": "main"}],
+    });
+    let code = "const files = (message as any).payload.files;
+        for (const f of files) await fs.copy({ from: f.path, to: f.path.replace(/\\.txt$/, ' 副本.txt') });";
+    e.install(package("w", 1, m, &actor(code)));
+    e.run(Command::SetSettings {
+        app: "w".into(),
+        values: [("folder".into(), "~/Downloads".into())].into(),
+    });
+    e.finish_pending("w");
+    e.file("a.txt", "x");
+    settle(&e);
+    assert!(e.dl("a 副本.txt").exists());
+    settle(&e);
+    let run = e.timeline()[0].run_id.unwrap();
+    e.undo(run);
+    settle(&e);
+    assert!(e.dl("a.txt").exists() && !e.dl("a 副本.txt").exists());
+    assert_eq!(batches(&e), ["w：a.txt+0"]);
+}
+
 /// 应用写出的文件不会触发自己，接着改它也不会；别的应用照样知道。
 /// 它在外面刚来的文件里加了一行，那个文件仍然算新的。
 #[test]

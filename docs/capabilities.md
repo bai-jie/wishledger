@@ -24,6 +24,9 @@
 | `approval.ask_user` | `approval/user` | 同上 | 允许 / 拒绝 / 没有答复，说明 | 只有 `approval/main` 能请求 | 无需 | 5 |
 | `fs.list` | `fs/main` | `dir`：目录，绝对路径或以 `~/` 开头 | `entries`：每一项的名称、类型、大小、修改时间<br>`skipped`：名称不是有效 UTF-8 而没有列出的项数<br>`hidden`：因为隐藏或私密（名称以 `.` 开头、像私钥、系统目录等）而没有列出的项数 | 目录 | 无需（只读） | 1 |
 | `fs.move` | `fs/main` | `from`：原路径（只能是普通文件）<br>`to`：目标路径（含文件名）；已存在时失败，不覆盖。扩展名要和原来的一样 | `to`：实际目标路径<br>`created_dirs`：新建的目录 | 目录 | 是 | 1 |
+| `fs.copy` | `fs/main` | `from`：原来的文件（只能是普通文件），不会动它<br>`to`：复制到哪里（含文件名），可以在另一个磁盘上；已存在时失败，不覆盖。扩展名要和原来的一样 | `to`：实际目标路径<br>`size`：大小（字节）<br>`modified_ms`：原来的文件的修改时间（毫秒时间戳），副本的也一样<br>`created_dirs`：新建的目录 | 目录 | 是 | — |
+| `fs.trash` | `fs/main` | `path`：要移走的文件（只能是普通文件），绝对路径或以 `~/` 开头 | `size`：大小（字节）。用户清空回收站以后才会真的腾出来 | 目录 | 是 | — |
+| `fs.checksum` | `fs/main` | `path`：文件（只能是普通文件，多大都行），绝对路径或以 `~/` 开头 | `sha256`：SHA-256，64 个小写的十六进制字符；相同就是内容完全一样<br>`size`：大小（字节）<br>`modified_ms`：算的时候的修改时间（毫秒时间戳）；和以后列出来的不同，就是又变了，要重新算 | 目录 | 无需（只读） | — |
 | `fs.read` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有<br>`first_line`：从第几行开始（从 1 数），默认从头<br>`lines`：最多读几行；不写时应用读到底，agent 读 2000 行<br>`encoding`：文件的编码。一般不写，自动认；知道是哪种、自动又认不准时才写。`gbk` 含 GB2312、GB18030。只有应用能写 | `content`：内容，已转成 UTF-8（账本里只记校验和）<br>`total_lines`：文件共有几行<br>`encoding`：按什么编码读的 | 目录 | 无需（只读） | 5 |
 | `fs.read_raw` | `fs/main` | `path`：文件，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有 | `data`：原样的内容，用标准的 base64 写（账本里只记校验和）<br>`size`：大小（字节） | 目录 | 无需（只读） | — |
 | `fs.read_image` | `fs/main` | `path`：图片，绝对路径或以 `~/` 开头；表单里当场选的写 `picked:字段名`，只在选了、提交的那一次运行里有。能读 JPEG、PNG、WebP、GIF（只取第一帧），和 PDF 里扫描的页<br>`page`：只用于 PDF，也必须写：看第几页，第一页是 1。这一页要大半是图片；另外的字、图形、公章、批注照原样叠上，叠不全的写在回复的 `not_drawn` 里。取不准的会失败（`unsupported`）并说明原因 | `data`：缩小后的 JPEG，长边最多 1600，已经摆正，不带拍摄位置等信息；用标准的 base64 写（账本里只记校验和）。直接放进 `llm.ask` 的 `images`<br>`width`：缩小后的宽<br>`height`：缩小后的高<br>`original_width`：原来的宽<br>`original_height`：原来的高<br>`page_count`：是 PDF 时，一共几页<br>`not_drawn`：只有 PDF 的页才可能有：这一页有哪些内容没有画出来，用中文写好的一句话。有它就说明图片不全，要告诉用户 | 目录 | 无需（只读） | — |
@@ -33,6 +36,7 @@
 | `fs.write` | `fs/main` | `path`：文件；不存在就新建，连同上级目录<br>`content`：完整的新内容 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `fs.edit` | `fs/main` | `path`：文件<br>`old_text`：要换掉的原文，必须和文件里的完全一致，而且只出现一次<br>`new_text`：换成什么<br>`replace_all`：换掉每一处 | `path`：实际路径<br>`created`：是否新建<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
 | `cmd.run` | `cmd/main` | `command`：交给 `/bin/sh -c` 的命令<br>`dir`：在哪个目录执行，默认是工作目录<br>`timeout_seconds`：超时秒数，默认 120，最多 1800 | `exit_code`：退出码；被中止时没有<br>`stopped`：被中止的原因：超时、内存等<br>`stdout`：标准输出，最多 256 KB<br>`stderr`：标准错误，最多 256 KB<br>`truncated`：输出太长，丢掉了后面的<br>`changes_total`：实际改了几处<br>`changes`：实际改动，最多列 200 处<br>`not_undoable_total`：几处不能撤销<br>`not_undoable`：旧内容太大没有保存、不能撤销的，最多列 200 处<br>`blocked_total`：几处改动没有写回<br>`blocked`：没有写回的改动和原因，最多列 200 处<br>`diff`：文本改动 | 工作目录；只有 agent 能请求 | 是 | 5 |
+| `sys.info` | `sys/main` | `folders`：还要看哪些文件夹所在的磁盘；只能写用户在这个应用的设置里选的文件夹 | `system`：系统盘；手机上没有这一项<br>`home`：个人文件夹所在的磁盘。常常就是系统盘，看 `id`<br>`folders`：和 `folders` 一一对应；文件夹不在（磁盘没有接上）的是 null<br>`memory`：内存；取不到时没有<br>`load`：负载：平均有几件事在等 CPU，比 `cpus` 大就是忙不过来；取不到时没有<br>`cpus`：CPU 有几个核<br>`uptime_s`：开机多久了（秒）；取不到时没有<br>`battery`：电池；没有电池、取不到时没有 | 开 / 关 | 无需（只读） | — |
 | `time.now` | `time/main` | 无 | `unix_ms`：毫秒时间戳<br>`iso`：带时区的 ISO 8601 时间，精确到秒，如 2026-01-15T10:00:00+08:00<br>`local`：本地时间的各部分 | 无需权限 | 无需（只读） | 1 |
 | `random.bytes` | `random/main` | `length`：字节数（1～1024） | `bytes`：随机字节（每项 0～255） | 无需权限 | 无需（只读） | 1 |
 | `notify` | `notify/main` | `title`：标题<br>`body`：正文 | `delivered`：是否已交给系统 | 开 / 关 | 否 | 1 |
@@ -52,7 +56,7 @@
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审，清单写了只能读哪些地址（`limits`）的也重新核对。正文上限 2 MB，总时长 20 秒。
 - `net.send` 的网址、非公网地址、回复的大小（2 MB）和时间（20 秒）和 `net.get` 一样，但不跟随重定向，网站不能写 `*.`。正文最大 100 KB，`DELETE` 不带正文；请求头只能写 `Accept`、`Notion-Version`、`X-GitHub-Api-Version`、`Api-Version`、`X-Api-Version`、`Stripe-Version`。不知道有没有成功时失败，错误类型是 `uncertain`。做法见 design.md 的“往网站提交内容”。
 - `net.get`、`net.send` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
-- `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统。
+- `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统；要放到别的磁盘上用 `fs.copy`。
 - 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
 - `fs.read_raw` 的范围、私密位置、合计 20 MB 都和 `fs.read` 一样；一个文件最大 3 MB。例子里的假文件也写成 base64，如 `{"data": "5L2g5aW9", "size": 6}`（`base64 -w0 文件` 就能得到）。
 - `fs.read_image` 的范围、私密位置也和 `fs.read` 一样；原文件最大 20 MB，不超过 6400 万像素，回复里的图片最多 1 MB。一次运行合计 20 MB，按缩小后的大小算。读不了 HEIC、TIFF、SVG 等，会说明原因。PDF 要写 `page`，只看得了大半是图片的页，叠不全的写在 `not_drawn`，见 design.md 的“扫描的 PDF”。账本里只记校验和。
@@ -63,6 +67,10 @@
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
 - `fs.move` 不能改扩展名，也不能改成开发工具、coding agent 会听从的名字；不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。
+- `fs.copy` 的规则和 `fs.move` 一样，另外：可以跨磁盘，不复制像密钥的；一个文件最大 10 GB，一次运行最多 50 GB，要给目标磁盘留 1%（16 MB 到 1 GB）；复制的时间不算在运行的 60 秒里，能停止。做法见 design.md 的“复制和回收站”。
+- `fs.trash` 移到系统的回收站，不真的删除；一次运行最多 200 个；没有能用的回收站就失败（安卓是 `unsupported`），不改成直接删。
+- `fs.checksum` 的范围和私密位置同 `fs.read`，`fs.read` 收紧了它也跟着收紧；一次运行最多读 100 GB，时间不算在 60 秒里。内容不交给应用，也不记账。
+- `sys.info` 的 `folders` 只能写用户在这个应用的设置里选的文件夹。取不到的项没有：安卓上没有系统盘、负载和电量，Mac 上只有磁盘、负载和核数。不给主机名、用户名、网络地址、别的程序在做什么。
 
 ## 事件
 

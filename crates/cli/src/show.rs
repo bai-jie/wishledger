@@ -15,7 +15,7 @@ use wishledger_core::{
     failure::Failure,
     llm::LlmUse,
     manifest::{Example, ExampleRequest, ON, Package, SettingKind},
-    progress::{StepKind, WishProgress},
+    progress::{FileProgress, StepKind, WishProgress},
     review::PermissionReview,
     secrets::{SecretInfo, SecretPlace, SecretStore, site_in},
     send_items::{ItemName, ItemValue, SendItems},
@@ -1511,6 +1511,20 @@ fn secret_store(s: &SecretStore) -> String {
     out
 }
 
+fn file_progress(p: &FileProgress) -> String {
+    let percent = p.done.saturating_mul(100).checked_div(p.size);
+    let now = match p.active {
+        true => format!("正在读 {}（{}%）", esc(&p.path), percent.unwrap_or(100)),
+        false => "在做别的".into(),
+    };
+    let done = match p.copies {
+        0 => String::new(),
+        n => format!("，已经复制好 {n} 个，{}", contents::size(p.copied)),
+    };
+    let stopping = if p.stopping { "，正在停止" } else { "" };
+    format!("运行 {}（{}）：{now}{done}{stopping}", p.run, p.app)
+}
+
 fn lines<T>(items: &[T], f: impl Fn(&T) -> String, empty: &str) -> String {
     if items.is_empty() {
         return empty.into();
@@ -1583,6 +1597,7 @@ pub fn response(r: &Response) -> String {
         Response::ChatProgress(p) => p.as_ref().map_or("没有在进行".into(), |p| {
             format!("已写约 {} 字", p.answer.chars)
         }),
+        Response::FileProgress(p) => lines(p, file_progress, "没有在复制文件，也没有在算校验和"),
         Response::TrialProgress(p) => format!("{} 次正在进行", p.len()),
         Response::FixCheck(c) => fix::check(c, &[], true),
         Response::VersionChanges { diff } if diff.is_empty() => "清单和代码一样".into(),

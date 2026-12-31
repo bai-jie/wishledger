@@ -201,6 +201,8 @@ impl Core {
             cancelled: &stop,
             model_time: Duration::ZERO,
             file_bytes: &count,
+            run_id: 0,
+            files: &Arc::default(),
             read: &read,
             picked: None,
             tapped: false,

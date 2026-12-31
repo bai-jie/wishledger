@@ -262,6 +262,7 @@ pub(crate) fn remove(tx: &Transaction, app: &str, name: &str, now: i64) -> DbRes
         "timers",
         "reminders",
         "placed_files",
+        "copied_to",
         "app_data",
         "glances",
         "brought_data",

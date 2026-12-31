@@ -11,6 +11,7 @@ import * as prefill from "/prefill.js";
 import { board } from "/widgets.js";
 import { watchTap } from "/asking.js";
 import { skipped } from "/apps.js";
+import { filing } from "/files.js";
 import { cannotDraw, failedRun, place } from "/fix.js";
 import { flick, moving } from "/touch.js";
 import { appTitle, flags, notDone, tag } from "/words.js";
@@ -30,7 +31,7 @@ const LATE = 5;
 /** 顺利做完的那一行停多久；手指、鼠标或键盘停在上面，或没在看这个网页时不收。 */
 const BRIEF = 8000;
 /** 做成了也没有要撤销的；别的能力撤销不了时都要说出来，新加的也是。 */
-const NOTHING_TO_UNDO = ["fs.list", "fs.read", "fs.read_raw", "fs.read_image", "time.now", "random.bytes", "net.get", "llm.ask", "state.get", "state.list"];
+const NOTHING_TO_UNDO = ["fs.list", "fs.read", "fs.read_raw", "fs.read_image", "fs.checksum", "sys.info", "time.now", "random.bytes", "net.get", "llm.ask", "state.get", "state.list"];
 /** 这几种错误是还没开始就拒绝了；其余的（断线、出错、找不到结果）不知道做没做。 */
 const REFUSED = ["not_ready", "invalid", "stale"];
 
@@ -387,6 +388,7 @@ export async function show(root, { id, reload, shared }) {
     // 对话自己会说在做什么，这里只说它在等批准
     const [first, ...more] = mine > 0 ? [all[0], ...all.slice(1).filter(Boolean)] : all.filter(Boolean);
     if (first === undefined) return waited();
+    files.look();
     const now = `${first} ${more.length} ${mine > 0} ${others > 0}`;
     // 每隔一会儿来说一次，一样的不重画，按钮才点得着
     if (result.querySelector("[data-working]")?.dataset.working === escape(now)) return;
@@ -457,12 +459,14 @@ export async function show(root, { id, reload, shared }) {
   root.addEventListener("compositionend", () => { composing = false; });
   const visible = () => !document.hidden && later();
   document.addEventListener("visibilitychange", visible);
-  fill(root, head, heard, body, foot, result);
+  const files = filing(id);
+  fill(root, head, heard, body, foot, files.node, result);
   queue.page = page;
   if (info.enabled) opened(id);
   draw(true);
   rouse();
   if (queue.doing.size > 0) working();
+  files.look();
   /** 有替用户先填好的：放进表单，他看过再交。 */
   const bring = () => {
     const ready = prefill.take(id);
@@ -480,6 +484,7 @@ export async function show(root, { id, reload, shared }) {
     },
     stop: () => {
       stopped = true;
+      files.stop();
       deaf();
       if (queue.page === page) queue.page = null;
       queue.tap?.leave();

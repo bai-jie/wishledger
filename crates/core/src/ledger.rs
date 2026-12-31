@@ -260,6 +260,11 @@ CREATE TABLE IF NOT EXISTS placed_files(
   folder TEXT NOT NULL, ino INTEGER NOT NULL, mtime INTEGER NOT NULL, app TEXT NOT NULL,
   request INTEGER NOT NULL, depth INTEGER NOT NULL, time INTEGER NOT NULL,
   PRIMARY KEY(folder, ino)) WITHOUT ROWID;
+-- 正在写、还没换成正式名字的副本，见 builtin/copy.rs。写完就去掉；留在断开的磁盘上的，等它回来再删
+CREATE TABLE IF NOT EXISTS unfinished_copies(path TEXT PRIMARY KEY, time INTEGER NOT NULL);
+-- 应用往选定的文件夹里复制时，它所在的磁盘最上一层在哪里：以后认得出磁盘没有接上
+CREATE TABLE IF NOT EXISTS copied_to(
+  app TEXT NOT NULL, folder TEXT NOT NULL, top TEXT NOT NULL, PRIMARY KEY(app, folder)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS app_data(
   app TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL, time INTEGER NOT NULL, PRIMARY KEY(app, key));
 -- 应用文件带来、还没启用的数据，time 是导出的时间，见 app_file.rs

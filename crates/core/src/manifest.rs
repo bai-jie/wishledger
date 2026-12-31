@@ -1097,9 +1097,12 @@ impl Manifest {
             _ => Err(format!(
                 "{}哪个文件夹只能由用户选：权限 {key} 要写成 [{{\"setting\": \"设置名\"}}]，\
                  那个设置写 \"type\": \"folder\"、\"required\": true，不写 default{}",
-                match capability::file_content(key) {
-                    Some(_) => "读",
-                    None => "写进",
+                match key {
+                    _ if capability::file_content(key).is_some() => "读",
+                    capability::COPY => "从哪个文件夹复制到",
+                    capability::TRASH => "清理",
+                    capability::CHECKSUM => "看",
+                    _ => "写进",
                 },
                 match capability::file_content(key) {
                     Some(_) => "；只读用户在界面里当场选的一个文件，写 [{\"picked\": \"file\"}]",

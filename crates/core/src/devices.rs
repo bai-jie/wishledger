@@ -181,6 +181,8 @@ pub fn need(c: &Command) -> Need {
         | Trigger { .. }
         | ChatProgress { .. }
         | StopChat { .. }
+        | FileProgress { .. }
+        | StopFiles { .. }
         | Home {}
         | Opened { .. }
         | Problems {}

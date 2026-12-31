@@ -63,6 +63,11 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
 [target.'cfg(target_os = "macos")'.dependencies]
+# 废纸篓（builtin/trash.rs）
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "NSError", "NSFileManager", "NSString", "NSURL",
+] }
 security-framework = { version = "3", default-features = false }
 
 [build-dependencies]

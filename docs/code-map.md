@@ -6,6 +6,7 @@
 
 - 加用户操作：`crates/core/src/command.rs` 和 `system.rs`。
 - 加能力：`capability.rs` 和 `builtin/`（应用写文件在 `builtin/save.rs`，能写的类型也在那里）。
+- 复制文件：`builtin/copy.rs`（写临时名字、撤销、崩溃后收拾），认磁盘、看剩多少在 `builtin/disk.rs`；移到回收站：`builtin/trash.rs`；校验和：`builtin/checksum.rs`；这台机器的状态：`builtin/sys.rs`。做到哪里、停止在 `progress.rs` 的 `FileWork`，网页在 `files.js`。
 - 往网站提交：`builtin/net/send.rs`，同一件事不提交两次在 `sends.rs`，谁能同意在 `approver.rs` 的 `check_send`，批准时逐项列出内容在 `send_items.rs`，清单写的“只能提交什么”在 `limits.rs`（格式、核对、给用户看的话，见 [grants.md](grants.md)），“只能读哪些地址”在 `limits/get.rs`（重定向的每一跳在 `builtin/net.rs` 核对），用户选的自动提交几次、多久、什么时候在 `sends.rs` 的 `Terms`。
 - 到时刻提醒：`builtin/remind.rs`（定、改、撤销和到时发出都在这里，由 `scheduler.rs` 的 `tick` 调用）。
 - 有新文件时运行：`watching.rs`。

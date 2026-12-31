@@ -18,7 +18,14 @@ use serde_json::{Value, json};
 use crate::{
     agent::Sessions,
     asking::Approvals,
-    builtin::{self, BuiltinActor, fs::FsActor, net::NetPolicy},
+    builtin::{
+        self, BuiltinActor,
+        copy::Unfinished,
+        disk::{self, Disks},
+        fs::FsActor,
+        net::NetPolicy,
+        trash,
+    },
     capability,
     contract_file::{Agreed, Catalog, Contracts},
     helper::Helper,
@@ -49,6 +56,13 @@ pub struct Limits {
     pub many_sends: u32,
     /// 应用一次运行最多读多少字节的文件内容
     pub file_bytes: u64,
+    /// 复制一个文件最多多少字节，一次运行一共最多多少
+    pub copy_file_bytes: u64,
+    pub copy_run_bytes: u64,
+    /// 一次运行最多把几个文件移到回收站
+    pub trash_files: u64,
+    /// 一次运行最多给加起来多少字节的文件算校验和
+    pub checksum_run_bytes: u64,
     /// 问一次模型最多带几张图片，每张和合计最多多少字节；写成 base64 后要放得进一条消息
     pub pictures: usize,
     pub picture_bytes: u64,
@@ -126,6 +140,10 @@ impl Default for Limits {
             events: 100,
             many_sends: 1000,
             file_bytes: 20 << 20,
+            copy_file_bytes: 10_000_000_000,
+            copy_run_bytes: 50_000_000_000,
+            trash_files: 200,
+            checksum_run_bytes: 100_000_000_000,
             pictures: 8,
             picture_bytes: 1_000_000,
             pictures_bytes: 2_800_000,
@@ -220,6 +238,12 @@ pub struct SystemOptions {
     pub file_access: FileAccess,
     /// 用户的文件夹能不能一步换掉整个文件。不能时 `fs.replace` 做不成，见 `unavailable`
     pub swaps_files: bool,
+    /// 磁盘的情况。测试里换成假的
+    pub disks: Arc<dyn Disks>,
+    /// 系统的回收站。默认是 `home` 里的；程序自己的 main 用 `trash::system()`
+    pub trash: trash::Bin,
+    /// `proc`、`sys` 在哪里。测试里换成假的
+    pub machine: PathBuf,
     pub limits: Limits,
     pub net: NetPolicy,
     /// 有人能答复待批准的请求：常驻进程，或在终端里
@@ -266,23 +290,34 @@ const NO_SWAP: Unavailable = Unavailable {
     instead: "手机的存储换不了整个文件，一请求就失败。用户要“更新同一个文件”时，改成用 `fs.create` 每次写一个文件名带日期的新文件，或用 `fs.append` 在末尾加，并在 `message` 里说明为什么这样做；非要改同一个文件不可的，就是做不到",
 };
 
+const NO_TRASH: Unavailable = Unavailable {
+    capability: capability::TRASH,
+    why: "它要把文件移到回收站，这台设备上没有系统的回收站：做到那一步会失败，文件不会动",
+    instead: "这台设备没有系统的回收站，也没有删除文件的能力，一请求就失败。用户要清理、删掉文件时，改成用 `fs.move` 把它们移进同一个文件夹里一个叫“待删除”的子文件夹，让用户自己删，并在 `message` 里说明为什么这样做",
+};
+
 impl SystemOptions {
     /// 这台设备上做不到的能力。以后又有做不到的，加在这里，启用前和许愿时就都会说。
     pub fn unavailable(&self) -> Vec<&'static Unavailable> {
-        (!self.swaps_files)
-            .then_some(&NO_SWAP)
+        let no_trash = matches!(self.trash, trash::Bin::Missing);
+        [(!self.swaps_files, &NO_SWAP), (no_trash, &NO_TRASH)]
             .into_iter()
+            .filter_map(|(missing, x)| missing.then_some(x))
             .collect()
     }
 
     pub fn new(data_dir: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
+        let home = home.into();
         Self {
             data_dir: data_dir.into(),
-            home: home.into(),
+            trash: trash::Bin::Folders(home.join(".local/share/Trash")),
+            machine: "/".into(),
+            home,
             notifier: Arc::new(|_| false),
             clock: system_clock(),
             file_access: Arc::new(|| Ok(())),
             swaps_files: true,
+            disks: Arc::new(disk::Real),
             limits: Limits::default(),
             net: NetPolicy::default(),
             can_answer: false,
@@ -436,6 +471,8 @@ pub struct Core {
     /// 界面里的图片
     pub(crate) pictures: crate::ui::picture::Pictures,
     pub(crate) files: FsActor,
+    /// 还没写完的复制
+    pub(crate) unfinished: Unfinished,
     pub(crate) watching: crate::watching::Watching,
     /// 每个应用被停用、暂停过几次：开始时记下，之后变了就说明中途被停过
     stops: Mutex<HashMap<String, u64>>,
@@ -578,6 +615,7 @@ impl Core {
             drawing: Default::default(),
             pictures: Default::default(),
             files,
+            unfinished: Default::default(),
             watching: Default::default(),
             stops: Mutex::default(),
             leaving: Mutex::default(),

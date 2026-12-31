@@ -762,3 +762,11 @@ dialog .buttons { justify-content: flex-end; }
 [data-phone] [data-press="bare"] { border-radius: var(--radius-s); background-image: var(--pressed); }
 /* 一个词，或本来就没有底的 */
 [data-phone] :is([data-press="word"], :is(.link, .back, .menu > summary:not(.round))[data-press]) { background-image: none; opacity: .5; }
+
+/* 正在复制、算校验和的文件（files.js） */
+.filings { display: grid; gap: var(--s3); margin: var(--s4) 0; }
+.filings[hidden] { display: none; }
+.filing { display: grid; grid-template-columns: 1fr auto; gap: var(--s2) var(--s4); align-items: center; padding: var(--s4); border-radius: var(--radius-m); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); --hue: var(--accent); }
+.filing > * { grid-column: 1; min-width: 0; margin: 0; }
+.filing > .action { grid-area: 1 / 2 / span 3 / 3; }
+.filing-name { overflow-wrap: anywhere; }

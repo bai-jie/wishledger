@@ -32,7 +32,7 @@ use crate::{
     ledger::{DbResult, NewRecord, RecordType, append},
     manifest::ItemNow,
     optional::{self, Closed, Group, NOT_GIVEN, Why},
-    progress::Chat,
+    progress::{Chat, FileWork},
     runs::ForRequest,
     sandbox::{Budget, Host, MAX_LOG, MAX_LOG_LINE, Stop, Stopped, StoppedBy},
     sends::{self, Sending},
@@ -102,8 +102,8 @@ pub struct Run {
     pub session: Option<Arc<Session>>,
     /// 是一次界面操作
     pub action: bool,
-    /// 用户在对话里点了停止：之后只能读写自己的数据、看时间
-    pub halted: Arc<AtomicBool>,
+    /// 对文件做了多少。里面的 `halted` 是用户点了停止（对话、复制）：之后只能读写自己的数据、看时间
+    pub files: Arc<FileWork>,
     /// 停止时模型一个字都没有写：应用没有什么可接着做的
     pub unanswered: AtomicBool,
 }
@@ -196,7 +196,7 @@ struct Step<'a> {
     reason: Option<&'a str>,
     session: Option<&'a Session>,
     action: bool,
-    halted: Option<&'a AtomicBool>,
+    files: &'a Arc<FileWork>,
     chat: Option<&'a Chat>,
     /// 不要求应用已启用
     any_state: bool,
@@ -335,7 +335,7 @@ impl Core {
                 let what = args["use"].as_str().unwrap_or_default();
                 let m = self.model_for_app(run.app.id(), what).ok().flatten();
                 let title = m.map_or(String::new(), |m| m.config.title);
-                let halted = run.halted.clone();
+                let halted = run.files.halted.clone();
                 Some((self.progress).chatting(run.app.id(), request_id, title, halted))
             }
             _ => None,
@@ -354,7 +354,7 @@ impl Core {
             reason: reason.as_deref(),
             session: run.session.as_deref(),
             action: run.action,
-            halted: Some(&run.halted),
+            files: &run.files,
             chat: chat.as_ref().map(|c| &*c.chat),
             any_state: run.preview.is_some(),
             stops: run.stops,
@@ -482,11 +482,17 @@ impl Core {
             Handler::Builtin(_, actor) => {
                 let start = Instant::now();
                 let r = self.execute(step, *actor, &preview, collector);
-                if step.capability == "llm.ask" {
-                    let ms = start.elapsed();
-                    run.idle(ms);
+                let ms = start.elapsed();
+                if step.capability == capability::LLM {
                     run.model_ms
                         .fetch_add(ms.as_millis() as u64, Ordering::Relaxed);
+                }
+                // 复制多久由文件大小和磁盘决定，另有总量的上限，用户能停
+                if [&[capability::LLM], capability::LONG]
+                    .concat()
+                    .contains(&step.capability)
+                {
+                    run.idle(ms);
                 }
                 if let (Ok(_), Some(read), Some(Resource::Path(at) | Resource::Picked(at))) =
                     (&r, step.read.get(), preview.resources.first())
@@ -594,6 +600,8 @@ impl Core {
             cancelled,
             model_time: step.model_time,
             file_bytes: step.file_bytes,
+            run_id: step.run_id,
+            files: step.files,
             in_run: step.asked.map(|a| &a.sends),
             sending: step.sending.get(),
             read: &step.read,
@@ -1007,7 +1015,7 @@ impl Core {
         let harmless = capability::find(step.capability).is_some_and(|c| {
             c.scope == ScopeKind::OwnData || matches!(c.name, "time.now" | "random.bytes")
         });
-        if !harmless && step.halted.is_some_and(|h| h.load(Ordering::Relaxed)) {
+        if !harmless && step.files.halted.load(Ordering::Relaxed) {
             return Some(HALTED.into());
         }
         if let Some(why) = self.asker_stopped(step.askers) {
@@ -1082,7 +1090,9 @@ impl Core {
         };
         // 问模型要排队、重试，可能等很久：其间收紧了就不再发。往网站提交的收不回，发之前也再看一次
         let cancelled = || {
-            let slow = ["llm.ask", capability::SEND].contains(&step.capability);
+            let slow = [&[capability::LLM, capability::SEND], capability::LONG]
+                .concat()
+                .contains(&step.capability);
             self.stopped(step)
                 .or_else(|| slow.then(|| self.withdrawn(step, preview))?)
         };
@@ -1188,6 +1198,7 @@ impl Core {
         item: &PlanItem,
         stops: u64,
         askers: &[Asker],
+        files: &Arc<FileWork>,
     ) -> RequestResult {
         let mut body = json!({
             "app_id": item.app_id,
@@ -1217,7 +1228,7 @@ impl Core {
             reason: item.reason.as_deref(),
             session: None,
             action: false,
-            halted: None,
+            files,
             chat: None,
             any_state: true,
             stops,

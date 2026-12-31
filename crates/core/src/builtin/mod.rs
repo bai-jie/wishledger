@@ -2,7 +2,10 @@
 //! 新增一个：实现 `BuiltinActor`，在 `all()` 里登记，在 capability.rs 里定义能力。
 
 pub mod changes;
+pub mod checksum;
 pub mod cmd;
+pub mod copy;
+pub mod disk;
 pub mod edit;
 pub mod encoding;
 pub mod event;
@@ -16,7 +19,9 @@ pub mod repository;
 pub mod save;
 pub mod snapshot;
 pub mod state;
+pub mod sys;
 pub mod time;
+pub mod trash;
 
 use std::{
     collections::HashMap,
@@ -30,7 +35,7 @@ use crate::{
     agent::Session,
     core::{Core, LoadedApp},
     picking::Picks,
-    progress::Chat,
+    progress::{Chat, FileWork},
     sandbox::Stop,
     sends::{InRun, Sending},
     text::clip,
@@ -78,6 +83,10 @@ pub struct Cx<'a> {
     pub model_time: Duration,
     /// 这次运行读到的文件内容有多少字节
     pub file_bytes: &'a AtomicU64,
+    /// 哪次运行；核对、撤销、画界面时是 0
+    pub run_id: i64,
+    /// 这次运行里复制了多少、往回收站放了几个
+    pub files: &'a Arc<FileWork>,
     /// 这次运行里往网站提交的情况；执行计划时没有
     pub(crate) in_run: Option<&'a InRun>,
     /// 往网站提交时：是哪件事，以前提交过没有
@@ -146,6 +155,7 @@ pub fn all(
             helper: core_options.helper.clone(),
         }),
         Box::new(time::TimeActor),
+        Box::new(sys::SysActor),
         Box::new(random::RandomActor),
         Box::new(notify::NotifyActor),
         Box::new(remind::RemindActor),

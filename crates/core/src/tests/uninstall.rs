@@ -468,7 +468,7 @@ fn plans_of_other_apps_do_not_bring_cleared_data_back() {
     let bb = core.load_enabled("bb").unwrap();
     let item = plan.items.iter().find(|i| i.app_id == "bb").unwrap();
     let runs = (plan.run_id, plan.run_id);
-    let r = core.execute_item(runs, &bb, item, core.stops("bb"), &[]);
+    let r = core.execute_item(runs, &bb, item, core.stops("bb"), &[], &Arc::default());
     assert_eq!(r.unwrap_err().code, ErrorCode::Changed);
     let r = e.sys().execute(Command::ConfirmPlan { plan: plan.id });
     assert_eq!(data(&e, "bb"), AppData::default());

@@ -508,6 +508,7 @@ const warnOf = (name, id, apps) => {
 /** 参数原样写出来时，核心给的那句话是什么样。一样就不重复；不一样（如重定向）要显示。 */
 const plainly = {
   "fs.list": (a) => `列出 ${a.dir}`, "fs.move": (a) => `把 ${a.from} 移动到 ${a.to}`,
+  "fs.copy": (a) => `把 ${a.from} 复制到 ${a.to}`, "fs.trash": (a) => `把 ${a.path} 移到回收站`, "fs.checksum": (a) => `算 ${a.path} 的校验和`,
   "fs.read": (a) => `读取 ${a.path}`, "fs.read_raw": (a) => `原样读取 ${a.path}`, "fs.read_image": (a) => `看图片 ${a.path}${a.page ? ` 第 ${a.page} 页` : ""}`,
   "fs.create": (a) => `新建 ${a.path}`, "fs.append": (a) => `在 ${a.path} 末尾加内容`, "fs.replace": (a) => `把 ${a.path} 整个换成新的内容`,
   "fs.write": (a) => `写入 ${a.path}`, "fs.edit": (a) => `修改 ${a.path}`,
@@ -526,7 +527,7 @@ const picked = (p) => p.resources.some((r) => r.kind === "picked");
 /** 实际涉及的位置里，从参数看不出来的：路径经过符号链接、相对路径、别的网站。 */
 function elsewhere(p, home) {
   const a = p.args ?? {};
-  const written = (p.capability === "fs.move" ? [a.from, a.to] : [a.path ?? a.dir])
+  const written = (["fs.move", "fs.copy"].includes(p.capability) ? [a.from, a.to] : [a.path ?? a.dir])
     .map((x) => (typeof x === "string" && home ? x.replace(/^~(?=\/|$)/, home) : x));
   let n = 0;
   return p.resources.filter((r) => {

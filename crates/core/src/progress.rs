@@ -1,11 +1,11 @@
-//! 进度：许愿、解释、试问、应用里的对话正做到哪一步。只在内存里，不进账本，也不存盘，
+//! 进度：许愿、解释、试问、应用里的对话、复制大文件正做到哪一步。只在内存里，不进账本，也不存盘，
 //! 应用和 agent 拿不到。模型写到一半的话是不可信的，界面照样转义。
 
 use std::{
     collections::HashMap,
     sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Instant,
 };
@@ -135,9 +135,71 @@ pub struct ChatProgress {
     pub next: usize,
 }
 
+/// 一次运行里复制文件、算校验和做到哪里了。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FileProgress {
+    /// 哪次运行；停止时用它
+    pub run: i64,
+    pub app: String,
+    pub capability: String,
+    /// 最近的一个文件
+    pub path: String,
+    pub size: u64,
+    pub done: u64,
+    /// 这个文件用了多少毫秒
+    pub ms: u64,
+    /// 还在做它；否则做完了，应用在做别的
+    pub active: bool,
+    /// 这次运行里已经复制好几个，一共多少字节
+    pub copies: u64,
+    pub copied: u64,
+    /// 已经点了停止
+    pub stopping: bool,
+}
+
+/// 一次运行（或执行一份计划）里对文件做的事：一共做了多少，用户有没有要它停。
+#[derive(Default)]
+pub struct FileWork {
+    /// 见 `Run::halted`
+    pub halted: Arc<AtomicBool>,
+    /// 复制好几个，多少字节
+    pub copies: AtomicU64,
+    pub copied: AtomicU64,
+    /// 算校验和读了多少字节
+    pub summed: AtomicU64,
+    /// 往回收站放了几个
+    pub trashed: AtomicU64,
+    /// 预演里算好要往每个磁盘（设备号）放多少字节
+    pub planned: Mutex<HashMap<u64, u64>>,
+}
+
+/// 正在复制或正在读的一个文件。
+pub(crate) struct FileNow {
+    app: String,
+    capability: String,
+    path: String,
+    size: u64,
+    pub done: AtomicU64,
+    began: Instant,
+    /// 做完用了多少毫秒；0 是还在做
+    took: AtomicU64,
+}
+
+impl FileNow {
+    /// 做完了，或没有做成。
+    pub fn end(&self) {
+        let ms = self.began.elapsed().as_millis() as u64;
+        self.took.store(ms.max(1), Ordering::Relaxed);
+    }
+}
+
+type Filing = (Weak<FileWork>, Arc<FileNow>);
+
 /// 正在进行的。
 #[derive(Default)]
 pub struct Board {
+    /// 按运行的编号。运行结束后 `FileWork` 没有了，这一条也就不算了
+    files: Mutex<HashMap<i64, Filing>>,
     wishes: Mutex<HashMap<i64, Tracker>>,
     explains: Mutex<HashMap<String, Explaining>>,
     /// 每个应用一次只做一件事，所以最多一个
@@ -289,6 +351,29 @@ impl Board {
         }
     }
 
+    /// 一次运行开始复制或读一个文件。
+    pub(crate) fn filing(
+        &self,
+        (run, work): (i64, &Arc<FileWork>),
+        app: &str,
+        capability: &str,
+        (path, size): (&str, u64),
+    ) -> Arc<FileNow> {
+        let now = Arc::new(FileNow {
+            app: app.into(),
+            capability: capability.into(),
+            path: path.into(),
+            size,
+            done: AtomicU64::new(0),
+            began: Instant::now(),
+            took: AtomicU64::new(0),
+        });
+        let mut all = lock(&self.files);
+        all.retain(|_, (w, _)| w.strong_count() > 0);
+        all.insert(run, (Arc::downgrade(work), now.clone()));
+        now
+    }
+
     /// 开始解释；丢掉返回值就不再记着。
     pub(crate) fn explaining(&self, app: &str, id: i64, package: Package) -> ExplainGuard<'_> {
         let live = Arc::new(Live::default());
@@ -414,6 +499,43 @@ impl Core {
         let c = chats.get(app).filter(|c| c.request == request);
         c.inspect(|c| c.halted.store(true, Ordering::Relaxed))
             .is_some()
+    }
+
+    /// 正在复制、读大文件的运行；`app` 为空是全部应用的。
+    pub fn file_progress(&self, app: Option<&str>) -> Vec<FileProgress> {
+        let mut all: Vec<_> = (lock(&self.progress.files).iter())
+            .filter(|(_, (_, now))| app.is_none_or(|a| a == now.app))
+            .filter_map(|(run, (work, now))| {
+                let work = work.upgrade()?;
+                let took = now.took.load(Ordering::Relaxed);
+                Some(FileProgress {
+                    run: *run,
+                    app: now.app.clone(),
+                    capability: now.capability.clone(),
+                    path: now.path.clone(),
+                    size: now.size,
+                    done: now.done.load(Ordering::Relaxed),
+                    ms: match took {
+                        0 => ms(now.began, Instant::now()),
+                        ms => ms,
+                    },
+                    active: took == 0,
+                    copies: work.copies.load(Ordering::Relaxed),
+                    copied: work.copied.load(Ordering::Relaxed),
+                    stopping: work.halted.load(Ordering::Relaxed),
+                })
+            })
+            .collect();
+        all.sort_by_key(|p| p.run);
+        all
+    }
+
+    /// 停止一次运行里的复制：做到一半的那个不留下，后面的不再做。运行已经结束就什么也不做。
+    pub fn stop_files(&self, run: i64) {
+        let all = lock(&self.progress.files);
+        if let Some(w) = all.get(&run).and_then(|(w, _)| w.upgrade()) {
+            w.halted.store(true, Ordering::Relaxed);
+        }
     }
 
     pub fn explain_progress(&self, app: &str) -> Option<ExplainProgress> {

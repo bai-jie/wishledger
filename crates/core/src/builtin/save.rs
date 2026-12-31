@@ -7,7 +7,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     os::unix::fs::MetadataExt,
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
@@ -85,7 +85,7 @@ fn check_tool_name(real: &Path) -> RequestResult<()> {
     Ok(())
 }
 
-/// 应用移动文件时不能改扩展名，也不能换成工具会听从的名字：不然先写成 `.txt` 再改名，
+/// 应用移动、复制文件时不能改扩展名，也不能换成工具会听从的名字：不然先写成 `.txt` 再改名，
 /// 或两个应用配合，就能写出任何类型的文件。
 pub(super) fn check_move(from: &Path, to: &Path) -> RequestResult<()> {
     let end = |p: &Path| p.extension().map(|e| e.to_string_lossy().to_lowercase());
@@ -96,7 +96,7 @@ pub(super) fn check_move(from: &Path, to: &Path) -> RequestResult<()> {
             .all(|x| x.as_deref().is_some_and(|x| t.contains(&x)))
     };
     if a != b && !SAME_TYPES.iter().any(|t| same(&t)) {
-        return Err(error(ErrorCode::Denied, "应用移动文件时不能改扩展名"));
+        return Err(error(ErrorCode::Denied, "应用移动、复制文件时不能改扩展名"));
     }
     check_tool_name(to)
 }
@@ -206,16 +206,26 @@ impl FsActor {
             .resources(vec![Resource::Path(shown)])
     }
 
-    /// 选的文件夹自己要在：改了名、磁盘没有接上时，不能悄悄另建一个。
-    fn check_chosen_exists(&self, cx: &Cx, capability: &str, real: &Path) -> RequestResult<()> {
+    /// `real` 在哪几个选定的文件夹里。
+    pub(super) fn chosen_around(&self, cx: &Cx, capability: &str, real: &Path) -> Vec<PathBuf> {
         let folders = match cx.app.and_then(|a| a.permissions.get(capability)) {
             Some(Scope::Folders(f)) => f.as_slice(),
             _ => &[],
         };
-        let around: Vec<_> = (folders.iter())
+        (folders.iter())
             .map(|f| chosen_place(f, &self.home))
             .filter(|f| real.starts_with(f))
-            .collect();
+            .collect()
+    }
+
+    /// 选的文件夹自己要在：改了名、磁盘没有接上时，不能悄悄另建一个。
+    pub(super) fn check_chosen_exists(
+        &self,
+        cx: &Cx,
+        capability: &str,
+        real: &Path,
+    ) -> RequestResult<()> {
+        let around = self.chosen_around(cx, capability, real);
         match around.first() {
             Some(f) if !around.iter().any(|f| f.is_dir()) => {
                 Err(io_error("打开目录", f, rustix::io::Errno::NOENT))
