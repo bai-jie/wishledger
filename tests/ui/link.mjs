@@ -83,7 +83,8 @@ export async function devices({ host, context, page, until, sleep, step, shot })
   await go("#/open/todo");
   await inside().waitForSelector(".app-ui input[name=field-title]");
   await host.far_terminate();
-  await until("说断开了", async () => (await bar()).includes("连不上，正在再试"));
+  // 这时正好没有话要说的，要等 iroh 自己发现，15～30 秒
+  await until("说断开了", async () => (await bar()).includes("连不上，正在再试"), 40_000);
   await shot("另一台设备-断开", { only: ["", "-手机"] });
   await inside().type(".app-ui input[name=field-title]", "断开时写的");
   await page.keyboard.press("Enter");
