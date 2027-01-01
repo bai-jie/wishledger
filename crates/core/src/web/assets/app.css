@@ -12,7 +12,7 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Noto Sans Mono CJK SC", monospace;
 }
 :root, dialog:not(.ui-sheet), #look-bar {
-  /* 系统的页面只用这几种大小（docs/interaction.md 的“布局”，展示页会查）：标签、说明、正文、应用顶栏、段标题、数、页名、最大的数 */
+  /* 系统的页面只用这几种大小（docs/design/interaction.md 的“布局”，展示页会查）：标签、说明、正文、应用顶栏、段标题、数、页名、最大的数 */
   --text-xs: calc(var(--font) * .8); --text-s: calc(var(--font) * .867); --text-bar: calc(var(--font) * 1.067); --text-l: calc(var(--font) * 1.2);
   --text-figure: calc(var(--font) * 1.467); --text-title: calc(var(--font) * 1.6); --text-most: calc(var(--font) * 2.4);
 }
@@ -42,7 +42,7 @@
   }
 }
 /* 由上面几个算出来的：在哪里换，就在哪里重新算。
-   间距只用这六个，名字里的数乘 4 就是像素（docs/interaction.md 的“布局”，有测试）；疏密改的是 --space */
+   间距只用这六个，名字里的数乘 4 就是像素（docs/design/interaction.md 的“布局”，有测试）；疏密改的是 --space */
 :root, body, .guard, dialog:not(.ui-sheet), .sketch {
   --s1: calc(4px * var(--space)); --s2: calc(8px * var(--space)); --s3: calc(12px * var(--space)); --s4: calc(16px * var(--space)); --s6: calc(24px * var(--space)); --s8: calc(32px * var(--space));
   --gap: var(--s3);
@@ -335,7 +335,7 @@ details > summary::-webkit-details-marker { display: none; }
 details:not(.menu) > summary::after { content: ""; display: inline-block; width: 7px; height: 7px; margin: 0 var(--s1) 3px var(--s3); border: solid var(--faint); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 details[open]:not(.menu) > summary::after { margin-bottom: -1px; transform: rotate(-135deg); }
 details[open] > summary { margin-bottom: var(--s2); }
-/* 展开的内容缩进，看得出属于谁（docs/interaction.md 的“层次”） */
+/* 展开的内容缩进，看得出属于谁（docs/design/interaction.md 的“层次”） */
 details[open]:not(.menu, .step, .folds > *) { padding-left: var(--s4); }
 details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--s4) * -1); }
 /* 里面的各自成一块，不再缩进：手机上放得下更多代码 */
@@ -443,7 +443,7 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 /* 动态 */
 .filters { display: flex; gap: var(--s3); flex-wrap: wrap; }
 .filters .field { flex: 0 1 240px; min-width: 0; }
-/* 按时间排的流水直接排在页面上，不套卡片（docs/interaction.md 的“卡片”） */
+/* 按时间排的流水直接排在页面上，不套卡片（docs/design/interaction.md 的“卡片”） */
 .day { display: block; margin-bottom: var(--s3); }
 .day > h2 { position: sticky; top: var(--safe-top); z-index: 1; font-size: var(--text-s); font-weight: 600; color: var(--muted); margin: 0 calc(var(--s4) * -1); padding: var(--s2) var(--s4); }
 .day > h2[data-stuck] { background: color-mix(in srgb, var(--bg) 98%, transparent); box-shadow: 0 .5px 0 var(--line); }

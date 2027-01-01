@@ -64,7 +64,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # 安卓在 arm64 上给堆指针打标记，x86_64 的测试和模拟器都碰不到，见 docs/android.md。
+  # 安卓在 arm64 上给堆指针打标记，x86_64 的测试和模拟器都碰不到，见 docs/design/android.md。
   # 静态链接后能直接在 arm64 的 Linux 上跑；NDK 只有 x86_64 的，所以分两步
   android-arm64-build:
     runs-on: ubuntu-24.04

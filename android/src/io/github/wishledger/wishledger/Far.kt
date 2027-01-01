@@ -52,7 +52,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * 打开着另一台设备的窗口（docs/devices.md 的“打开另一台的页面”）：最上面一条由我们画，下面是那台设备自己的页面。
+ * 打开着另一台设备的窗口（docs/design/devices.md 的“打开另一台的页面”）：最上面一条由我们画，下面是那台设备自己的页面。
  *
  * **那个页面当作不可信的**。它在自己的 WebView 里，和这一台自己的页面不同来源、不在一段历史里：
  * 换不掉、关不掉这个窗口，也退不到这一台自己的页面上。返回和关掉只由这里决定。

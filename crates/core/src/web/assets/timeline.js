@@ -1,4 +1,4 @@
-// 时间线：一次运行一行。手机上点一行进它自己的一页，宽屏在下面展开；层次怎么分见 docs/interaction.md。
+// 时间线：一次运行一行。手机上点一行进它自己的一页，宽屏在下面展开；层次怎么分见 docs/design/interaction.md。
 
 import { run } from "/api.js";
 import {

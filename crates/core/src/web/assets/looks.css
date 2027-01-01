@@ -12,7 +12,7 @@ body[data-density="roomy"] .row:not(dialog:not(.ui-sheet) *) { min-height: 64px;
 body[data-material="tonal"], .sketch[data-material="tonal"] { --shadow: 0 0 #0000; }
 body:is([data-material="tonal"], [data-material="glass"]) .app-ui { --fill-2: light-dark(color-mix(in srgb, var(--ink) 9%, transparent), color-mix(in srgb, var(--ink) 16%, transparent)); }
 body[data-material="tonal"] { --button: var(--accent-soft); --button-in: var(--accent-soft); }
-/* 玻璃：控件的大小、底色照 iOS 27 的组件（docs/design.md 有逐项的比较）。普通按钮是半透明的灰底、主题色的字 */
+/* 玻璃：控件的大小、底色照 iOS 27 的组件（docs/design/overview.md 有逐项的比较）。普通按钮是半透明的灰底、主题色的字 */
 @supports (color: light-dark(#fff, #000)) {
 body[data-material="glass"] {
   --button: var(--fill-3); --button-in: var(--fill-3); --button-ink: color-mix(in srgb, var(--accent) 65%, var(--ink)); --button-shadow: none; --fill-3: light-dark(#7676801f, #7676803d); --hairline: light-dark(#0000001f, #ffffff1f);

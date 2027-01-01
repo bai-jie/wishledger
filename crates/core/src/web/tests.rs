@@ -686,7 +686,7 @@ fn every_page_says_how_much_of_the_look_it_takes() {
     assert_eq!(pages.len(), full.len() + careful.len());
 }
 
-/// 间距只用 `--s1` 到 `--s8`（docs/interaction.md 的“布局”）。3 像素以下的微调不管；别的例外在同一行注明“不是间距”。
+/// 间距只用 `--s1` 到 `--s8`（docs/design/interaction.md 的“布局”）。3 像素以下的微调不管；别的例外在同一行注明“不是间距”。
 #[test]
 fn spacing_comes_from_the_scale() {
     let mut wrong = vec![];

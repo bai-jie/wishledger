@@ -86,7 +86,7 @@ pub fn main() -> ! {
 }
 
 /// 安卓在 arm64 上给堆指针的最高字节打标记，类型检查的库（tsrs）却把地址压进低 48 位，遇到就 panic。
-/// 只在这个进程里关掉；已经分配的照常能释放。见 docs/android.md。
+/// 只在这个进程里关掉；已经分配的照常能释放。见 docs/design/android.md。
 #[cfg(all(target_os = "android", target_arch = "aarch64"))]
 fn plain_pointers() -> Result<(), Stopped> {
     // bionic 的 malloc.h，libc 包里没有

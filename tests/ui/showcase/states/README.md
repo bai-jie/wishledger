@@ -21,4 +21,4 @@
 
 改完运行 `cargo test -p wishledger-core showcase` 核对类型，`python3 tests/ui/showcase.py --shots 输出目录 状态编号` 看样子。
 
-`90-moves.json` 是会动的：换页、返回、底栏、弹出、提示。选手机宽度看，点“重来”再放一遍，“动作”选“慢”看细节；应该怎样见 `docs/interaction.md`。
+`90-moves.json` 是会动的：换页、返回、底栏、弹出、提示。选手机宽度看，点“重来”再放一遍，“动作”选“慢”看细节；应该怎样见 `docs/design/interaction.md`。

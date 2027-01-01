@@ -33,7 +33,7 @@ fn is_from(url: &Url, origin: Option<&str>) -> bool {
 }
 
 /// 窗口里是不是开着别的设备。上面一条是常驻进程自己的，下面的框里是那台设备的页面，不可信
-/// （docs/devices.md 的“打开另一台的页面”）。
+/// （docs/design/devices.md 的“打开另一台的页面”）。
 pub fn is_there(url: &Url, origin: Option<&str>) -> bool {
     let key = url.path().strip_prefix("/there/");
     is_from(url, origin)

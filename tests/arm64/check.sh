@@ -1,5 +1,5 @@
 #!/bin/sh
-# 在 arm64 上跑安卓的静态程序：安卓给堆指针打标记，x86_64 的模拟器上没有，见 docs/android.md
+# 在 arm64 上跑安卓的静态程序：安卓给堆指针打标记，x86_64 的模拟器上没有，见 docs/design/android.md
 # 用法：check.sh <wishledger> <wishledger_core 的单元测试程序> <附带应用的目录>
 set -eu
 cli=$1 tests=$2 apps=$3

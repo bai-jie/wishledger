@@ -1,6 +1,6 @@
 # 能力文档
 
-列出具体有哪些 actor、它们实现哪些能力、会发出哪些事件。概念的含义见 [glossary.md](glossary.md)。
+列出具体有哪些 actor、它们实现哪些能力、会发出哪些事件。概念的含义见 [glossary.md](../glossary.md)。
 
 两张表由 `crates/core/src/capability.rs` 生成，不要手改（更新方法见 README）。完整的类型声明见 `apps/wishledger.d.ts`。
 
@@ -57,31 +57,31 @@
 | `state.set` | `state/main` | `key`：键；很多条同类的数据一条一个键，如 `todo/12`<br>`value`：值，任意 JSON；null 表示删除 | 无 | 只限本应用的数据 | 是 | 2 |
 <!-- /生成 -->
 
-- 审批的流程见 [design.md](design.md) 的“审批”。
+- 审批的流程见 [overview.md](overview.md) 的“审批”。
 - `notify`：开着桌面版时弹出系统通知，写明是哪个应用说的，内容只当文字显示；一个应用十分钟最多弹 5 条，重复的不弹。没有桌面版时只打印到常驻进程所在的终端。时间线里都能看到。
 - `net.get` 只支持 `https` 默认端口，拒绝非公网地址；每次重定向都重新送审，清单写了只能读哪些地址（`limits`）的也重新核对。正文上限 2 MB，总时长 20 秒。
-- `net.send` 的网址、非公网地址、回复的大小（2 MB）和时间（20 秒）和 `net.get` 一样，但不跟随重定向，网站不能写 `*.`。正文最大 100 KB，`DELETE` 不带正文；请求头只能写 `Accept`、`Notion-Version`、`X-GitHub-Api-Version`、`Api-Version`、`X-Api-Version`、`Stripe-Version`。不知道有没有成功时失败，错误类型是 `uncertain`。做法见 design.md 的“往网站提交内容”。
-- `net.get`、`net.send` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 design.md 的“密钥”。
+- `net.send` 的网址、非公网地址、回复的大小（2 MB）和时间（20 秒）和 `net.get` 一样，但不跟随重定向，网站不能写 `*.`。正文最大 100 KB，`DELETE` 不带正文；请求头只能写 `Accept`、`Notion-Version`、`X-GitHub-Api-Version`、`Api-Version`、`X-Api-Version`、`Stripe-Version`。不知道有没有成功时失败，错误类型是 `uncertain`。做法见 overview.md 的“往网站提交内容”。
+- `net.get`、`net.send` 带 `secret` 时，用户在设置里选的密钥由 `net/main` 放进请求。跳转到别的网站就不带，做法见 overview.md 的“密钥”。
 - `fs.*` 不能访问系统自己的数据目录。`fs.move` 只移动普通文件，不移动目录和符号链接，不支持跨文件系统；要放到别的磁盘上用 `fs.copy`。
-- 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 design.md 的“读文件内容”。
+- 应用用 `fs.read` 时，范围只能引用由用户填的文件夹设置；不写 `lines` 就读到底。一次运行最多读到 20 MB，按原文件大小算。编码自动认，转成 UTF-8；agent 只能读 UTF-8 的，不能写 `encoding`。做法见 overview.md 的“读文件内容”。
 - `fs.read_raw` 的范围、私密位置、合计 20 MB 都和 `fs.read` 一样；一个文件最大 3 MB。例子里的假文件也写成 base64，如 `{"data": "5L2g5aW9", "size": 6}`（`base64 -w0 文件` 就能得到）。
-- `fs.read_image` 的范围、私密位置也和 `fs.read` 一样；原文件最大 20 MB，不超过 6400 万像素，回复里的图片最多 1 MB。一次运行合计 20 MB，按缩小后的大小算。读不了 HEIC、TIFF、SVG 等，会说明原因。PDF 要写 `page`，只看得了大半是图片的页，叠不全的写在 `not_drawn`，见 design.md 的“扫描的 PDF”。账本里只记校验和。
-- `llm.ask` 的 `images` 一次最多 8 张，每张最大 1 MB，合计 2.8 MB，只收 JPEG 和 PNG；带着拍摄信息的不收，要先经过 `fs.read_image`。有图片时可以不写 `content`。做法见 design.md 的“看图片”。
+- `fs.read_image` 的范围、私密位置也和 `fs.read` 一样；原文件最大 20 MB，不超过 6400 万像素，回复里的图片最多 1 MB。一次运行合计 20 MB，按缩小后的大小算。读不了 HEIC、TIFF、SVG 等，会说明原因。PDF 要写 `page`，只看得了大半是图片的页，叠不全的写在 `not_drawn`，见 overview.md 的“扫描的 PDF”。账本里只记校验和。
+- `llm.ask` 的 `images` 一次最多 8 张，每张最大 1 MB，合计 2.8 MB，只收 JPEG 和 PNG；带着拍摄信息的不收，要先经过 `fs.read_image`。有图片时可以不写 `content`。做法见 overview.md 的“看图片”。
 - 应用用 `fs.*` 碰不到私密位置（隐藏文件和目录、`~/Library`、系统目录），`fs.list` 也不列出它们和像私钥的文件，只在 `hidden` 里给出个数（agent 的照样列出）；`fs.read`、`fs.read_raw`、`fs.read_image` 也不读看名称像私钥或密码库的文件，`fs.move` 不能把它们改名成别的类型，也不能把别处的文件移进这个应用能读的文件夹。
-- 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本；`.log` 不能用 `fs.replace`。账本里的回复比应用拿到的多一项 `diff`。做法见 design.md 的“写文件”。
-- `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 design.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
+- 应用写文件用 `fs.create`、`fs.append`、`fs.replace`：范围也只能引用由用户填的文件夹设置，只能写 `.txt`、`.md`、`.markdown`、`.csv`、`.tsv`、`.log`，写完最大 1 MB，原来的要是 UTF-8 文本；`.log` 不能用 `fs.replace`。账本里的回复比应用拿到的多一项 `diff`。做法见 overview.md 的“写文件”。
+- `fs.write`、`fs.edit`、`cmd.run` 只有 agent 能请求；这三个和 agent 的 `fs.read`、`fs.list`，范围是用户给的工作目录；做法见 overview.md 的“接入 coding agent 的做法”。不能写的位置见 decisions.md 的 D27。
 - `event.emit` 只能发出以自己的应用 ID 开头的事件，防止冒充；一次运行最多 100 个。
 - `port.*` 的范围只能引用“端口”类型的设置，或写 `*`；应用停用、收紧后，它打开的端口就关掉。做法见 [port-forwarding.md](port-forwarding.md)。
 - 请求的参数最大 4 MB、最多嵌套 64 层。
 - `fs.move` 不能改扩展名，也不能改成开发工具、coding agent 会听从的名字；不覆盖已有文件，要用系统的原子操作保证，不能先检查再移动；目标目录不存在时自动创建并记账，撤销时若目录已空则一并删除。
-- `fs.copy` 的规则和 `fs.move` 一样，另外：可以跨磁盘，不复制像密钥的；一个文件最大 10 GB，一次运行最多 50 GB，要给目标磁盘留 1%（16 MB 到 1 GB）；复制的时间不算在运行的 60 秒里，能停止。做法见 design.md 的“复制和回收站”。
+- `fs.copy` 的规则和 `fs.move` 一样，另外：可以跨磁盘，不复制像密钥的；一个文件最大 10 GB，一次运行最多 50 GB，要给目标磁盘留 1%（16 MB 到 1 GB）；复制的时间不算在运行的 60 秒里，能停止。做法见 overview.md 的“复制和回收站”。
 - `fs.trash` 移到系统的回收站，不真的删除；一次运行最多 200 个；没有能用的回收站就失败（安卓是 `unsupported`），不改成直接删。
 - `fs.checksum` 的范围和私密位置同 `fs.read`，`fs.read` 收紧了它也跟着收紧；一次运行最多读 100 GB，时间不算在 60 秒里。内容不交给应用，也不记账。
 - `sys.info` 的 `folders` 只能写用户在这个应用的设置里选的文件夹。取不到的项没有：安卓上没有系统盘、负载和电量，Mac 上只有磁盘、负载和核数。不给主机名、用户名、网络地址、别的程序在做什么。
 
 ## 事件
 
-`fs.added` 的写法、什么算新文件，见 design.md 的“事件”。
+`fs.added` 的写法、什么算新文件，见 overview.md 的“事件”。
 
 <!-- 生成:事件 -->
 | 事件类型 | 发出它的 actor | 内容 | 里程碑 |

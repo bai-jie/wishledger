@@ -1,7 +1,7 @@
 // 和常驻进程通信，浏览器里和桌面版里一样；安卓版不开端口，经 app 给的消息通道。
 //
 // 从别的设备打开的也是这一份，由那台设备转交，它的版本可能比这里旧或新。所以这几样定了就不能改
-// （docs/devices.md 的“两台的版本不同”）：网址里的 `#code=`、`/api/login` 的问和答、
+// （docs/design/devices.md 的“两台的版本不同”）：网址里的 `#code=`、`/api/login` 的问和答、
 // `X-Wishledger-Token`，回答里的 `offline`；安卓版的消息通道怎么要、怎么问、怎么答。
 
 const KEY = "wishledger-token";
