@@ -5164,10 +5164,10 @@ async function oddThinking() {
     const progress = (thinking) => ({ ms: 1, before: [], steps: [{ kind: "thinking", ms: 1, size: 1 }], recent_ms: null, slower: false, message: null, thinking });
     const make = () => {
       const now = wishNow();
-      document.querySelector("#main").append(now.node);
-      now.node.querySelector("details").open = true;
-      const box = () => now.node.querySelector(".verbatim");
-      return { box, done: () => now.node.remove(), slowest: 0, say(t) {
+      document.querySelector("#main").append(now.more);
+      now.more.querySelector(".now-thought").parentElement.open = true;
+      const box = () => now.more.querySelector(".verbatim");
+      return { box, done: () => now.more.remove(), slowest: 0, say(t) {
         const start = performance.now();
         now.update(progress(t));
         this.slowest = Math.max(this.slowest, performance.now() - start);
