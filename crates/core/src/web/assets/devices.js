@@ -147,6 +147,16 @@ function told(all) {
     })));
 }
 
+/** 到那台上哪里核对、同意：服务器多半没有屏幕，电脑也可能没有。 */
+function there(kind) {
+  const line = h("code", {}, "wishledger devices accept");
+  return {
+    phone: ["拿起那台设备，打开它的“我的设备”"],
+    computer: ["到那台设备上，打开它的“我的设备”（没有屏幕的，在它的终端里运行 ", line, "）"],
+    server: ["在那台设备的终端里运行 ", line],
+  }[kind];
+}
+
 /** 介绍来的一台，要不要认得。 */
 async function meeting(root, key) {
   const page = watching(root, (d) => {
@@ -175,7 +185,7 @@ async function meeting(root, key) {
         h("p", {}, "它说自己叫“", u(x.said), "”。这个名字是它自己起的，谁都能这样起。"),
         x.same_name && h("p", { class: "warning" }, "已经有一台叫这个名字。要是没有重新装过，这一台可能是冒充的。"),
         x.removed && h("p", { class: "warning" }, x.removed.by ? ["“", u(x.removed.by), "”说移除过它："] : "你移除过它：", time(x.removed.time), "。"),
-        x.number ? [h("p", {}, "拿起那台设备，打开它的“我的设备”：那里也有“", u(d.name), "”，写着同样的数字。没有、不一样，就不要同意。"), number(x.number)]
+        x.number ? [h("p", {}, there(x.kind), "：那里也有“", u(d.name), "”，写着同样的数字。没有、不一样，就不要同意。"), number(x.number)]
           : h("p", { class: "warning" }, "互联没有开着，核对不了。先在“我的设备”里打开。"),
         k.box));
   });
@@ -188,7 +198,7 @@ function introducedBy(x, own) {
   const t = x.through;
   return t && h("section", {}, h("h2", {}, "怎么认得的"),
     h("p", {}, "“", u(t.by), "”介绍的，你在", time(t.time), "同意。"),
-    x.gives === null && [h("p", {}, "还没有连上过。那台上也要同意“", u(own), "”：在它的“我的设备”里，写着同样的数字。"), t.number && number(t.number)]);
+    x.gives === null && [h("p", {}, "还没有连上过。那台上也要同意“", u(own), "”。", there(x.kind), "，那里写着同样的数字。"), t.number && number(t.number)]);
 }
 
 function naming(d, redraw) {

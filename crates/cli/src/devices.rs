@@ -156,7 +156,7 @@ fn meet(c: &Client, what: Option<&str>) -> Result<Command, String> {
     };
     let own = info(c)?.name;
     let text = format!(
-        "{}\n核对数字：{number}\n在那台设备的“我的设备”里，应当也有“{}”，写着同样的数字。没有、不一样，就选 n",
+        "{}\n核对数字：{number}\n在那台设备的“我的设备”里（没有屏幕的，在它的终端里运行 wishledger devices accept），应当也有“{}”，写着同样的数字。没有、不一样，就选 n",
         show::introduced(&x),
         show::esc(&own)
     );
