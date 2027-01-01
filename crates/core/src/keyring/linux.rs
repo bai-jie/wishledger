@@ -11,8 +11,8 @@ use std::{
 };
 
 use zbus::{
-    Connection, OwnedObjectPath, OwnedVariant, Proxy, Variant, block_on, connection::Builder,
-    export::futures_core::Stream,
+    Connection, DBusError, OwnedObjectPath, OwnedVariant, Proxy, Variant, block_on,
+    connection::Builder, export::futures_core::Stream,
 };
 
 use super::{Keyring, Trouble};
@@ -37,6 +37,8 @@ fn attributes(name: &str) -> HashMap<&str, &str> {
 fn failed(what: &str, e: zbus::Error) -> Trouble {
     let why = match &e {
         zbus::Error::MethodError(name, ..) => name.to_string(),
+        // 对方答的错误，名字是 D-Bus 自己定的那些时在这里
+        zbus::Error::FDO(e) => e.name().to_string(),
         zbus::Error::InputOutput(e) => e.to_string(),
         _ => "D-Bus 出错".into(),
     };
@@ -317,6 +319,8 @@ mod tests {
 
     #[derive(Default)]
     struct Fake {
+        /// 有 D-Bus，没有钥匙串：只用命令行的服务器多半这样
+        missing: bool,
         locked: bool,
         /// 用户怎么答复弹窗
         refuse: bool,
@@ -343,10 +347,17 @@ mod tests {
     struct Service(Shared);
     #[interface(name = "org.freedesktop.Secret.Service")]
     impl Service {
-        fn open_session(&self, kind: &str, _input: Variant<'_>) -> (OwnedVariant, OwnedObjectPath) {
+        fn open_session(
+            &self,
+            kind: &str,
+            _input: Variant<'_>,
+        ) -> fdo::Result<(OwnedVariant, OwnedObjectPath)> {
             assert_eq!(kind, "plain");
+            if self.0.lock().unwrap().missing {
+                return Err(fdo::Error::ServiceUnknown("没有".into()));
+            }
             let empty = OwnedVariant::try_from(Variant::from("")).unwrap();
-            (empty, path("/session/1"))
+            Ok((empty, path("/session/1")))
         }
         fn read_alias(&self, name: &str) -> OwnedObjectPath {
             assert_eq!(name, "default");
@@ -497,6 +508,15 @@ mod tests {
             .unwrap();
         assert_eq!(get("a"), Ok(None));
         assert_eq!(s.lock().unwrap().prompts, 0);
+    }
+
+    /// 认不出的话，没有桌面的服务器上什么密钥都存不了。
+    #[test]
+    fn a_bus_without_a_keyring_is_told_apart() {
+        let s = Shared::default();
+        s.lock().unwrap().missing = true;
+        let r = with(&s, false, async |x| x.get("a").await);
+        assert!(matches!(&r, Err(Trouble::Missing(_))), "{r:?}");
     }
 
     #[test]

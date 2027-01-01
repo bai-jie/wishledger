@@ -719,6 +719,10 @@ impl Core {
             }
         }
         if !same {
+            // 存不了私钥就开不了网络：先说清楚，不改设置
+            if self.linking.state().on.is_none() {
+                self.own_keys(true).map_err(|e| not_ready(e.to_string()))?;
+            }
             self.set_config(HELPING, Some(to_value(&at)))?;
             self.linking.helping.reopen(true);
             self.settle_links();

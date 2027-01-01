@@ -10,6 +10,7 @@ use std::{
 use super::*;
 use crate::{
     Command, Response, System, SystemOptions,
+    keyring::{Trouble, tests::Fake},
     link::{
         code::Code,
         fake::Wires,
@@ -1024,6 +1025,28 @@ fn trouble_with_helping_needs_attention() {
     one.run(Command::StopHelping {});
     assert_eq!(one.helping().at, None);
     until("关掉网络", || is(!one.open()));
+}
+
+/// 说了没有改动，就真的没有改。
+#[test]
+fn helping_stays_off_when_the_own_key_cannot_be_kept() {
+    let ring = Arc::<Fake>::default();
+    *ring.trouble.lock().unwrap() = Some(Trouble::Failed("没有回应".into()));
+    let net = Net::new();
+    let one = net.with("机房", "机房", |o| {
+        (o.keyring, o.keyring_first) = (ring.clone(), true);
+    });
+    let on = Command::HelpOthers {
+        address: "8.8.4.4".into(),
+        port: relay_port(),
+    };
+    let said = one.fails(on.clone());
+    assert!(said.contains("没有改动"), "{said}");
+    assert_eq!(one.helping().at, None);
+
+    *ring.trouble.lock().unwrap() = Some(Trouble::Missing("没有钥匙串".into()));
+    one.run(on);
+    assert!(one.open() && one.helping().at.is_some());
 }
 
 fn relay_port() -> u16 {
