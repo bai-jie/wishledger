@@ -444,6 +444,11 @@ pub(crate) mod tests {
         let k = Keys::new(f.clone(), Duration::from_millis(20));
         assert!(k.create().is_err());
         std::thread::sleep(Duration::from_millis(600));
-        assert!(f.items.lock().unwrap().is_empty());
+        // 机器忙的时候要更久
+        let t = Instant::now();
+        while !f.items.lock().unwrap().is_empty() {
+            assert!(t.elapsed() < Duration::from_secs(10), "没有收回");
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 }

@@ -229,9 +229,9 @@ fn only_a_version_with_nothing_new_to_agree_to_is_enabled_beside() {
     assert!(why(&f, id).contains("没有启用"));
 }
 
-/// 会自己运行的：不在旁边启用，没有确认权限就不画。
+/// 会自己运行的：不在旁边启用；待启用的照样画出来比，多要的权限另外列出。
 #[test]
-fn apps_that_run_on_their_own_are_neither_enabled_nor_drawn_beside() {
+fn apps_that_run_on_their_own_are_seen_but_not_enabled_beside() {
     let f = Fake::new(false);
     let timed = |more: &str| {
         let mut v = plain(more);
@@ -247,14 +247,14 @@ fn apps_that_run_on_their_own_are_neither_enabled_nor_drawn_beside() {
     assert!(t.look_first.unwrap().contains("预演"));
     // 权限没有变，不用再确认，画得出来
     assert_eq!(f.changes(1, 2).places.len(), 1);
-    // 多要了权限：先确认
+    // 多要了权限：没有确认也看得到样子，权限照样写明
     let mut more = timed(&button("清空"));
     more["manifest"]["permissions"]["notify"] = json!(true);
     f.says(3, more);
     f.then(id, "提醒我");
     let c = f.changes(1, 3);
-    assert!(c.places.is_empty() && !c.same);
-    assert!(c.not_drawn.unwrap().contains("确认权限"));
+    assert!(c.places.len() == 1 && !c.same);
+    assert_eq!(c.not_drawn, None);
     assert!(c.others.iter().any(|x| x.contains("notify")));
     // 没有在用的旧版本也不画
     assert!(f.changes(2, 3).not_drawn.is_some());
