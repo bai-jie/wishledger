@@ -157,6 +157,8 @@ async function one(root, { id }) {
   /** 做好了还没启用的：权限、设置、启用放在标签下面，就是应用页的那些。启用以后也留着，看得到结果。 */
   const enable = h("div", { class: "wish-enable" });
   let page = null;
+  /** 标签上写着试到第几个 */
+  let counted = "";
   /** 正在用的样子，和是哪个版本的 */
   let using = {};
   /** 觉得打算不对，点了停下来改 */
@@ -168,8 +170,8 @@ async function one(root, { id }) {
     if (unfollow) return;
     busy(true);
     views.reset();
+    counted = "";
     views.look.replaceChildren(h("p", { class: "wish-none" }, "做好、检查通过以后，这里就是它真正的样子。"));
-    views.tried.replaceChildren(h("p", { class: "wish-none" }, "写完以后，它会自己编几种情况逐个试。"));
     const code = codeNow();
     fill(views.code, code.node, h("p", { class: "hint" }, "只当文字，还没有检查，也没有运行。清单（它叫什么、要哪些权限）做好以后才看得到。"));
     now = wishNow(null,
@@ -178,9 +180,21 @@ async function one(root, { id }) {
         rethink = true;
         await draw();
       }));
+    const waiting = h("p", { class: "wish-none" }, "写完以后，系统会拿几种情况逐个试，试完一个这里多一行。");
+    fill(views.tried, waiting, now.tried);
+    views.label("tried", "试过的");
     unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking(), code: views.at() === "code" ? code.ask() : null }), async (p) => {
       if (!p) return draw();
       now.update(p);
+      const own = (p.tried ?? []).filter((x) => x.name !== null);
+      waiting.hidden = !!p.tried?.length;
+      const bad = p.tried?.some((x) => x.state === "failed");
+      const count = `${own.filter((x) => x.state === "passed").length}/${Math.max(p.to_try ?? 0, own.length)}`;
+      const key = p.tried?.length ? `${count} ${bad}` : "";
+      if (key !== counted) {
+        counted = key;
+        views.label("tried", "试过的", key && [" ", count, bad && [" ", h("span", { class: "no", role: "img", "aria-label": "有没通过的" }, "×")]]);
+      }
       if (views.at() === "code") code.update(p);
     });
   }

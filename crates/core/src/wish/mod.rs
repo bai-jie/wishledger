@@ -1292,7 +1292,7 @@ impl Core {
             ));
         }
         problems.extend(self.unfit(&package.manifest)?);
-        let checked = match self.check_steps(&package, stop, &|| self.progress.wish_examples(w.id))
+        let checked = match self.check_steps(&package, stop, &|t| self.progress.wish_trying(w.id, t))
         {
             Ok(c) => c,
             Err(e) => {
@@ -1403,7 +1403,7 @@ impl Core {
             ..p.clone()
         };
         // 界面的例子可能多出自动检查的结果，所以按名字找
-        let results = self.try_examples(&old, code, stop);
+        let results = self.try_examples(&old, code, stop, &|_| {});
         for c in changes.iter_mut().filter(|c| c.before.is_some()) {
             c.old_result = (results.iter())
                 .find(|t| t.result.name == c.name)

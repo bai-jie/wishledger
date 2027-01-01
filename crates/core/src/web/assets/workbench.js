@@ -113,7 +113,7 @@ export async function show(root, { id, query }) {
       now.update(p);
       if (pick === "code") code.update(p);
     });
-    working = { id: w.id, node: [now.node, now.more], code: code.node, stop };
+    working = { id: w.id, node: [now.node, now.tried, now.more], code: code.node, stop };
   }
 
   async function draw(must = false) {

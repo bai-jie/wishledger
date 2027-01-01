@@ -945,7 +945,7 @@ impl Core {
         let (_, code) = code.ok_or("要修改的版本不在了")?;
         // 应用说填得不对的不是失败，只是结果不对
         let before = (self.run_stopped(f.run).map_err(db)?).filter(|s| s.by != StoppedBy::Input);
-        let mut tried = self.try_examples(&old, &code, stop);
+        let mut tried = self.try_examples(&old, &code, stop, &|_| {});
         // 自动检查的不算，那不是模型给的例子
         tried.retain(|t| old.examples.iter().any(|e| e.name == t.result.name));
         let shows = |t: &Tried| {

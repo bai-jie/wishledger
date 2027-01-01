@@ -59,6 +59,16 @@ impl Tried {
     }
 }
 
+/// 正试到哪里，给看进度的人看；不影响检查。
+pub enum Trying<'a> {
+    /// 开始跑，一共几个例子
+    Start(usize),
+    /// 一个例子试完了
+    Done { name: &'a str, passed: bool },
+    /// 系统自动试每个按钮和表单，合成一项，最后说
+    Buttons { passed: bool },
+}
+
 /// 跑一次例子（或例子里的一步）最多多久；全部例子一共的上限在 `Limits` 里。
 const ONE_TIME: Duration = Duration::from_secs(10);
 
@@ -104,13 +114,14 @@ impl Host for Mock<'_> {
     }
 }
 
-/// `stop` 要求停下时马上停，后面的不再跑，结果不全。
+/// `stop` 要求停下时马上停，后面的不再跑，结果不全。`tell`：试完一个说一声。
 pub fn run_examples(
     package: &Package,
     code: &str,
     helper: Option<&Helper>,
     limits: &Limits,
     stop: Stop,
+    tell: &dyn Fn(Trying),
 ) -> Vec<Tried> {
     let package = &filled(package);
     let sandbox = SandboxLimits {
@@ -131,6 +142,16 @@ pub fn run_examples(
     let first_open = (package.manifest.ui.as_ref()).and_then(|_| walker.first_open());
     let mut out = vec![];
     let agreed = contract_examples(package);
+    tell(Trying::Start(package.examples.len() + agreed.len()));
+    let told = |t: &Tried| {
+        let passed = t.result.problems.is_empty();
+        let name = &t.result.name;
+        tell(Trying::Done { name, passed });
+        passed
+    };
+    // 例子都通过了，才说得上每个按钮都试过
+    let mut all_passed = true;
+    let mut buttons = first_open.is_none();
     for e in package.examples.iter().chain(&agreed) {
         if stop().is_some() {
             return out;
@@ -141,20 +162,26 @@ pub fn run_examples(
                 .flat_map(|s| bad_formats(package, e, &s.requests, true))
                 .chain(too_many(package, e.steps.iter().map(|s| &s.requests)))
                 .collect();
-            match bad.is_empty() {
-                true => out.extend(walker.example(e)),
-                false => out.push(Tried::new(&e.name, bad)),
-            }
+            // 第一项是例子自己的，后面的是自动试出的问题
+            let all = match bad.is_empty() {
+                true => walker.example(e),
+                false => vec![Tried::new(&e.name, bad)],
+            };
+            all_passed &= all.first().is_some_and(told);
+            buttons &= all.len() < 2;
+            out.extend(all);
             continue;
         }
         let (problems, stopped) = match time {
             Some(time) => run_example(package, code, e, helper, &sandbox, time, stop),
             None => (vec![format!("{}，这个没有跑", walker.too_long())], None),
         };
-        out.push(Tried {
+        let t = Tried {
             stopped,
             ..Tried::new(&e.name, problems)
-        });
+        };
+        all_passed &= told(&t);
+        out.push(t);
     }
     out.extend(first_open);
     // 没有一个例子走过界面：从各个例子的数据开始，把界面上的操作都试一遍
@@ -173,8 +200,14 @@ pub fn run_examples(
                 ..Default::default()
             };
             let wrong = |t: &Tried| !t.result.problems.is_empty();
+            let found = out.len();
             out.extend(walker.example(&e).into_iter().filter(wrong));
+            buttons &= out.len() == found;
         }
+    }
+    let whole = all_passed && stop().is_none() && walker.time_left().is_some();
+    if package.manifest.ui.is_some() && (whole || !buttons) {
+        tell(Trying::Buttons { passed: buttons });
     }
     out
 }

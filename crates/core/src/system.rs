@@ -37,7 +37,7 @@ use crate::{
         package_in, update_app,
     },
     devices::{self, DeviceKey, Sent},
-    examples::{ExampleResult, Tried, run_examples},
+    examples::{ExampleResult, Tried, Trying, run_examples},
     failure::{ASKER, HALTED},
     ledger::{DbResult, NewRecord, RecordType, append, field},
     link::{
@@ -1326,7 +1326,7 @@ impl Core {
 
     /// 检查应用包：清单、语法、类型，再跑例子。`stop` 要求停下时杀掉正在做的，返回错误。
     pub(crate) fn check(&self, p: &Package, stop: Stop) -> CommandResult<Checked> {
-        self.check_steps(p, stop, &|| {})
+        self.check_steps(p, stop, &|_| {})
     }
 
     /// `examples`：类型检查完，要跑例子了。
@@ -1334,7 +1334,7 @@ impl Core {
         &self,
         p: &Package,
         stop: Stop,
-        examples: &dyn Fn(),
+        tell: &dyn Fn(Trying),
     ) -> CommandResult<Checked> {
         p.validate().map_err(invalid)?;
         let actors = p.manifest.actors();
@@ -1357,8 +1357,7 @@ impl Core {
         };
         let code = code.remove(&actors[0]).unwrap_or_default();
         // 类型不对也跑：两边的问题一次都说出来，不用改两遍
-        examples();
-        let all = self.try_examples(p, &code, stop).into_iter();
+        let all = self.try_examples(p, &code, stop, tell).into_iter();
         let examples = all.map(|t| t.result).collect();
         // 例子可能没有跑完
         if let Some(reason) = stop() {
@@ -1375,8 +1374,15 @@ impl Core {
     }
 
     /// 用应用包里的例子跑一遍代码。
-    pub(crate) fn try_examples(&self, p: &Package, code: &str, stop: Stop) -> Vec<Tried> {
-        run_examples(p, code, self.options.helper.as_ref(), self.limits(), stop)
+    pub(crate) fn try_examples(
+        &self,
+        p: &Package,
+        code: &str,
+        stop: Stop,
+        tell: &dyn Fn(Trying),
+    ) -> Vec<Tried> {
+        let helper = self.options.helper.as_ref();
+        run_examples(p, code, helper, self.limits(), stop, tell)
     }
 
     pub(crate) fn install(&self, p: Package) -> CommandResult<InstallResult> {

@@ -567,6 +567,47 @@ fn only_the_first_round_falls_back() {
     assert_eq!(w.s.asked().len(), 2);
 }
 
+/// 检查时逐个试的看得到：勾照真的结果打，没通过的改好、重新试过才变。
+#[test]
+fn each_example_is_ticked_by_what_happened() {
+    use crate::progress::{TriedNow, TriedState::*};
+    let w = world(|_| {});
+    let mut app = water("await notify({ title: '喝水', body: '错的' });");
+    let long = format!("<b>已经通过</b>{}", "很".repeat(200));
+    let mut second = app["examples"][0].clone();
+    second["name"] = json!(long);
+    second["requests"] = json!([{"capability": "notify", "args": {"title": "喝水", "body": "错的"}, "reply": {"ok": {"delivered": true}}}]);
+    app["examples"].as_array_mut().unwrap().push(second);
+    let mut all = whole(&app);
+    all.push(check());
+    w.says_then_holds(&all);
+    let id = w.start(None);
+    w.until_asked(2);
+    let p = w.e.sys().core().wish_progress(id, false, None).unwrap();
+    let states: Vec<_> = p.tried.iter().map(|x| x.state).collect();
+    assert_eq!((states, p.to_try), (vec![Failed, Passed, Passed], 3), "{:?}", p.tried);
+    assert!(p.tried[2].name.as_ref().unwrap().chars().count() <= 81);
+
+    // 重新开始试：以前的勾不算数，试到才算；这次没有的去掉
+    use crate::examples::Trying;
+    let board = &w.e.sys().core().progress;
+    let now = || w.e.sys().core().wish_progress(id, false, None).unwrap().tried;
+    let first = p.tried[0].name.clone().unwrap();
+    board.wish_trying(id, Trying::Start(1));
+    assert!(now().iter().all(|x| x.state == Again));
+    board.wish_trying(id, Trying::Done { name: &first, passed: true });
+    board.wish_trying(id, Trying::Buttons { passed: true });
+    let states: Vec<_> = now().iter().map(|x| x.state).collect();
+    assert_eq!(states, [Passed, Again, Again, Passed]);
+    assert_eq!(now()[3], TriedNow { name: None, state: Passed });
+    for _ in 0..100 {
+        board.wish_trying(id, Trying::Done { name: "又一个", passed: true });
+    }
+    assert_eq!(now().len(), 40);
+    w.e.run(Command::CancelWish { wish: id });
+    w.e.sys().wait_idle();
+}
+
 /// 说做好了不算：最后一次改动以后检查通过才算。
 #[test]
 fn only_a_check_after_the_last_change_counts() {

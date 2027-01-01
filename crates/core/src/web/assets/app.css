@@ -387,6 +387,9 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .bubble { max-width: 88%; padding: var(--s2) var(--s3); border-radius: var(--radius-m); background: var(--surface); box-shadow: var(--shadow); overflow-wrap: anywhere; }
 .mine > .bubble { background: var(--sunken); box-shadow: none; }
 .bubble > .prose { border: 0; padding: 0; }
+.now-tried:empty { display: none; }
+.tried .again { color: var(--muted); }
+.segments .no { color: var(--bad); font-weight: 600; }
 .tried .yes { color: var(--good); font-weight: 600; } .tried .no { color: var(--bad); font-weight: 600; }
 .prose { display: grid; gap: var(--s1); border-left: 3px solid var(--line); padding-left: var(--s3); overflow-wrap: anywhere; min-width: 0; }
 .prose p { min-height: 1em; unicode-bidi: isolate; }

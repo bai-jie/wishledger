@@ -89,6 +89,20 @@ export const planned = (p, when) => [
   p.guesses.length > 0 && [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))],
 ];
 
+/**
+ * 检查时试过的，一种情况一行。名称是模型写的；勾是系统照真的结果打的。
+ */
+const tries = {
+  passed: ["✓", "yes", ""],
+  failed: ["×", "no", "没通过，正在改"],
+  again: ["○", "again", "等着再试"],
+};
+export const triedNow = (all) => h("ul", { class: "rows tried" }, all.map((x) => {
+  const [sign, cls, text] = tries[x.state];
+  return h("li", { class: "row" }, h("span", { class: cls, role: "img", "aria-label": { passed: "通过", failed: "没通过", again: "还没试" }[x.state] }, sign),
+    h("span", { class: "row-main" }, x.name === null ? "把每个按钮和表单都点一遍" : u(x.name)), text && h("span", { class: "hint" }, text));
+}));
+
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
 
 /**
@@ -280,6 +294,7 @@ export function wishNow(see, stop) {
   const said = h("div", { class: "now-said" });
   const plan = h("div", { class: "now-planned" });
   const planBox = h("div", { class: "plan", hidden: true }, plan, stop);
+  const tried = h("div", { class: "now-tried" });
   const thought = h("div", { class: "now-thought" });
   const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
   const thinking = h("details", { hidden: true }, h("summary", {}, "看它在想什么"), thought);
@@ -305,6 +320,8 @@ export function wishNow(see, stop) {
   return {
     node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, size, planBox),
     more: h("div", { class: "now-more" }, all, said, thinking, see),
+    /** 试过的；还没有试的时候是空的。 */
+    tried,
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {
@@ -332,6 +349,11 @@ export function wishNow(see, stop) {
         if (planBox.hidden && p.plan) all.open = false;
         planBox.hidden = !p.plan;
         fill(plan, p.plan && planned(p.plan, "还没有做"));
+      }
+      const tries = JSON.stringify(p.tried ?? []);
+      if (tries !== shown.tries) {
+        shown.tries = tries;
+        fill(tried, p.tried?.length > 0 && triedNow(p.tried));
       }
       if (p.message !== shown.message) {
         shown.message = p.message;
