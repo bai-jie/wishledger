@@ -1044,6 +1044,18 @@ fn helping_stays_off_when_the_own_key_cannot_be_kept() {
     assert!(said.contains("没有改动"), "{said}");
     assert_eq!(one.helping().at, None);
 
+    // 打开以后才取不到的：说的是真正的原因
+    let core = one.core();
+    let at = json!({ "address": "8.8.4.4", "port": relay_port() });
+    core.set_config(HELPING, Some(at)).unwrap();
+    core.settle_links();
+    let now = until("说为什么", || {
+        Some(one.helping()).filter(|h| h.trouble.is_some())
+    });
+    assert!(now.serving && !now.running);
+    assert!(now.trouble.unwrap().contains("没有回应"));
+    one.run(Command::StopHelping {});
+
     *ring.trouble.lock().unwrap() = Some(Trouble::Missing("没有钥匙串".into()));
     one.run(on);
     assert!(one.open() && one.helping().at.is_some());

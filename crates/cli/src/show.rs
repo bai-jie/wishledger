@@ -441,6 +441,7 @@ fn helping(h: &HelpingNow) -> String {
                 all => write!(out, "\n现在连着 {} 台：{}", all.len(), esc(&all.join("、"))),
             };
         }
+        None if h.serving => out += "\n正在打开，过几秒再看",
         None => out += "\nwishledger 要一直开着才能帮忙：运行 wishledger serve",
     }
     let (today, month) = (contents::size(h.today), contents::size(h.month));

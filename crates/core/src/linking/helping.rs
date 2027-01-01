@@ -88,6 +88,9 @@ pub struct HelpingNow {
     pub at: Option<HelpingAt>,
     /// 真的开着；常驻进程没有在跑时没有
     pub running: bool,
+    /// 常驻进程在跑；还没有开起来、又没有原因的，就是正在打开
+    #[serde(default)]
+    pub serving: bool,
     /// 为什么用不了
     pub trouble: Option<String>,
     /// 哪几台“我的设备”在帮这一台
@@ -851,6 +854,13 @@ impl Core {
             let trouble = relay.and_then(|r| r.trouble()).or(s.trouble.clone());
             (relay.map(|r| r.traffic()), s.own, trouble, s.counted)
         };
+        // 整个网络没有开起来（如私钥取不到）的，还轮不到中转
+        let (serving, closed) = {
+            let s = self.linking.state();
+            let why = s.trouble.as_ref().filter(|_| s.on.is_none());
+            (s.answers.is_some(), why.map(|(why, _)| why.clone()))
+        };
+        let trouble = closed.or(trouble);
         let day = day_of(self.now());
         let (today, month): (i64, i64) = self.store.tx(|tx| {
             tx.query_row(
@@ -878,6 +888,7 @@ impl Core {
         let connected = traffic.connected.iter().filter(|k| Some(**k) != own);
         Ok(HelpingNow {
             running: running && trouble.is_none(),
+            serving,
             trouble: trouble.filter(|_| at.is_some()),
             at,
             helpers,

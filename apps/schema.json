@@ -56525,6 +56525,11 @@
                 "description": "真的开着；常驻进程没有在跑时没有",
                 "type": "boolean"
               },
+              "serving": {
+                "description": "常驻进程在跑；还没有开起来、又没有原因的，就是正在打开",
+                "type": "boolean",
+                "default": false
+              },
               "trouble": {
                 "description": "为什么用不了",
                 "type": [
