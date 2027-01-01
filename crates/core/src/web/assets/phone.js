@@ -50,7 +50,7 @@ function keep(state, redraw) {
     box.disabled = false;
   });
   return h("div", { class: "phone-keep" }, h("label", { class: "check" }, h("strong", {}, "保持运行"), box), note,
-    h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。隔几分钟就要运行，或常常要等你批准时才需要；不打开时，到点由系统叫醒，做完就退出。"),
+    h("p", { class: "hint" }, "一直在后台开着，通知栏里有一条“wishledger 正在运行”，会多用一些电。应用隔几分钟就要运行，或不看着手机时也要和你的其他设备连着（在那边操作这台手机，它们等你批准时在这里弹通知），才需要打开；不打开时，到点由系统叫醒，做完就退出，离开界面就和其他设备断开。"),
     state.stopped && h("p", { class: "error-text" }, "你上次在系统里停掉了它，所以没有再自己开着。还想要就重新打开。"));
 }
 

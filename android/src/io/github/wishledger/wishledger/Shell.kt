@@ -64,6 +64,8 @@ class Shell(private val at: MainActivity) {
             }
             "keep" -> {
                 Choices.setKeep(at, args.getBoolean("on"))
+                // 和别的设备连不连着，也看它
+                Core.tellNow()
                 // 关掉时也是它自己看：手头的做完才停
                 KeepService.start(at)
                 done(none)

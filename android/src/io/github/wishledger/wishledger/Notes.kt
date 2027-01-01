@@ -96,7 +96,7 @@ object Notes {
         val title = if (broken) "wishledger 停了" else "wishledger 正在运行"
         val body = when {
             broken -> Core.STOPPED
-            keep -> "应用会按时运行。要停，到“我的 → 在手机上”关掉“保持运行”。"
+            keep -> "应用会按时运行，和你的其他设备保持连接。要停，到“我的 → 在手机上”关掉“保持运行”。"
             else -> "做完手头的就停。"
         }
         return build(c, RUNNING, "running", title, body, if (broken) "apps" else if (keep) "phone" else null)

@@ -2,6 +2,7 @@
 //! `crates/core/src/linking/tests.rs` 里用假的网络试。
 
 use std::{
+    io::Write,
     path::PathBuf,
     process::{Child, Command as Program, Stdio},
     time::{Duration, Instant},
@@ -147,6 +148,35 @@ fn two_real_daemons_pair_and_part() {
     drop(laptop);
     let laptop = Daemon::start(root.join("laptop"));
     until("又在线", || laptop.is_up().then_some(()));
+    until("又在线", || desk.is_up().then_some(()));
+
+    // 换成手机的外壳开着它，界面一直不在看：打开“保持运行”才连着
+    drop(laptop);
+    until("发现断了", || (!desk.is_up()).then_some(()));
+    let mut phone = program()
+        .arg("--data-dir")
+        .arg(root.join("laptop/data"))
+        .arg("--home")
+        .arg(root.join("laptop"))
+        .arg("__android")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut input = phone.stdin.take().unwrap();
+    let mut keep = |on: bool| {
+        let now = format!(
+            r#"{{"now": {{"files": true, "looking": false, "visible": false, "keep": {on}, "reachable": true, "pops": true}}}}"#
+        );
+        writeln!(input, "{now}").unwrap();
+    };
+    keep(true);
+    until("在后台也在线", || desk.is_up().then_some(()));
+    keep(false);
+    until("离开就断开", || (!desk.is_up()).then_some(()));
+    drop(input);
+    assert!(phone.wait().unwrap().success());
+    let laptop = Daemon::start(root.join("laptop"));
     until("又在线", || desk.is_up().then_some(()));
 
     // 给它一条密钥：只能在终端里点；那边同意了才有，哪里都看不到值

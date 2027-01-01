@@ -7,7 +7,7 @@
 //! - `{"call": {"id": 2, "path": "/api/status", "body": "{}"}}` 页面的一个请求
 //! - 这两样加上 `"device": "设备公钥"`：是打开着那台设备的窗口要的，外壳按窗口说，不信页面
 //! - `{"look": {"id": 3, "device": "设备公钥"}}` 那台设备现在怎样，写在那个窗口最上面
-//! - `{"now": {"files": true, "looking": false, "visible": true, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
+//! - `{"now": {"files": true, "looking": false, "visible": true, "keep": false, "reachable": true, "pops": true}}` 手机上现在怎样；第一行必须是它
 //!
 //! 回答的见 [`Say`]。每个 `id` 正好回答一次，先后不定。
 
@@ -66,8 +66,10 @@ struct Now {
     files: bool,
     /// 用户正看着待批准那一页
     looking: bool,
-    /// 界面开着；不开着时不连别的设备
+    /// 界面开着；不开着时不连别的设备，除非 `keep`
     visible: bool,
+    /// 用户打开了“保持运行”：不看着时也和别的设备连着
+    keep: bool,
     /// 问得到用户：界面开着，或许可发通知
     reachable: bool,
     /// 系统许可弹出通知
@@ -127,6 +129,7 @@ static STOP: AtomicBool = AtomicBool::new(false);
 static FILES: AtomicBool = AtomicBool::new(false);
 static LOOKING: AtomicBool = AtomicBool::new(false);
 static VISIBLE: AtomicBool = AtomicBool::new(false);
+static KEEP: AtomicBool = AtomicBool::new(false);
 static REACHABLE: AtomicBool = AtomicBool::new(false);
 static POPS: AtomicBool = AtomicBool::new(false);
 /// 外壳又说了手机上怎样：可能改了时间或时区，重新算下一次，再说一遍。
@@ -138,6 +141,7 @@ fn now(n: Now) {
     FILES.store(n.files, Ordering::Relaxed);
     LOOKING.store(n.looking, Ordering::Relaxed);
     VISIBLE.store(n.visible, Ordering::Relaxed);
+    KEEP.store(n.keep, Ordering::Relaxed);
     REACHABLE.store(n.reachable, Ordering::Relaxed);
     POPS.store(n.pops, Ordering::Relaxed);
     AGAIN.store(true, Ordering::Relaxed);
@@ -190,7 +194,7 @@ pub fn run(mut o: SystemOptions) -> Result<(), String> {
     o.reachable = Arc::new(|| REACHABLE.load(Ordering::Relaxed));
     o.may_pop = Arc::new(|| POPS.load(Ordering::Relaxed));
     let system = Arc::new(open(o)?);
-    // 界面没有开着时不连别的设备，见 `keep_time`
+    // 用不着时不连别的设备，见 `keep_time`
     system.links_asleep(true);
     answer_devices(&system);
     let web = Web::inside(system.clone());
@@ -242,7 +246,8 @@ fn keep_time(system: &System) {
         }
         // 打开了端口的，这时用户多半在别的 app 里用着它：接着连着，也不让系统冻结
         let forwarding = system.ports_in_use(FORWARDING);
-        system.links_asleep(!VISIBLE.load(Ordering::Relaxed) && !forwarding);
+        let wanted = VISIBLE.load(Ordering::Relaxed) || KEEP.load(Ordering::Relaxed);
+        system.links_asleep(!wanted && !forwarding);
         if let Err(e) = system.tick() {
             eprintln!("定时出错：{e}");
         }

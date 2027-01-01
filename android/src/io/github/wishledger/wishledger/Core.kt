@@ -317,6 +317,7 @@ object Core {
 
     private fun now() = JSONObject().put(
         "now", JSONObject().put("files", Environment.isExternalStorageManager()).put("looking", looking).put("visible", visible)
+            .put("keep", Choices.keep(context))
             .put("reachable", visible || Notes.allowed(context)).put("pops", Notes.allowed(context)),
     )
 
