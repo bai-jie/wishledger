@@ -232,6 +232,9 @@ input:is([type=checkbox], [type=radio]) { accent-color: var(--primary); }
 .more { display: grid; gap: var(--s3); }
 .check { display: flex; gap: var(--s2); align-items: baseline; }
 .how-long, .terms { display: grid; gap: var(--s2); border: 0; padding: 0; margin: 0; }
+/* 带标题的一组不用 grid：macOS 15 的 WebKit 会把标题压成一个字宽，竖着排 */
+fieldset:is(.how-long, .terms, .ui-field) { display: block; }
+fieldset:is(.how-long, .terms, .ui-field) > legend ~ * ~ * { margin-top: var(--s2); }
 /* 一样样定收不收的：隔开些，看得出哪几行是一样 */
 .gift { display: grid; gap: var(--s6); }
 .gift legend { font-weight: 600; padding: 0; }
@@ -726,6 +729,7 @@ dialog .buttons { justify-content: flex-end; }
   .data-row .check { grid-column: 1 / -1; }
   :is(.how-long, .terms) > .check { min-height: 48px; align-items: center; }
   :is(.how-long, .terms) > .check + .check { margin-top: calc(-1 * var(--s2)); }
+  fieldset:is(.how-long, .terms) > legend ~ .check + .check { margin-top: 0; }
   .version { display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); }
   .facts { grid-template-columns: 1fr; gap: 0; }
   .facts dd { margin-bottom: var(--s1); }
