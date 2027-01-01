@@ -605,16 +605,30 @@ fn the_switch_turns_everything_off() {
     until("回来再开", || is(phone.open()));
 }
 
+/// 停下以后，数据库的临时文件可能正在合并、删掉；复制到一半少了一个，就从头再来，免得两边对不上。
 fn copy(from: &One, net: &Net, to: &str) {
     let to = net.dir(to).join("data");
-    std::fs::create_dir(&to).unwrap();
-    std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o700)).unwrap();
-    for f in std::fs::read_dir(&from.options.data_dir).unwrap() {
-        let f = f.unwrap();
-        if f.file_type().unwrap().is_file() {
-            std::fs::copy(f.path(), to.join(f.file_name())).unwrap();
+    let all = || -> std::io::Result<()> {
+        std::fs::create_dir(&to)?;
+        std::fs::set_permissions(&to, std::fs::Permissions::from_mode(0o700))?;
+        for f in std::fs::read_dir(&from.options.data_dir)? {
+            let f = f?;
+            if f.file_type()?.is_file() {
+                std::fs::copy(f.path(), to.join(f.file_name()))?;
+            }
+        }
+        Ok(())
+    };
+    for _ in 0..100 {
+        match all() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                std::fs::remove_dir_all(&to).unwrap();
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            r => return r.unwrap(),
         }
     }
+    panic!("数据目录里一直有文件在消失");
 }
 
 /// 数据目录复制到了另一台机器：先不连，等用户说。

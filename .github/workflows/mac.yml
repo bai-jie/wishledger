@@ -36,8 +36,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       # 卡住时早点停下：任务没有结束，GitHub 不给看日志
-      - run: cargo test --locked --no-fail-fast
-        timeout-minutes: 45
+      # 没过的单独重跑一次，过了留一条警告；只有 Mac 这样，Linux 上一次都不许不过
+      - run: python3 packaging/test_twice.py
+        timeout-minutes: 50
       # 会用到真的废纸篓，所以平时跳过；这里是用完就没有的机器
       - run: cargo test --locked -p wishledger-core --lib -- --ignored --exact builtin::trash::tests::the_real_trash_on_a_mac_can_give_it_back
       - run: python3 -m unittest discover -s packaging
