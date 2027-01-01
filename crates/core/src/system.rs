@@ -1584,12 +1584,10 @@ impl Core {
         Ok((self.load(app, &config).map_err(invalid)?, pending))
     }
 
-    /// 启用前看界面用的配置。只有界面的应用，权限和界面一起看，不用先确认。
+    /// 启用前看界面用的配置。只要填好了设置：看过样子才好决定给不给权限，所以不用先确认。
+    /// 画的时候只读它自己的数据和时间（`ui::READS`），什么也不会开始运行；启用的步骤不因此少。
     pub(crate) fn to_look_at(&self, app: &str) -> CommandResult<Arc<LoadedApp>> {
         let (review, a) = self.permissions(app)?;
-        if review.one_step.is_none() {
-            return Ok(self.ready(app)?.0);
-        }
         if !review.missing_settings.is_empty() {
             return Err(missing(&review.missing_settings));
         }

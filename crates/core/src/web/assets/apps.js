@@ -55,8 +55,8 @@ export async function one(root, { id, beside }) {
   let seen;
   const begin = turns();
   async function draw(force) {
-    // 正在填设置或等结果时不重画
-    const busy = () => root.querySelector("button:disabled:not([data-arming]), form[data-changed], section.settings :is(input, select):focus");
+    // 正在填设置或等结果时不重画。先看的样子（.app-ui）里的按钮本来就不能点，不算在等
+    const busy = () => root.querySelector("button:disabled:not([data-arming], .app-ui *), form[data-changed]:not(.app-ui *), section.settings :is(input, select):focus");
     const find = async () => (await run("apps")).find((a) => a.app === id);
     const gone = () => {
       seen = undefined;
@@ -87,6 +87,8 @@ export async function one(root, { id, beside }) {
     info.madeBy = versions.find((v) => v.version === (info.pending ?? info.active)?.version)?.wish;
     const look = info.next_step === "agree_and_enable" && await drawn(id);
     // 改样子的，和正在用的比着看；正在用的画不出来就只看新的
+    // 会自己运行的：权限、预演还在后面，先给他看样子
+    const early = info.pending && info.ui && !look && !review.one_step && !review.missing_settings.length && !views.has(id) && may("enable") && await drawn(id);
     if (look && info.active) look.now = await run("app_view", { app: id }).catch(() => undefined);
     const phone = await needs(info, review);
     await turn.free();
@@ -107,7 +109,7 @@ export async function one(root, { id, beside }) {
     const going = (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw);
     const [picture, can] = look ? firstLook(id, look) : [];
     const apart = !!beside;
-    if (apart && info.pending) beside(looked(info, review, picture));
+    if (apart && info.pending) beside(looked(info, review, picture || early && unstarted(id, early)));
     const lost = refill(root,
       !apart && h("a", { class: "back", href: "#/apps" }, "应用"),
       !apart && h("header", { class: "app-head" },
@@ -132,7 +134,7 @@ export async function one(root, { id, beside }) {
         ready && !info.pending && entries.length > 0 && lately(entries, id),
         h("div", { class: "parted app-does" }, info.pending && !may("enable") ? [waitingThere(info), abilities(review, info, redraw)]
           : info.pending ? (review.one_step ? together(info, review, settings, { look, can, picture: !apart && picture }, asks(info, models).length > 0, redraw)
-          : steps(info, review, settings, redraw))
+          : steps(info, review, settings, !apart && early && unstarted(id, early), redraw))
           : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)]),
         setup(info, review, settings, uses && uses.row, redraw),
         !apart && h("section", { class: "app-more", "aria-labelledby": "more" }, h("h2", { id: "more" }, "更多"),
@@ -150,10 +152,13 @@ export async function one(root, { id, beside }) {
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
 }
 
+/** 会自己运行的应用，启用前先画的样子：它还没有运行过，有的内容要等运行以后才有。 */
+const unstarted = (app, v) => [firstLook(app, v)[0], !v.error && h("p", { class: "hint" }, "还没有启用，也没有运行过；有的内容要运行以后才有。")];
+
 /** 待启用的版本是什么样子：真的界面；没有、或现在还画不了的，说清楚为什么。再说它做什么、什么时候运行。 */
 function looked(info, review, picture) {
   const later = { fill_settings: "先在下面填好设置", choose_provider: "先在下面选好由谁来做", add_model: "先在下面添加模型" }[info.next_step]
-    ?? "它会自己运行，所以先在下面看过权限、预演";
+    ?? "先在下面看过权限、预演";
   const seen = views.get(info.app);
   return [
     picture || (!info.ui ? h("p", { class: "wish-none" }, "它没有界面，只在运行时做事。")
@@ -342,8 +347,8 @@ async function preview(app, redraw) {
   await redraw();
 }
 
-/** 待启用版本的各个步骤：设置 → 权限 → 预演 → 计划。只展开当前这一步。 */
-function steps(info, review, settings, redraw) {
+/** 待启用版本的各个步骤：设置 → 权限 → 预演 → 计划。只展开当前这一步。`picture`：先看的样子。 */
+function steps(info, review, settings, picture, redraw) {
   const at = info.next_step;
   const names = { fill_settings: "设置", choose_provider: "由谁来做", confirm_permissions: "权限", preview: "预演", confirm_plan: "计划" };
   // 计划只在刚预演后看得到，刷新过页面就要重新预演
@@ -358,6 +363,7 @@ function steps(info, review, settings, redraw) {
     fill_settings: () => fillSettings(info, review, settings, redraw),
     choose_provider: () => lacking(review, info, settings, redraw),
     confirm_permissions: () => [
+      picture,
       changedNote(info.app),
       why(review),
       abilities(review, info, redraw),

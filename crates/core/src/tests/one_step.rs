@@ -108,8 +108,8 @@ fn apps_that_act_on_their_own_are_not_enabled_in_one_step() {
             "{id}"
         );
         assert_eq!(e.permissions(id).one_step, None);
-        // 没确认权限，看不到界面，也不能一步启用
-        assert_eq!(looks(&e, id).unwrap_err().code, CommandErrorCode::NotReady);
+        // 先看得到样子，但不能一步启用
+        assert!(!looks(&e, id).unwrap().enabled);
         let x = e.agree(id, &e.permissions(id).digest).unwrap_err();
         assert_eq!(x.code, CommandErrorCode::NotReady);
         not_enabled(&e, id);
@@ -341,4 +341,34 @@ fn samples_take_the_right_way() {
         e.app("tidy-downloads").next_step,
         Some(NextStep::ConfirmPermissions)
     );
+}
+
+/// 会自己运行的应用：没确认权限也能先看样子，但什么都没有开始，启用的步骤一样不少。
+/// 画的时候只能读，见 `drawing_can_only_read_its_own_data`。
+#[test]
+fn an_app_that_runs_by_itself_can_be_seen_before_agreeing() {
+    let e = Env::new();
+    let source = r#"
+export async function view(context: Context): Promise<View> {
+  const n = (await state.list({})).items.length;
+  return { type: "text", text: `数据 ${n} 下次 ${context.next_run ?? "没有"}` };
+}
+export async function act() {}
+export async function main() { await notify({ title: "喝水", body: "该喝水了" }); }"#;
+    let mut pkg = ui_package("water", json!({"state": true, "notify": true}), source);
+    let hourly = json!([{"event": "timer", "every": "1h", "actor": "main"}]);
+    pkg.manifest.triggers = serde_json::from_value(hourly).unwrap();
+    let r = e.install(pkg);
+    assert!(r.review.one_step.is_none() && r.review.needs_confirmation);
+    let v = looks(&e, "water").unwrap();
+    assert_eq!(v.view.text(), "数据 0 下次 没有");
+    assert!(!v.enabled);
+    assert!(e.records(RecordType::RunStart).is_empty());
+    assert!(e.records(RecordType::Request).is_empty());
+    assert_eq!(e.app("water").next_step, Some(NextStep::ConfirmPermissions));
+    let c = Command::Preview {
+        app: "water".into(),
+    };
+    assert_eq!(e.fail(c).code, CommandErrorCode::NotReady);
+    not_enabled(&e, "water");
 }
