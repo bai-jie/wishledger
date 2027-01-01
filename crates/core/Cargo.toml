@@ -68,7 +68,7 @@ wasmtime = { version = "=52.0.1", default-features = false, features = ["runtime
 
 # 系统的钥匙串：Linux 走 D-Bus（Secret Service），Mac 用系统的 Security 框架
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6.9.0", default-features = false, features = ["default-rt", "proxy"] }
+zbus = { version = "6.12.0", default-features = false, features = ["default-rt", "proxy"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # 废纸篓（builtin/trash.rs）
 objc2 = "0.6.5"
@@ -88,4 +88,4 @@ tempfile = "3.27.0"
 
 # 测试里假的 Secret Service
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "6.9.0", default-features = false, features = ["p2p", "service"] }
+zbus = { version = "6.12.0", default-features = false, features = ["p2p", "service"] }

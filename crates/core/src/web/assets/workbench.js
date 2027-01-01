@@ -101,7 +101,12 @@ export async function show(root, { id, query }) {
     working?.stop();
     working = null;
     if (w.status !== "working") return;
-    const now = wishNow(button("看它写的代码", () => look("code"), { class: "link see-code" }));
+    const now = wishNow(button("看它写的代码", () => look("code"), { class: "link see-code" }),
+      action("不是这样，停下来改", async () => {
+        await run("cancel_wish", { wish: w.id });
+        await draw(true);
+        say.focus();
+      }));
     const code = codeNow();
     const stop = follow(() => run("wish_progress", { wish: w.id, thinking: now.thinking(), code: pick === "code" ? code.ask() : null }), async (p) => {
       if (!p) return draw();

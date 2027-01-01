@@ -177,12 +177,51 @@ fn a_new_app_is_written_with_tools_and_only_waits() {
     let names: Vec<_> = (b["tools"].as_array().unwrap().iter())
         .map(|t| t["function"]["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["read", "edit", "write", "check", "reply"]);
+    assert_eq!(names, ["plan", "read", "edit", "write", "check", "reply"]);
     assert!(b["response_format"].is_null() && b["stream"] == json!(true));
     let steps: Vec<_> = (w.e.records(RecordType::Wish).iter())
         .map(|r| r.body["step"].as_str().unwrap().to_string())
         .collect();
     assert_eq!(steps, ["send", "reply", "tools", "installed", "end"]);
+}
+
+/// 先说打算：马上看得到，不停，也不影响做出来的；说得太长、太多的截短。
+#[test]
+fn a_plan_is_shown_before_anything_is_written() {
+    let w = world(|_| {});
+    let guesses = json!([" ", 3, "晚上不提醒", "a", "b", "c", "d", "e"]);
+    let plan = json!({"what": "每小时提醒你\n喝水", "when": "很".repeat(1000), "guesses": guesses, "allow": "all"});
+    w.says_then_holds(&[("plan", plan)]);
+    let id = w.start(None);
+    w.until_asked(2);
+    let now = w.e.sys().core().wish_progress(id, false, None).unwrap();
+    let p = now.plan.unwrap();
+    assert_eq!(p.what, "每小时提醒你 喝水");
+    assert!(p.when.chars().count() < 130, "{}", p.when);
+    assert_eq!(p.guesses, ["晚上不提醒", "a", "b", "c", "d"]);
+    assert!(w.results()[0].contains("接着写"));
+    assert_eq!(w.get(id).plan, Some(p.clone()));
+
+    // 觉得不对，停下来再说一句：给它看上次说的
+    w.e.run(Command::CancelWish { wish: id });
+    w.e.sys().wait_idle();
+    assert_eq!(w.get(id).status, WishStatus::Cancelled);
+    let mut all = whole(&water(GOOD));
+    all.push(check());
+    w.says(&all);
+    let text = "改成只在上午".to_string();
+    w.e.run(Command::ReplyWish { wish: id, text });
+    w.e.sys().wait_idle();
+    let sent = w.sent(2)[1]["content"].as_str().unwrap().to_string();
+    assert!(sent.contains("上次说的打算") && sent.contains("每小时提醒你 喝水"));
+    assert!(sent.contains("改成只在上午"));
+    // 这次没有再说，也照样做好
+    let done = w.get(id);
+    assert_eq!(done.status, WishStatus::Installed, "{done:?}");
+    assert_eq!(done.plan, Some(p));
+
+    w.e.delete(ContentScope::Wish(id));
+    assert_eq!(w.get(id).plan, None);
 }
 
 #[test]

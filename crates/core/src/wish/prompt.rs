@@ -15,7 +15,7 @@ use crate::{
 };
 
 use super::{
-    Message, Speaker,
+    Message, Speaker, WishPlan,
     draft::{Draft, FILES},
     guide::Guide,
 };
@@ -580,11 +580,12 @@ fn common() -> &'static str {
 const HOW_AGENT: &str = r#"## 怎样做
 
 你有几个工具，只作用于这次的草稿。草稿是三个文件：`manifest.json`（清单，不写 `version`）、`main.ts`（代码）、`examples.json`（全部例子，是 JSON 数组）。没有别的文件，没有命令行，不能联网。
+- 新做一个应用时，第一轮只调用 `plan`，马上就说，不要先想细节：用户正等着看你理解得对不对，接口、代码怎么写等下一轮再想。记下以后接着写，不用等用户。改已有的应用不用说，除非整个应用都要变样。用户补充以后打算变了，再说一次。
 - 新做一个应用时草稿是空的：用 `write` 写好三个文件，再 `check`。改已有的应用时，草稿就是它现在的样子，全文已经给你，不用再 `read`：用 `edit` 只换要改的几处，没让你改的一个字不动；大部分都要变时才用 `write`。
 - 一次可以调用几个工具，按先后做。要改的几处和最后的 `check` 放在同一次里，不要一次只改一处。
 - 写完一定要 `check`。全部通过就做好了，系统直接把 `message` 交给用户，不用你再说什么。没通过会告诉你问题：只补差的，再 `check`。先判断是代码错了还是例子错了，以用户的需求为准。`check` 的次数有限，改好了再用。
 - `check` 的 `message` 是给用户看的中文，简短，不用 Markdown：说明应用做什么或改了什么、什么时候运行、会动哪些文件、还要用户填什么设置、做了什么假设；愿望有几种理解的，先说按哪种做的、哪种没做。只写代码真的会做的。
-- 缺了会让结果完全不同的信息，才用 `reply` 问用户（`question`），一次只问一个问题。能做成设置的（网址、文件夹、关键字）不要问，做成设置；次要的选择自己定，写进 `message`。
+- 缺了会让结果完全不同的信息，才用 `reply` 问用户（`question`），一次只问一个问题。要问就在一开始问，代替 `plan`，不要写完才问。能做成设置的（网址、文件夹、关键字）不要问，做成设置；次要的选择自己定，写进 `message`。
 - 用下面的能力做不到，就用 `reply` 说做不到（`impossible`），说明缺什么；变通办法只提确实做得到的。不要写假装能用的应用，不要编造不存在的能力、接口和网址。
 - 只通过工具做事，不要把代码写在回答的文字里。
 - 下面说的 `message` 就是 `check` 的 `message`；说“回答 `impossible`”的，就是用 `reply`。
@@ -793,6 +794,7 @@ pub(super) fn agent_needs(
     base: Option<&Package>,
     draft: &Draft,
     kept: Option<&[String]>,
+    plan: Option<&WishPlan>,
     nonce: &str,
 ) -> String {
     let mut out = String::new();
@@ -818,6 +820,10 @@ pub(super) fn agent_needs(
             fence_draft(&mut out, nonce, draft);
         }
     }
+    if let Some(p) = plan {
+        out += "## 你上次说的打算\n\n用户看过，可能就是因为它不对才停下的。和用户后来说的不一样的，以用户说的为准。\n";
+        fence(&mut out, nonce, &crate::capability::to_value(p).to_string());
+    }
     say_needs(&mut out, messages);
     out
 }
@@ -832,6 +838,14 @@ pub(super) fn agent_tools(guide: bool) -> Value {
         }})
     };
     let mut all = vec![
+        tool(
+            "plan",
+            "写之前告诉用户你打算做什么，用户马上看得到。只是说一声，不算做完，也不代表得到同意。",
+            json!({"what": {"type": "string", "description": "做成什么样，一两句中文，不用术语"},
+                "when": {"type": "string", "description": "什么时候运行，一句话，如“每小时一次”“打开它的时候”"},
+                "guesses": {"type": "array", "items": {"type": "string"}, "description": "用户没有说、你自己定的，每样一短句，最多 5 样，没有就空着"}}),
+            json!(["what", "when", "guesses"]),
+        ),
         tool(
             "read",
             "看草稿里的一个文件，带行号。",

@@ -26,7 +26,7 @@ use crate::{
     partial::complete,
     text::clip,
     wish::{
-        Wish, WishStage, WishStatus,
+        Wish, WishPlan, WishStage, WishStatus,
         draft::{EXAMPLES as EXAMPLES_FILE, MANIFEST as MANIFEST_FILE, SOURCE as SOURCE_FILE},
     },
 };
@@ -78,6 +78,8 @@ pub enum StepKind {
     Read,
     /// 换掉一段；`size` 是第几处
     Edit,
+    /// 说打算
+    Plan,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -112,6 +114,9 @@ pub struct WishProgress {
     pub slower: bool,
     /// 模型写的说明，可能还没写完；还没有检查
     pub message: Option<String>,
+    /// 模型说的打算，可能还没写完；只给用户看
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<WishPlan>,
     /// 思考的最后一段；要了才给
     pub thinking: Option<String>,
     /// 写到一半的代码；要了才给，用外部命令写的没有
@@ -301,6 +306,8 @@ struct Tracker {
     last: Option<Arc<Last>>,
     /// 用工具改草稿时：草稿里的代码
     draft: Option<Arc<Now>>,
+    /// 说过的打算
+    plan: Option<WishPlan>,
     /// 现在写的这一次
     round: Round,
 }
@@ -380,6 +387,7 @@ impl Board {
             before: vec![],
             last: None,
             draft: None,
+            plan: None,
             round: Round::new(),
         });
         match w.stage {
@@ -425,6 +433,13 @@ impl Board {
                 source: source.into(),
                 times,
             }));
+        }
+    }
+
+    /// 模型说了打算。
+    pub(crate) fn wish_plan(&self, id: i64, plan: WishPlan) {
+        if let Some(t) = lock(&self.wishes).get_mut(&id) {
+            t.plan = Some(plan);
         }
     }
 
@@ -595,6 +610,13 @@ impl Core {
             let m = v["message"].as_str()?.trim();
             (!m.is_empty()).then(|| clip(m, MAX_MESSAGE))
         });
+        // 正在说的也给，不等它说完
+        let saying = live.and_then(|l| {
+            let calls = l.seen().calls;
+            let c = calls.iter().rev().find(|c| c.name == "plan")?;
+            WishPlan::read(&complete(&c.arguments)?)
+        });
+        let plan = saying.or_else(|| t.plan.clone());
         let steps = steps(&t.round, now);
         let code = code.and_then(|seen| self.code_progress(id, &t, seen));
         Some(WishProgress {
@@ -604,6 +626,7 @@ impl Core {
             steps,
             recent_ms: t.round.recent_ms,
             message,
+            plan,
             thinking: live
                 .filter(|_| thinking)
                 .map(Live::thinking)
@@ -797,6 +820,7 @@ fn file_of(c: &Called) -> Option<StepKind> {
 /// 一次工具调用算哪一步。
 fn step_of(c: &Called) -> Option<StepKind> {
     Some(match c.name.as_str() {
+        "plan" => StepKind::Plan,
         "guide" => StepKind::Guide,
         "read" => StepKind::Read,
         "edit" => StepKind::Edit,

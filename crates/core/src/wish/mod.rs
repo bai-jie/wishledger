@@ -61,6 +61,10 @@ const MAX_FEEDBACK: usize = 20_000;
 /// 交还给模型的它自己的输出最多多少字；提示词一共最多多少字节。
 const MAX_RETURNED: usize = 150_000;
 const MAX_PROMPT: usize = 600_000;
+/// 打算最多多长：做成什么样，其余每句，最多列几样猜的。
+const MAX_PLAN_WHAT: usize = 300;
+const MAX_PLAN_LINE: usize = 120;
+const MAX_GUESSES: usize = 5;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -174,6 +178,40 @@ pub struct Wish {
     /// 花到了上限，用户再给一份（`MoreForWish`）才能接着做。读的时候算出来，不存
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub over: Option<WishOver>,
+    /// 模型写之前说的打算，最后说的那一份。看一次许愿时从账本里读，不存；列出许愿时没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<WishPlan>,
+}
+
+/// 打算：模型写代码之前说的。只给用户看，不是权限，不作任何依据。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WishPlan {
+    /// 做成什么样
+    pub what: String,
+    /// 什么时候运行；没有说则为空
+    pub when: String,
+    /// 它猜的几样
+    pub guesses: Vec<String>,
+}
+
+impl WishPlan {
+    /// 模型写的，不可信，也可能还没写完：不是文字的不要，太长、太多的截短。什么也没说则为空。
+    pub(crate) fn read(v: &Value) -> Option<Self> {
+        let line = |v: &Value, max| {
+            let words: Vec<_> = v.as_str().unwrap_or_default().split_whitespace().collect();
+            clip(&words.join(" "), max)
+        };
+        let guesses = v["guesses"].as_array().map_or(&[][..], Vec::as_slice);
+        let p = Self {
+            what: line(&v["what"], MAX_PLAN_WHAT),
+            when: line(&v["when"], MAX_PLAN_LINE),
+            guesses: (guesses.iter().map(|g| line(g, MAX_PLAN_LINE)))
+                .filter(|g| !g.is_empty())
+                .take(MAX_GUESSES)
+                .collect(),
+        };
+        (!p.what.is_empty()).then_some(p)
+    }
 }
 
 /// 一次许愿花到了上限。
@@ -378,7 +416,18 @@ impl Core {
             .find_wish(id)?
             .ok_or_else(|| error(CommandErrorCode::NotFound, "没有这次许愿"))?;
         self.look_again(&mut w);
+        w.plan = self.plan_of(&w)?;
         Ok(w)
+    }
+
+    /// 账本里最后说的打算；内容删了就没有了。
+    fn plan_of(&self, w: &Wish) -> DbResult<Option<WishPlan>> {
+        let said = self.store.records(
+            "parent_id = ?1 AND type = 'wish' AND json_extract(body, '$.step') = 'plan'
+             ORDER BY id DESC LIMIT 1",
+            [w.id],
+        )?;
+        Ok(said.first().and_then(|r| WishPlan::read(&r.body["plan"])))
     }
 
     /// 填上不存、每次现算的：接不接得下去、花到上限没有、草稿还在不在。
@@ -497,7 +546,7 @@ impl Core {
     ) -> DbResult<()> {
         self.progress.wish(w);
         w.updated = self.now();
-        (w.stuck, w.kept, w.over) = (None, None, None);
+        (w.stuck, w.kept, w.over, w.plan) = (None, None, None, None);
         self.store.tx(|tx| {
             also(tx, w.updated)?;
             put(tx, w)
@@ -545,6 +594,7 @@ impl Core {
             stuck: None,
             kept: None,
             over: None,
+            plan: None,
         }
     }
 

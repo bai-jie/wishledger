@@ -31546,6 +31546,35 @@
                   "add",
                   "times"
                 ]
+              },
+              "plan": {
+                "description": "模型写之前说的打算，最后说的那一份。看一次许愿时从账本里读，不存；列出许愿时没有",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "what": {
+                    "description": "做成什么样",
+                    "type": "string"
+                  },
+                  "when": {
+                    "description": "什么时候运行；没有说则为空",
+                    "type": "string"
+                  },
+                  "guesses": {
+                    "description": "它猜的几样",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "what",
+                  "when",
+                  "guesses"
+                ]
               }
             },
             "required": [
@@ -32902,6 +32931,35 @@
                     "spent",
                     "add",
                     "times"
+                  ]
+                },
+                "plan": {
+                  "description": "模型写之前说的打算，最后说的那一份。看一次许愿时从账本里读，不存；列出许愿时没有",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "what": {
+                      "description": "做成什么样",
+                      "type": "string"
+                    },
+                    "when": {
+                      "description": "什么时候运行；没有说则为空",
+                      "type": "string"
+                    },
+                    "guesses": {
+                      "description": "它猜的几样",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "what",
+                    "when",
+                    "guesses"
                   ]
                 }
               },
@@ -34273,6 +34331,35 @@
                         "add",
                         "times"
                       ]
+                    },
+                    "plan": {
+                      "description": "模型写之前说的打算，最后说的那一份。看一次许愿时从账本里读，不存；列出许愿时没有",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "what": {
+                          "description": "做成什么样",
+                          "type": "string"
+                        },
+                        "when": {
+                          "description": "什么时候运行；没有说则为空",
+                          "type": "string"
+                        },
+                        "guesses": {
+                          "description": "它猜的几样",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "what",
+                        "when",
+                        "guesses"
+                      ]
                     }
                   },
                   "required": [
@@ -34690,6 +34777,11 @@
                           "description": "换掉一段；`size` 是第几处",
                           "type": "string",
                           "const": "edit"
+                        },
+                        {
+                          "description": "说打算",
+                          "type": "string",
+                          "const": "plan"
                         }
                       ]
                     },
@@ -34744,6 +34836,35 @@
                 "type": [
                   "string",
                   "null"
+                ]
+              },
+              "plan": {
+                "description": "模型说的打算，可能还没写完；只给用户看",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "what": {
+                    "description": "做成什么样",
+                    "type": "string"
+                  },
+                  "when": {
+                    "description": "什么时候运行；没有说则为空",
+                    "type": "string"
+                  },
+                  "guesses": {
+                    "description": "它猜的几样",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "what",
+                  "when",
+                  "guesses"
                 ]
               },
               "thinking": {

@@ -400,6 +400,11 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .now-steps .now-last { color: var(--ink); }
 .now-steps .now-last::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); align-self: center; justify-self: center; }
 .now-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-s); }
+.plan { display: grid; gap: var(--s2); background: var(--sunken); border-radius: var(--radius-m); padding: var(--s3) var(--s4); overflow-wrap: anywhere; min-width: 0; }
+.plan[hidden] { display: none; }
+.plan ul { margin: 0; padding-left: var(--s4); }
+.now-planned { display: grid; gap: var(--s2); }
+.plan > button { justify-self: start; }
 .now-said:empty { display: none; }
 .now-thought .verbatim { max-height: 240px; overflow-y: auto; overflow-anchor: none; }
 

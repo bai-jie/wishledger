@@ -17,7 +17,8 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 use super::{
-    MAX_OUTPUT, MAX_PROMPT, Next, Quit, Ready, Wish, WishCall, WishStage, WishStatus, asked,
+    MAX_OUTPUT, MAX_PROMPT, Next, Quit, Ready, Wish, WishCall, WishPlan, WishStage, WishStatus,
+    asked,
     draft::{self, Draft, SOURCE},
     guide::Guide,
     prompt, reply_body, wrong,
@@ -237,7 +238,8 @@ impl Core {
         let rules = prompt::agent_rules(l.guide.as_ref(), base, known, &unavailable);
         let last = (w.calls.iter().rev()).find(|c| !c.problems.is_empty());
         let last = kept.then(|| last.map_or(&[][..], |c| &c.problems));
-        let needs = prompt::agent_needs(&w.messages, base, l.draft, last, &l.nonce);
+        let plan = self.plan_of(w).map_err(db)?;
+        let needs = prompt::agent_needs(&w.messages, base, l.draft, last, plan.as_ref(), &l.nonce);
         let mut dialog = Dialog {
             tools: prompt::agent_tools(guide),
             messages: vec![
@@ -503,6 +505,16 @@ impl Loop<'_> {
                     }
                     Err(e) => no(e),
                 },
+                Err(e) => no(e),
+            },
+            "plan" => match args::<Value>(c).map(|v| WishPlan::read(&v)) {
+                Ok(Some(p)) => {
+                    (self.core.record_wish(w.id, "plan", json!({"plan": p})))
+                        .map_err(|e| format!("账本出错：{e}"))?;
+                    self.core.progress.wish_plan(w.id, p);
+                    yes("记下了，用户看得到。不用等，接着写。")
+                }
+                Ok(None) => no("没有记下：what 不能为空。不用再说，接着写"),
                 Err(e) => no(e),
             },
             "check" => match args(c) {

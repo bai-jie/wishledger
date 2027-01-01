@@ -783,6 +783,12 @@ impl World {
         store
             .tx(|tx| tx.execute(waiting, rusqlite::params![w.id, mark("wish-waiting")]))
             .unwrap();
+        // 写之前说的打算
+        let plan = json!({"what": mark("wish-plan"), "when": "", "guesses": [mark("wish-guess")]});
+        let said = json!({"wish": w.id, "step": "plan", "plan": plan});
+        (e.sys().core())
+            .append(NewRecord::new(RecordType::Wish, said).parent(w.id))
+            .unwrap();
         // 写到一半的草稿
         let body = json!({"files": [mark("wish-draft"), big("wish-draft-big"), ""]});
         let draft = "INSERT INTO wish_drafts(wish, time, body) VALUES(?1, ?2, ?3)";
