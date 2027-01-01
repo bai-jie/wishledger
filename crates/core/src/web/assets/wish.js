@@ -6,7 +6,7 @@ import { example, explain, opening, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size, unrecorded } from "/contents.js";
 import { fromCosts } from "/costs.js";
 import { carry as restyle } from "/looks.js";
-import { follow, wishNow } from "/progress.js";
+import { follow, planned, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
 import { may } from "/guest.js";
 import { names as quoted, offered } from "/permissions.js";
@@ -153,13 +153,20 @@ async function one(root, { id }) {
   let seen;
   let stopped = false;
   let watched = false;
+  /** 觉得打算不对，点了停下来改 */
+  let rethink = false;
   const begin = turns();
 
   /** 正在做的时候跟着进度；做完了就重画。 */
   function watch() {
     if (unfollow) return;
     busy(true);
-    now = wishNow(h("a", { class: "see-code", href: `#/bench/${wish}?look=code` }, "看它写的代码"));
+    now = wishNow(h("a", { class: "see-code", href: `#/bench/${wish}?look=code` }, "看它写的代码"),
+      action("不是这样，停下来改", async () => {
+        await run("cancel_wish", { wish });
+        rethink = true;
+        await draw();
+      }));
     unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking() }), async (p) => {
       if (p) now.update(p);
       else await draw();
@@ -185,7 +192,7 @@ async function one(root, { id }) {
     // 正看着时做好了、有界面可看的，换到旁边接着改的那一页；以后再来看这一页的留在这里
     if (watched && w.status === "installed" && made?.ui) return replace(`#/bench/${wish}`);
     // 做好以后启用、停用、换了版本，这一页也跟着变
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, w.over, review,
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, w.over, w.plan, review,
       made && [made.name, made.status, made.active?.version, made.pending?.version]]);
     if (stopped || turn.late() || drawn === seen) return;
     seen = drawn;
@@ -204,6 +211,7 @@ async function one(root, { id }) {
         await run("cancel_wish", { wish });
         await draw();
       })],
+      w.plan && w.status !== "working" && h("div", { class: "plan" }, planned(w.plan, w.status === "installed" ? "写之前说的，做出来的不一定一样" : "写之前说的")),
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
         told ? afresh : !w.stuck && !w.over && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
       w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
@@ -214,11 +222,12 @@ async function one(root, { id }) {
         const also = here && "做出来的应用不受影响。";
         if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
       }, { class: "danger-outline" }, "正在看有哪些内容…")));
+    if (rethink && w.status === "cancelled") reply.focus();
   }
 
   function again(w) {
     const text = { question: ["你的回答", "回答"], failed: ["补充说明（可以不填）", "再试一次"],
-      impossible: ["换个说法，或补充说明", "再试一次"], cancelled: ["补充说明（可以不填）", "接着做"] }[w.status];
+      impossible: ["换个说法，或补充说明", "再试一次"], cancelled: [rethink ? "哪里不对，想改成什么样？" : "补充说明（可以不填）", "接着做"] }[w.status];
     if (!text || w.erased || w.uninstalled || w.stuck) return null;
     return h("form", { onsubmit: (e) => e.preventDefault() }, spent(w), field(text[0], reply),
       h("div", { class: "buttons" }, action(w.over ? giveMore(w.over) : text[1], async () => {
@@ -227,6 +236,7 @@ async function one(root, { id }) {
         if (w.over) await run("more_for_wish", { wish, times: w.over.times, text: reply.value });
         else await run("reply_wish", { wish, text: reply.value });
         clear();
+        rethink = false;
         await draw();
       }, { class: "primary", type: "submit" })));
   }

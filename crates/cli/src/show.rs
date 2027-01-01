@@ -1455,6 +1455,7 @@ fn wish_step(p: &WishProgress, before: Option<usize>) -> Vec<String> {
         Some(StepKind::Examples) => "在写例子…",
         Some(StepKind::Types) => "正在检查类型…",
         Some(StepKind::TryExamples) => "正在跑例子…",
+        Some(StepKind::Plan) => "在说打算…",
         Some(StepKind::Guide) => "在看说明…",
         Some(StepKind::Read) => "在看写到现在的样子…",
         Some(StepKind::Edit) => "在改要变的地方…",
@@ -1495,6 +1496,15 @@ pub fn wish(w: &Wish) -> String {
             Speaker::Llm => "模型",
         };
         let _ = write!(out, "\n{who}说：{}", inline_or_block(&m.text));
+    }
+    if let Some(p) = &w.plan {
+        let _ = write!(out, "\n写之前模型说的打算：{}", esc(&p.what));
+        if !p.when.is_empty() {
+            let _ = write!(out, "\n  什么时候运行：{}", esc(&p.when));
+        }
+        for g in &p.guesses {
+            let _ = write!(out, "\n  它猜的：{}", esc(g));
+        }
     }
     for (i, c) in w.calls.iter().enumerate() {
         let model = esc(c.model.as_deref().unwrap_or("未知模型"));

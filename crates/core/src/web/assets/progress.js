@@ -2,7 +2,7 @@
 // 模型写到一半的话和别处一样转义。
 
 import { colors } from "/code-colors.js";
-import { append, block, colored, escape, fill, h, inlineOrBlock, verbatim, withSpaces } from "/dom.js";
+import { append, block, colored, escape, fill, h, inlineOrBlock, verbatim, withSpaces, u } from "/dom.js";
 
 /**
  * 每秒取一次；页面看不见时不取，回来马上取。返回停下的函数，它的 `now()` 是不等到下一秒，马上取。
@@ -77,8 +77,17 @@ const steps = {
   prove: ["和旧代码对比，看是不是真的修好了"],
   guide: ["看说明"],
   read: ["看写到现在的样子"],
+  plan: ["说打算"],
   edit: ["改要变的地方", (n) => `第 ${n} 处`],
 };
+
+/** 模型写之前说的打算；`when`：写明现在做到哪里了。只是它说的，不是权限。 */
+export const planned = (p, when) => [
+  h("p", {}, h("strong", {}, "打算"), " ", h("span", { class: "hint" }, `模型说的，${when}`)),
+  h("p", {}, u(p.what)),
+  p.when && h("p", {}, "什么时候运行：", u(p.when)),
+  p.guesses.length > 0 && [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))],
+];
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
 
@@ -257,13 +266,16 @@ export function codeNow() {
 
 /**
  * 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。
+ * `stop`：觉得打算不对时停下来改的按钮。
  * `see`：去看它写的代码的链接或按钮；用外部命令写的中途没有代码，就不显示。
  */
-export function wishNow(see) {
+export function wishNow(see, stop) {
   const list = h("ol", { class: "now-steps" });
   const status = h("p", { class: "now-doing", role: "status" });
   const total = h("p", { class: "hint" });
   const said = h("div", { class: "now-said" });
+  const plan = h("div", { class: "now-planned" });
+  const planBox = h("div", { class: "plan", hidden: true }, plan, stop);
   const thought = h("div", { class: "now-thought" });
   const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
   const thinking = h("details", { hidden: true }, h("summary", {}, "看它在想什么"), thought);
@@ -285,7 +297,7 @@ export function wishNow(see) {
   }
 
   return {
-    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, list, total, said, thinking, see),
+    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, planBox, list, total, said, thinking, see),
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {
@@ -305,6 +317,12 @@ export function wishNow(see) {
         : p.slower ? "这次写得比前几次都久，还在做。"
         : `这个模型前几次每次写了 ${between(p.recent_ms)}；需求复杂、没写对要再写时会更久。`;
       set(total, `一共 ${spent(p.ms)}。${recent}可以离开这一页。`);
+      const plans = JSON.stringify(p.plan);
+      if (plans !== shown.plan) {
+        shown.plan = plans;
+        planBox.hidden = !p.plan;
+        fill(plan, p.plan && planned(p.plan, "还没有做"));
+      }
       if (p.message !== shown.message) {
         shown.message = p.message;
         fill(said, p.message && [h("p", { class: "hint" }, "模型说（还没有做完，也没有检查）："), inlineOrBlock(p.message)]);
