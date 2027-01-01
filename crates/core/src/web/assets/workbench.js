@@ -2,12 +2,12 @@
 //
 // 说一句就是对现在的版本再许一次愿（核心的 wish/talk.rs）。右边只读地画，用的是用户存着的数据。
 // 直接“启用”只在核心给了 `enable` 时才有，走的仍是 `agree_and_enable`；别的一律把原来的启用页（apps.js 的 `one`）
-// 整个放在右边，一样也不少。改了什么由系统比出来，模型怎么说另写。
+// 放在右边，先是样子，再是权限、启用，一样也不少。改了什么由系统比出来，模型怎么说另写。
 // 正在写的代码也放在右边（progress.js 的 `codeNow`），点了才取，只当文字，写好就换成应用。
 
 import { run } from "/api.js";
 import { armed, one as appPage, opening } from "/apps.js";
-import { action, button, confirm, escape, fill, h, handIn, inlineOrBlock, message, raise, refill, toast, turns, u } from "/dom.js";
+import { action, button, confirm, escape, fill, h, handIn, inlineOrBlock, message, raise, refill, segments, toast, turns, u } from "/dom.js";
 import { ERASED } from "/contents.js";
 import { fixResult, linesBetween } from "/fix.js";
 import { may } from "/guest.js";
@@ -113,7 +113,7 @@ export async function show(root, { id, query }) {
       now.update(p);
       if (pick === "code") code.update(p);
     });
-    working = { id: w.id, node: now.node, code: code.node, stop };
+    working = { id: w.id, node: [now.node, now.more], code: code.node, stop };
   }
 
   async function draw(must = false) {
@@ -320,11 +320,13 @@ export async function show(root, { id, query }) {
         await linesBetween(app.app, m.base.version, m.result.version));
     }
     if (pick === "new" && asks) {
+      // 先看样子，再看权限、启用
       const box = h("div", { class: "bench-page" });
-      fill(body, box);
+      const look = h("section", { class: "wish-look", "aria-label": "样子" });
+      fill(body, look, box);
       // 要看清了再决定：说话的一块先让开
       if (small()) folded(true);
-      page = await appPage(box, { id: app.app });
+      page = await appPage(box, { id: app.app, beside: (x) => fill(look, x) });
       if (stopped || shown !== mode) page.stop?.();
       return;
     }
@@ -346,18 +348,17 @@ export async function show(root, { id, query }) {
     const code = busy() && ["code", "写的代码"];
     if (!app && !code) return fill(top);
     const ways = !app ? [["new", "样子"], code] : [
-      ["new", asks ? "启用它" : fresh ? `版本 ${talk.pending}，新的` : "正在用的"],
+      ["new", fresh ? `版本 ${talk.pending}，新的` : "正在用的"],
       fresh && talk.active !== null && ["now", `版本 ${talk.active}，正在用`],
       lines && ["lines", "改了哪几行"],
       code,
     ].filter(Boolean);
     // 手机上四样放不下长的
     const brief = ways.length > 3 && small();
-    if (brief) [ways[0][1], ways[1][1]] = [asks ? "启用它" : "新的", "正在用的"];
+    if (brief) [ways[0][1], ways[1][1]] = ["新的", "正在用的"];
     fill(top, [h("div", { class: "bench-line" }, app && tile(app), h("div", {}, h("strong", {}, app ? name() : "新应用"),
-      h("p", { class: "hint" }, pick === "code" ? "写到一半的代码，只当文字" : !app ? "还在写" : pick === "lines" ? "只看，不会改" : fresh && !asks && pick === "new" ? "用的是你存着的数据，这里点不了" : asks && pick === "new" ? "看过、同意了才启用" : "只看；要用就打开它"))),
-    ways.length > 1 && h("div", { class: "segments", role: "radiogroup", "aria-label": "看哪一样" }, ways.map(([v, text]) => h("label", {},
-      h("input", { type: "radio", name: "bench-look", value: v, checked: v === pick, onchange: () => look(v) }), h("span", {}, text))))]);
+      h("p", { class: "hint" }, pick === "code" ? "写到一半的代码，只当文字" : !app ? "还在写" : pick === "lines" ? "只看，不会改" : fresh && !asks && pick === "new" ? "用的是你存着的数据，这里点不了" : asks && pick === "new" ? "先看样子，往下看过、同意了才启用" : "只看；要用就打开它"))),
+    ways.length > 1 && segments("看哪一样", "bench-look", ways, pick, look)]);
   }
 
   function drawFoot(app, asks) {

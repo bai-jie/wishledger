@@ -400,6 +400,14 @@ details[open]:not(.menu, .step, .folds > *) > summary { margin-left: calc(var(--
 .now-steps .now-last { color: var(--ink); }
 .now-steps .now-last::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); align-self: center; justify-self: center; }
 .now-time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: var(--text-s); }
+.now-more, .now-all[open] { display: grid; gap: var(--s2); min-width: 0; }
+.now-more > :is(.now-said, .see-code) { justify-self: start; }
+/* 许愿：样子、试过的、代码换着看（wish.js） */
+.wish-views, .wish-enable, .wish-look { display: grid; gap: var(--s3); min-width: 0; }
+.wish-views > [hidden] { display: none; }
+.wish-look > .app-ui { max-height: min(62vh, 560px); overflow-y: auto; margin: 0; }
+.wish-look > .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2); }
+.wish-none { padding: var(--s6) var(--s4); text-align: center; color: var(--muted); background: var(--sunken); border-radius: var(--radius-m); }
 .plan { display: grid; gap: var(--s2); background: var(--sunken); border-radius: var(--radius-m); padding: var(--s3) var(--s4); overflow-wrap: anywhere; min-width: 0; }
 .plan[hidden] { display: none; }
 .plan ul { margin: 0; padding-left: var(--s4); }

@@ -1,12 +1,12 @@
 // 许愿：新建与修改、告知内容会发给谁、进度、回答提问、取消、结果。
 
 import { ApiError, run } from "/api.js";
-import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, thenGo, toast, turns, u } from "/dom.js";
-import { example, explain, opening, source } from "/apps.js";
+import { action, block, button, confirm, empty, field, fill, h, handIn, inlineOrBlock, list as ul, refill, segments, thenGo, toast, turns, u } from "/dom.js";
+import { one as appPage, example, explain, opening, source } from "/apps.js";
 import { deleteContents, ERASED, recordInput, size, unrecorded } from "/contents.js";
 import { fromCosts } from "/costs.js";
 import { carry as restyle } from "/looks.js";
-import { follow, planned, wishNow } from "/progress.js";
+import { codeNow, follow, planned, wishNow } from "/progress.js";
 import { busy } from "/effects.js";
 import { may } from "/guest.js";
 import { names as quoted, offered } from "/permissions.js";
@@ -15,6 +15,7 @@ import { importing } from "/saved.js";
 import { tile } from "/icons.js";
 import { changesFrom, fixOf, fixResult } from "/fix.js";
 import { replace } from "/moves.js";
+import { still } from "/view.js";
 import { permission, tag, time, total } from "/words.js";
 
 const statuses = {
@@ -152,7 +153,12 @@ async function one(root, { id }) {
   let unfollow;
   let seen;
   let stopped = false;
-  let watched = false;
+  const views = three(() => unfollow?.now());
+  /** 做好了还没启用的：权限、设置、启用放在标签下面，就是应用页的那些。启用以后也留着，看得到结果。 */
+  const enable = h("div", { class: "wish-enable" });
+  let page = null;
+  /** 正在用的样子，和是哪个版本的 */
+  let using = {};
   /** 觉得打算不对，点了停下来改 */
   let rethink = false;
   const begin = turns();
@@ -161,15 +167,21 @@ async function one(root, { id }) {
   function watch() {
     if (unfollow) return;
     busy(true);
-    now = wishNow(h("a", { class: "see-code", href: `#/bench/${wish}?look=code` }, "看它写的代码"),
+    views.reset();
+    views.look.replaceChildren(h("p", { class: "wish-none" }, "做好、检查通过以后，这里就是它真正的样子。"));
+    views.tried.replaceChildren(h("p", { class: "wish-none" }, "写完以后，它会自己编几种情况逐个试。"));
+    const code = codeNow();
+    fill(views.code, code.node, h("p", { class: "hint" }, "只当文字，还没有检查，也没有运行。清单（它叫什么、要哪些权限）做好以后才看得到。"));
+    now = wishNow(null,
       action("不是这样，停下来改", async () => {
         await run("cancel_wish", { wish });
         rethink = true;
         await draw();
       }));
-    unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking() }), async (p) => {
-      if (p) now.update(p);
-      else await draw();
+    unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking(), code: views.at() === "code" ? code.ask() : null }), async (p) => {
+      if (!p) return draw();
+      now.update(p);
+      if (views.at() === "code") code.update(p);
     });
   }
 
@@ -179,7 +191,6 @@ async function one(root, { id }) {
     if (stopped || turn.late()) return;
     if (w.status === "working") {
       watch();
-      watched = true;
     } else {
       unfollow?.();
       unfollow = undefined;
@@ -189,40 +200,68 @@ async function one(root, { id }) {
     const here = w.result && !w.uninstalled;
     const review = here && (await run("permissions", { app: w.result.app }).catch(() => null));
     const made = here && (await run("apps")).find((a) => a.app === w.result.app);
-    // 正看着时做好了、有界面可看的，换到旁边接着改的那一页；以后再来看这一页的留在这里
-    if (watched && w.status === "installed" && made?.ui) return replace(`#/bench/${wish}`);
+    // 在原处从进度换成成品
+    const shown = here && !w.erased;
+    const fresh = shown && made?.pending?.version === w.result.version;
+    const beside = shown && (fresh || page);
+    const active = shown && !beside && made?.active?.version === w.result.version && made.active.version;
+    if (active && using.version !== active) {
+      using = { version: active, view: made.ui && await run("app_view", { app: made.app, preview: false }).catch(() => null) };
+    }
     // 做好以后启用、停用、换了版本，这一页也跟着变
-    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, w.over, w.plan, review,
+    const drawn = JSON.stringify([w.status, w.messages, w.calls, w.erased, w.uninstalled, w.stuck, w.kept, w.over, w.plan, review, !!beside,
       made && [made.name, made.status, made.active?.version, made.pending?.version]]);
-    if (stopped || turn.late() || drawn === seen) return;
+    if (stopped || turn.late()) return;
+    if (drawn === seen) return page?.changed();
     seen = drawn;
     // 出错的原因里说过为什么接不下去，就不再说一遍
     const told = w.stuck && w.error?.includes(w.stuck);
     const afresh = h("p", {}, h("a", { href: `#/wish${w.base ? `?app=${encodeURIComponent(w.base.app)}` : ""}` }, "重新许愿"));
+    const talk = h("ol", { class: "talk" }, w.messages.map((m) => h("li", { class: m.by === "user" ? "mine" : undefined },
+      h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), h("div", { class: "bubble" }, inlineOrBlock(m.text)))));
+    if (shown) {
+      views.label("tried", "试过的");
+      fill(views.tried, tried(w.result));
+      views.later("code", `${w.result.app} ${w.result.version}`, () => {
+        const all = source({ app: w.result.app }, w.result.version);
+        all.open = true;
+        return [changesFrom(w), all];
+      });
+      if (beside && !page) fill(views.look, h("p", { class: "loading" }, "正在画它的样子…"));
+      if (!beside) fill(views.look, using.view && active ? still(using.view, false)
+        : h("p", { class: "wish-none" }, active && !made.ui ? "它没有界面，只在运行时做事。" : active ? "界面现在画不出来。" : "现在用的不是这一版。"));
+    }
     refill(root, costs ?? h("a", { class: "back", href: "#/wish" }, "许愿"),
       h("h1", {}, w.base ? ["修改 ", u(w.base.app)] : "做一个新应用", " ", states(w)),
       fixOf(w),
       w.uninstalled && h("p", { class: "erased" }, "这个应用后来卸载了", !["installed", "working"].includes(w.status) && "，接不下去了；还想要的话重新许愿", "。",
         h("a", { href: `#/timeline?app=${encodeURIComponent((w.result ?? w.base).app)}` }, "看它做过什么")),
       w.erased && h("p", { class: "erased" }, `${ERASED}。时间、模型、花费和做出了哪个应用还在。`),
-      h("ol", { class: "talk" }, w.messages.map((m) => h("li", { class: m.by === "user" ? "mine" : undefined },
-        h("span", { class: "who" }, m.by === "user" ? "你" : "模型"), h("div", { class: "bubble" }, inlineOrBlock(m.text))))),
-      w.status === "working" && [now.node, action("取消", async () => {
+      shown && [headline(w, made, beside), views.node, notes(w, review)],
+      talk,
+      beside && enable,
+      w.status === "working" && [now.node, views.node, now.more, action("取消", async () => {
         await run("cancel_wish", { wish });
         await draw();
       })],
-      w.plan && w.status !== "working" && h("div", { class: "plan" }, planned(w.plan, w.status === "installed" ? "写之前说的，做出来的不一定一样" : "写之前说的")),
+      w.plan && w.status !== "working" && (shown
+        ? h("details", {}, h("summary", {}, "写之前说的打算"), h("div", { class: "plan" }, planned(w.plan, "写之前说的，做出来的不一定一样")))
+        : h("div", { class: "plan" }, planned(w.plan, "写之前说的"))),
       w.error && h("div", { class: "risk" }, h("strong", {}, "没有做成"), inlineOrBlock(w.error),
         told ? afresh : !w.stuck && !w.over && h("p", {}, "再试一次不行的话，可以", h("a", { href: "#/resources" }, "换一个模型"), "。")),
       w.stuck && !told && h("div", { class: "risk" }, h("strong", {}, "接不下去了"), h("p", {}, u(w.stuck)), afresh),
       w.kept && h("p", { class: "hint" }, `${w.kept}。`),
       again(w),
-      w.result && result(w, review, made),
+      w.result && !shown && [headline(w, made), notes(w, review), !w.erased && w.result.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"), tried(w.result))],
       extras(w, review, action("删除这次许愿的内容…", async () => {
         const also = here && "做出来的应用不受影响。";
         if (await deleteContents({ wish }, "删除这次许愿的内容？", also)) await draw();
       }, { class: "danger-outline" }, "正在看有哪些内容…")));
     if (rethink && w.status === "cancelled") reply.focus();
+    if (beside && !page) {
+      page = await appPage(enable, { id: w.result.app, beside: (x) => fill(views.look, x) });
+      if (stopped) page.stop?.();
+    }
   }
 
   function again(w) {
@@ -242,32 +281,74 @@ async function one(root, { id }) {
   }
 
   await draw();
-  return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); busy(false); } };
+  return { title: "许愿", changed: draw, stop: () => { stopped = true; unfollow?.(); page?.stop?.(); busy(false); } };
 }
 
 /** 花到了上限：已经花了多少，点了才会接着花；没有做成的原因里说过就不再说。旁边接着改的那一页也用。 */
 export const spent = (w) => w.over && !w.error?.includes("美元，到了上限") && h("p", {}, `已经花了约 ${w.over.spent.toFixed(2)} 美元，到了上限，已经停下。再给一份才会接着花；到了又会停下来问你。`);
 export const giveMore = (over) => `再给 ${over.add} 美元，接着做`;
 
-/** 做出来的那个版本现在怎样，和接下来去哪里。没有要看过才能启用的，就不再叫用户去看权限。 */
-function standing({ app, version }, made, together) {
-  const page = (text, props) => h("a", { ...props, href: `#/app/${encodeURIComponent(app)}` }, text);
-  if (made?.active?.version === version) {
-    const on = made.status === "enabled";
-    return [on ? "，正在用" : "，已停用", on && made.ui ? h("a", { class: "button primary", href: opening(app) }, "打开") : page("看它的页面", { class: "button" })];
+/**
+ * 从写到做好，同一块地方换着看三样。做好了不替用户换：他选了哪个就停在哪个。
+ * 权限、设置、启用不放进来，在下面直接列出。`onpick`：换了一样。
+ */
+function three(onpick) {
+  const words = { look: "样子", tried: "试过的", code: "代码" };
+  let pick = "look";
+  let made = "";
+  let build;
+  const all = Object.fromEntries(Object.entries(words).map(([k, t]) => [k, h("div", { class: `wish-${k}`, role: "group", "aria-label": t, hidden: k !== pick })]));
+  const bar = segments("看哪一样", "wish-look", Object.entries(words), pick, (v) => {
+    pick = v;
+    for (const [k, e] of Object.entries(all)) e.hidden = k !== v;
+    fillLater();
+    onpick();
+  });
+  /** 代码要另取，选了才取。 */
+  function fillLater() {
+    if (pick !== "code" || !build) return;
+    fill(all.code, build());
+    build = null;
   }
-  if (made && made.pending?.version !== version) return ["，没有在用", page("看它的页面", { class: "button" })];
-  return ["，还没有启用", page(together ? "去看权限和界面" : "去看权限和计划", { class: "button primary" })];
+  return {
+    node: h("section", { class: "wish-views", "aria-label": "它的样子、试过的和代码" }, bar, Object.values(all)),
+    ...all,
+    at: () => pick,
+    label(key, ...text) {
+      fill(bar.querySelector(`[value=${key}] + span`), text);
+    },
+    later(key, what, f) {
+      if (made === what) return;
+      [made, build] = [what, f];
+      fillLater();
+    },
+    reset() {
+      [made, build] = ["", null];
+    },
+  };
 }
 
-function result(w, review, made) {
+/** 做出来的是哪个应用，这个版本现在怎样。`beside`：启用的那一步就在下面，不再叫用户去别处。 */
+function headline(w, made, beside) {
+  const { app, version } = w.result;
+  const page = h("a", { class: "button", href: `#/app/${encodeURIComponent(app)}` }, "看它的页面");
+  const active = made?.active?.version === version;
+  const on = active && made.status === "enabled";
+  return h("section", { class: "wish-result" },
+    h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("h2", {}, made ? u(made.name, "name") : u(app)),
+      h("p", { class: "hint" }, u(app, "id"), ` 版本 ${version}`, !w.uninstalled && (on ? "，正在用" : active ? "，已停用" : beside ? "，还没有启用，先看看" : "，没有在用")))),
+    fixResult(w.result),
+    !w.uninstalled && !beside && h("div", { class: "buttons wide" },
+      on && made.ui ? h("a", { class: "button primary", href: opening(app) }, "打开") : page,
+      h("a", { class: "button", href: `#/bench/${w.id}` }, "在旁边接着改")));
+}
+
+/** 启用前要留意的：权限变了、旧例子改了。 */
+function notes(w, review) {
   const r = w.result;
   const changed = r.example_changes.filter((c) => c.before);
   const current = review?.version === r.version;
-  const [state, next] = standing(r, made, current && review.one_step);
-  return [h("section", { class: "wish-result" },
-    h("h2", {}, "做出来的应用"),
-    fixResult(r),
+  return [
     current && review.risks.length > 0 && h("div", { class: "risk" }, h("strong", {}, "注意"), ul(review.risks.map((x) => u(x)))),
     current && review.changes.length > 0 && h("div", { class: "changes" },
       h("strong", {}, "权限和运行时间变了"), ul(review.changes.map(permission))),
@@ -280,26 +361,22 @@ function result(w, review, made) {
           : h("p", {}, "旧例子其实仍然通过。")),
         h("p", {}, "原来"), example(c.before),
         c.after && [h("p", {}, "现在"), example(c.after)]))),
-    !w.erased && !w.uninstalled && changesFrom(w),
-    h("div", { class: "result made" },
-      h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("strong", {}, made ? u(made.name, "name") : u(r.app)),
-        h("p", { class: "hint" }, u(r.app, "id"), ` 版本 ${r.version}`, !w.uninstalled && state))),
-      current && review.together && h("p", {}, "它要用", quoted(offered(review)), "（wishledger 附带的），下一步看过权限，一起启用。"),
-      current && review.needs?.filter((n) => n.makers?.length > 0).map((n) => h("p", {}, "“", u(n.title), "”要由别的应用来做，还没有装。wishledger 附带的", quoted(n.makers), n.makers.length > 1 && "都", "能做，下一步带你去装。")),
-      !w.uninstalled && h("div", { class: "buttons wide" }, next,
-      h("a", { class: "button", href: `#/bench/${w.id}` }, "在旁边接着改")))),
-  !w.erased && r.examples.length > 0 && h("section", {}, h("h2", {}, "它在这些情况下试过"),
-    h("ul", { class: "rows tried" }, r.examples.map((e) => h("li", { class: "row" },
-      h("span", { class: e.problems.length ? "no" : "yes", "aria-hidden": "true" }, e.problems.length ? "×" : "✓"),
-      h("span", { class: "row-main" }, u(e.name)), e.problems.length > 0 && tag(["不通过", "bad"])))))];
+  ];
 }
+
+/** 试过的例子：名称是模型写的，通过没有是系统试出来的。 */
+const tried = (r) => (r.examples.length === 0 ? h("p", { class: "wish-none" }, "它没有例子。")
+  : h("ul", { class: "rows tried" }, r.examples.map((e) => h("li", { class: "row" },
+    h("span", { class: e.problems.length ? "no" : "yes", "aria-hidden": "true" }, e.problems.length ? "×" : "✓"),
+    h("span", { class: "row-main" }, u(e.name)), e.problems.length > 0 && tag(["不通过", "bad"])))));
 
 /** 不常看的：解释、代码、写了几次、删除。 */
 function extras(w, review, remove) {
   const r = !w.uninstalled && w.result;
   const all = [
     r && review?.version === r.version && h("a", { class: "fold", href: explain(r.app) }, "让模型用大白话解释它"),
-    r && source({ app: r.app }, r.version),
+    r && w.erased && source({ app: r.app }, r.version),
+    r && !w.erased && h("a", { class: "fold", href: `#/bench/${w.id}` }, "在旁边接着改"),
     calls(w),
     w.status !== "working" && !w.erased && may("delete_contents") && remove,
   ].filter(Boolean);

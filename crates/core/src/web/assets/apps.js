@@ -47,7 +47,11 @@ const results = new Map();
 const outdated = new Map();
 export const forget = (app) => [plans, views, results, outdated].forEach((m) => m.delete(app));
 
-export async function one(root, { id }) {
+/**
+ * 一个应用的页面。`beside`：放在许愿旁边时，启用前的样子交给它放到前面去，这里不再放名称和样子，
+ * 权限、设置、启用一样不少。
+ */
+export async function one(root, { id, beside }) {
   let seen;
   const begin = turns();
   async function draw(force) {
@@ -101,9 +105,12 @@ export async function one(root, { id }) {
     const uses = info.next_step !== "add_model" && llmUses(info, models);
     // 没有启用成，但数据已经放回了：也要看得到、清得掉
     const going = (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw);
+    const [picture, can] = look ? firstLook(id, look) : [];
+    const apart = beside && info.pending;
+    if (apart) beside(looked(info, review, picture));
     const lost = refill(root,
-      h("a", { class: "back", href: "#/apps" }, "应用"),
-      h("header", { class: "app-head" },
+      !apart && h("a", { class: "back", href: "#/apps" }, "应用"),
+      !apart && h("header", { class: "app-head" },
         h("div", { class: "app-top" }, tile(info, "big"), h("div", {},
           h("h1", {}, u(info.name, "name"), " ", tag(["应用", "plain"])),
           h("p", { class: "meta" }, status(appStatus[info.status]), ready && when(info))),
@@ -124,11 +131,11 @@ export async function one(root, { id }) {
       h("div", { class: "parted app-split" },
         ready && !info.pending && entries.length > 0 && lately(entries, id),
         h("div", { class: "parted app-does" }, info.pending && !may("enable") ? [waitingThere(info), abilities(review, info, redraw)]
-          : info.pending ? (review.one_step ? together(info, review, settings, look, asks(info, models).length > 0, redraw)
+          : info.pending ? (review.one_step ? together(info, review, settings, { look, can, picture: !apart && picture }, asks(info, models).length > 0, redraw)
           : steps(info, review, settings, redraw))
           : [plans.has(id) && plan(plans.get(id), info, redraw), abilities(review, info, redraw, false)]),
         setup(info, review, settings, uses && uses.row, redraw),
-        h("section", { class: "app-more", "aria-labelledby": "more" }, h("h2", { id: "more" }, "更多"),
+        !apart && h("section", { class: "app-more", "aria-labelledby": "more" }, h("h2", { id: "more" }, "更多"),
           h("div", { class: "folds" },
             h("a", { class: "fold", href: explain(id) }, "让模型用大白话解释它"),
             h("details", { class: "inner", open: !!info.pending && !!info.active }, h("summary", {}, "版本和代码"),
@@ -141,6 +148,21 @@ export async function one(root, { id }) {
   }
   await draw(true);
   return { changed: () => draw(), title: "应用", stop: () => { results.delete(id); outdated.delete(id); } };
+}
+
+/** 待启用的版本是什么样子：真的界面；没有、或现在还画不了的，说清楚为什么。再说它做什么、什么时候运行。 */
+function looked(info, review, picture) {
+  const later = { fill_settings: "先在下面填好设置", choose_provider: "先在下面选好由谁来做", add_model: "先在下面添加模型" }[info.next_step]
+    ?? "它会自己运行，所以先在下面看过权限、预演";
+  const seen = views.get(info.app);
+  return [
+    picture || (!info.ui ? h("p", { class: "wish-none" }, "它没有界面，只在运行时做事。")
+      : seen ? firstLook(info.app, seen)[0]
+      : h("p", { class: "wish-none" }, `${later}，才画得出它的界面。`)),
+    info.description && h("p", {}, u(info.description)),
+    h("div", { class: "row" }, h("span", { class: "row-main" }, "什么时候运行"),
+      h("span", { class: "row-value" }, review.triggers.length ? review.triggers.map((x) => h("p", {}, u(x))) : info.ui ? "打开就能用，自己不会运行" : "自己不会运行")),
+  ];
 }
 
 /** 从别的设备来看、不能替它启用的：只说有这么一个版本。 */
@@ -385,13 +407,12 @@ const fillSettings = (info, review, settings, redraw) => [
 ];
 
 /** 只有界面的应用：设置 → 模型 → 权限和打开时的样子在一页里看，一步启用。 */
-function together(info, review, settings, look, needsModel, redraw) {
+function together(info, review, settings, { look, can, picture }, needsModel, redraw) {
   const { app, next_step: at } = info;
   const names = { fill_settings: "设置", choose_provider: "由谁来做", add_model: "模型", agree_and_enable: "看一眼并启用" };
   if (!settings.length) delete names.fill_settings;
   if (!needsModel) delete names.add_model;
   if (!review.needs?.length || review.together) delete names.choose_provider;
-  const [picture, can] = look ? firstLook(app, look) : [];
   // 更新，而且权限没变
   const same = info.active && !review.needs_confirmation;
   const enable = async () => {

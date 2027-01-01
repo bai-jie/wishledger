@@ -267,11 +267,15 @@ export function codeNow() {
 /**
  * 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。
  * `stop`：觉得打算不对时停下来改的按钮。
- * `see`：去看它写的代码的链接或按钮；用外部命令写的中途没有代码，就不显示。
+ * `see`：去看它写的代码的按钮；用外部命令写的中途没有代码，就不显示。
+ * 返回的 `node` 是一直要看得到的；`more` 是做到哪几步、它在想什么，放在后面。
  */
 export function wishNow(see, stop) {
   const list = h("ol", { class: "now-steps" });
   const status = h("p", { class: "now-doing", role: "status" });
+  // 每秒都变的不放进读屏会念的那一行
+  const size = h("p", { class: "hint now-size" });
+  const sum = h("summary", {});
   const total = h("p", { class: "hint" });
   const said = h("div", { class: "now-said" });
   const plan = h("div", { class: "now-planned" });
@@ -279,6 +283,8 @@ export function wishNow(see, stop) {
   const thought = h("div", { class: "now-thought" });
   const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
   const thinking = h("details", { hidden: true }, h("summary", {}, "看它在想什么"), thought);
+  // 说了打算以后，做到哪几步就不是要紧的了
+  const all = h("details", { class: "now-all", open: true }, sum, list, total);
   let rows = [];
   let shown = {};
 
@@ -297,7 +303,8 @@ export function wishNow(see, stop) {
   }
 
   return {
-    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, planBox, list, total, said, thinking, see),
+    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, size, planBox),
+    more: h("div", { class: "now-more" }, all, said, thinking, see),
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {
@@ -306,6 +313,8 @@ export function wishNow(see, stop) {
       const before = p.before.at(-1);
       const fixing = before?.unproven ? "，上一次没有证明修好了" : before?.problems > 0 ? `，改上一次检查出的 ${before.problems} 个问题` : "";
       set(status, `${n > 0 ? `第 ${n + 1} 次写${fixing}：` : "正在做："}${nameOf(last)}`);
+      set(size, [last.size === null ? "" : steps[last.kind][1]?.(last.size) ?? "", `一共 ${spent(p.ms)}`].filter(Boolean).join("，"));
+      set(sum, "做到哪几步了");
       draw([
         ...p.before.map((b, i) => ({ key: `before ${i}`, name: `第 ${i + 1} 次写`, size: b.unproven ? "通过了检查，但没有证明修好了" : `检查出 ${b.problems} 个问题`, ms: b.ms })),
         // 马上就有回音的，不值得占一行
@@ -316,10 +325,11 @@ export function wishNow(see, stop) {
       const recent = !p.recent_ms ? "一般要几分钟。"
         : p.slower ? "这次写得比前几次都久，还在做。"
         : `这个模型前几次每次写了 ${between(p.recent_ms)}；需求复杂、没写对要再写时会更久。`;
-      set(total, `一共 ${spent(p.ms)}。${recent}可以离开这一页。`);
+      set(total, `${recent}可以离开这一页。`);
       const plans = JSON.stringify(p.plan);
       if (plans !== shown.plan) {
         shown.plan = plans;
+        if (planBox.hidden && p.plan) all.open = false;
         planBox.hidden = !p.plan;
         fill(plan, p.plan && planned(p.plan, "还没有做"));
       }
