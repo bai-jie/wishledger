@@ -1,4 +1,4 @@
-//! 设备互联里核心的一侧。为什么这样分层、做到哪一步，见 docs/devices.md。
+//! 设备互联里核心的一侧。为什么这样分层、做到哪一步，见 docs/design/devices.md。
 //!
 //! - network.rs：网络的接口，只把字节送到一个网络地址，**当作不可信的**。真的在单独的进程里
 //!   （process.rs 和它说话，进程里面是 crates/link，confine.rs 把它关起来），测试用 fake.rs。

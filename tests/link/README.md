@@ -1,6 +1,6 @@
 # 试设备互联的网络
 
-为什么这样分层、试过的结果，见 [docs/devices.md](../../docs/devices.md)。
+为什么这样分层、试过的结果，见 [docs/design/devices.md](../../docs/design/devices.md)。
 
 | 想看什么 | 怎么跑 |
 |---|---|
@@ -14,7 +14,7 @@
 | 安全层多花多少 | `wishledger __try-link cost`，要用发布版 |
 | 两台真的机器 | 下面 |
 
-**升级 iroh 以后，上面几样都要重跑**，再加 arm64（`tests/arm64/`，用法见 [docs/android.md](../../docs/android.md)）和安卓模拟器里的一次：它在关起来的进程里跑，新版本可能多要一样我们没有放行的，编译时看不出来。
+**升级 iroh 以后，上面几样都要重跑**，再加 arm64（`tests/arm64/`，用法见 [docs/design/android.md](../../docs/design/android.md)）和安卓模拟器里的一次：它在关起来的进程里跑，新版本可能多要一样我们没有放行的，编译时看不出来。
 
 不怀好意的那台：`wishledger __try-link pretend 配对码 文件夹`，像平常的设备那样配对，之后不管问什么都照文件夹里的文件答；界面测试的“设备”那一份用它。`pair.py` 让两个正在运行的常驻进程配对，`open.sh` 用它。
 

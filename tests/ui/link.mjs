@@ -1,4 +1,4 @@
-// 打开另一台设备（docs/devices.md 的“打开另一台的页面”）：两个真的常驻进程，中间是真的网络进程；
+// 打开另一台设备（docs/design/devices.md 的“打开另一台的页面”）：两个真的常驻进程，中间是真的网络进程；
 // 还有一台不怀好意的。是 e2e.mjs 的“设备”那一份，工具也用那里的。
 import assert from "node:assert/strict";
 import http from "node:http";

@@ -1,4 +1,4 @@
-// 别的自己的设备上等着批准的（docs/devices.md 的“各台一起知道有什么等着批准”）。
+// 别的自己的设备上等着批准的（docs/design/devices.md 的“各台一起知道有什么等着批准”）。
 // 这里只说有、带你过去：看内容、批准都在那台设备自己的页面上，这一台不替它画，也不替它答复。
 
 import { onPhone, openDevice } from "/api.js";

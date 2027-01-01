@@ -1,4 +1,4 @@
-//! 由 capability.rs 生成：TypeScript 声明、JSON Schema、docs/capabilities.md 的表格。
+//! 由 capability.rs 生成：TypeScript 声明、JSON Schema、docs/design/capabilities.md 的表格。
 //! 改了能力之后运行 `UPDATE_GENERATED=1 cargo test -p wishledger-core generated` 更新文件。
 
 use std::fmt::Write;
@@ -528,7 +528,7 @@ mod tests {
     #[test]
     fn generated_files_are_current() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let doc_path = root.join("docs/capabilities.md");
+        let doc_path = root.join("docs/design/capabilities.md");
         let doc = std::fs::read_to_string(&doc_path).unwrap();
         let doc = replace_generated(&doc, "能力", &capabilities_markdown()).expect("标记");
         let doc = replace_generated(&doc, "事件", &events_markdown()).expect("标记");

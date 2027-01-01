@@ -3077,7 +3077,7 @@ async function backLooks(p, { says, to, tap, on }) {
   await on(APPS, ME);
 }
 
-/** 安卓版的返回：规则见 docs/android.md 的“返回”。 */
+/** 安卓版的返回：规则见 docs/design/android.md 的“返回”。 */
 async function phoneBack() {
   step("安卓版的返回");
   const { p, shell } = await phoneShell();

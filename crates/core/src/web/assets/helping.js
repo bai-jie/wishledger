@@ -1,4 +1,4 @@
-// “帮忙连接”：一台有公网地址的设备让其他设备经它找到对方（docs/devices.md）。
+// “帮忙连接”：一台有公网地址的设备让其他设备经它找到对方（docs/design/devices.md）。
 // 开关只在电脑上有；手机上只说明要准备什么、现在是谁在帮。
 
 import { onPhone, run } from "/api.js";

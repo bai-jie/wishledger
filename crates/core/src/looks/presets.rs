@@ -91,7 +91,7 @@ const ALL: &[Preset] = &[
             (l.effects, l.edge, l.icons) = (Effects::Soft, Edge::Plain, IconStyle::Color);
         },
     },
-    // 接近 iOS 27 的 Liquid Glass；依据在 docs/design.md 的“现成的两套系统样子”
+    // 接近 iOS 27 的 Liquid Glass；依据在 docs/design/overview.md 的“现成的两套系统样子”
     Preset {
         title: "清透",
         description: "底栏和按钮像玻璃，标题大而粗，蓝色。接近苹果 Liquid Glass 的样子",

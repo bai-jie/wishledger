@@ -1,4 +1,4 @@
-//! 能力和事件类型的唯一定义。TypeScript 声明、JSON Schema 和 docs/capabilities.md
+//! 能力和事件类型的唯一定义。TypeScript 声明、JSON Schema 和 docs/design/capabilities.md
 //! 的表格都由这里生成（见 codegen.rs）。新增能力：加请求/回复类型，再在 `CAPABILITIES`
 //! 里加一项，然后在对应的内置 actor 里实现。
 

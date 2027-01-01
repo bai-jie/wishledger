@@ -1,5 +1,5 @@
 //! 设备互联里两个不可信的进程，核心用隐藏子命令启动它们，说什么话见 core 的 link/control.rs、link/relay.rs，
-//! 为什么单独的进程见 docs/devices.md。
+//! 为什么单独的进程见 docs/design/devices.md。
 //!
 //! - 网络进程（net.rs）：用 iroh 把字节送到一个网络地址；
 //! - 中转（server.rs）：有公网地址的一台打开“帮忙连接”时才有。安卓上不编译进来。

@@ -1,20 +1,14 @@
 # 给 agent 会话
 
-开工前读：
-1. `README.md`
-2. `docs/background.md`：想法来源、用户说过什么、讨论中的判断
-3. `docs/glossary.md`：术语表
-4. `docs/design.md`：第一版设计草稿（用户尚未逐条确认）
-5. `docs/capabilities.md`：具体的 actor、能力和事件类型
-6. `docs/status.md`：还没实现的部分；`docs/decisions.md`：代用户做的决定
+开工前先读 `docs/README.md`（目录）、`docs/glossary.md`、`docs/code-map.md`，再读和这次要改的有关的那几份；不用全部读。
 
-改某一块之前，先看 `docs/` 里有没有讲它的文档。写 `cfg(target_os = "linux")` 时也要看 `docs/android.md`。找代码在哪看 `docs/code-map.md`。
+改某一块之前，先看 `docs/` 里有没有讲它的文档。写 `cfg(target_os = "linux")` 时也要看 `docs/design/android.md`。找代码在哪看 `docs/code-map.md`。
 
 ## 现状（2026-12-29）
 
 - 里程碑 1、2、3、5、6、7 已实现。4：网页界面、Linux 桌面版能用；Mac 桌面版在 GitHub 的 Mac 上编译、测试通过，没有真的打开过。安卓版在模拟器上试过，真手机上用户随手试过几版。构建、测试、代码结构见 `README.md`。
 - 下一步：在真的 Mac、安卓手机上试并改好，再签名。还差什么见 `docs/status.md`。
-- 待用户决定的问题见 `docs/design.md` 第 11 节。
+- 待用户决定的问题见 `docs/design/overview.md` 第 11 节。
 
 ## 改代码时别忘
 
@@ -23,7 +17,7 @@
 界面：
 - 界面显示任何字段都要转义，约定见 `command.rs` 开头；网页里只用 `dom.js` 的 `h`、`u`、`exact`、`block` 放文字，不用 `innerHTML`、内联脚本和样式。
 - 会自己重画的页面用 `turns` 只认最后一次回答，用 `refill` 留下没保存的表单；保存后要清空的输入框用 `handIn`，等结果时又填的不能丢。
-- 换页、弹出、展开、列表、字号和间隔照 `docs/interaction.md`，不另做一种。弹性的参数只在 `motion.js`。
+- 换页、弹出、展开、列表、字号和间隔照 `docs/design/interaction.md`，不另做一种。弹性的参数只在 `motion.js`。
 - 特效只写在 `effects.css`、`effects.js`。批准、权限、卸载、密钥这些页面不加特效，待批准的、要用户确认的内容不用代码的颜色。
 - 模型的回答里不出链接和图片（`rich.js`）。
 - 网页只经 `look.js` 套用和保存外观，分三档，新加的页面要在那里表态。图标和颜色的名字在 `ui/look.rs`，改了要一起改 `icons.js` 和 `app.css`。
@@ -67,7 +61,7 @@
 - 数据迁移（试验中，从格式 24→25 开始）：每改一次格式写一小步，全放在单独的目录里，用旧版真实生成的数据测试；**别处只认最新的格式**，不写“如果是旧的就……”，也不同时支持新旧两套应用接口。迁移只能让权限变严。哪次不值得迁移，先问用户。正式发布前的清理见 `README.md` 开头的 TODO。
 - 开发机是 Linux；Mac 应用的构建和签名要在 Mac 上做。
 - 文件操作类代码只在测试目录上跑，不要拿真实的下载文件夹试。
-- 有新的决定就更新对应文档。代用户做的决定记进 `docs/decisions.md` 的“待确认”，只有用户能移到后两节；没实现或与设计不同的记进 `docs/status.md`。用户很可能只看文档，不看代码。
+- 有新的决定就更新对应文档。代用户做的决定记进 `docs/decisions.md` 的“待确认”，只有用户能移到 `docs/history/decided.md`；没实现或与设计不同的记进 `docs/status.md`。用户很可能只看文档，不看代码。
 - 开发机硬盘和内存有限：构建用 `-j2`，不做 release 构建。需要 Node 时用 Docker 的 `node:lts`。
 - 每个特性一条分支，边做边按完整的改动提交，再用 `git merge --no-ff` 合入 `main`，让 `git log --first-parent` 每行是一个特性；只有一个提交的改动直接提交到 `main`，不开分支。合并点要通过全部检查。没有用户的话不推送。
 - 文档保持精简，只放和本项目有关、对后续工作有用的内容。

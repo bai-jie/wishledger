@@ -1,4 +1,4 @@
-// 来回换页：该怎么动见 docs/interaction.md；手机上返回去哪里（规则见 docs/android.md），走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
+// 来回换页：该怎么动见 docs/design/interaction.md；手机上返回去哪里（规则见 docs/design/android.md），走到了第几页、往哪边走、每一页离开时的样子和滚到哪里；安卓的返回手势也在这里。
 // 只决定往哪边，怎么动在 effects.js。
 
 import { hears, onPhone, shell } from "/api.js";

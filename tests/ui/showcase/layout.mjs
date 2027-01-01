@@ -1,4 +1,4 @@
-// 查布局约定（docs/interaction.md 的“布局”），在页面里运行，由 shots.mjs 调用。
+// 查布局约定（docs/design/interaction.md 的“布局”），在页面里运行，由 shots.mjs 调用。
 // 返回 bad：算没通过的；look：只列出来，由人看要不要改。应用自己画的不查。
 export function layout() {
   const root = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.body;

@@ -46,7 +46,7 @@ fn identity() -> Arc<Identity> {
 }
 
 /// 每个用户命令从别的设备来时要有什么权限。加了命令，先想好它归哪一种，再写进来；
-/// 要从严的一种挪到宽的一种，要说得出理由（docs/devices.md）。
+/// 要从严的一种挪到宽的一种，要说得出理由（docs/design/devices.md）。
 const OPERATE: &str = "
     apps app_view app_picture app_canvas glance app_act trigger chat_progress stop_chat file_progress stop_files home opened problems
     permissions contract providers settings versions version_changes package bundled_app app_data app_data_list app_data_value
