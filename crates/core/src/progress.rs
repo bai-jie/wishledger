@@ -508,9 +508,10 @@ impl Board {
             false => TriedState::Failed,
         };
         let again = |x: &&mut TriedNow| x.state == TriedState::Again && x.name == name;
+        let room = t.tried.len() < MAX_TRIED;
         match t.tried.iter_mut().find(again) {
             Some(x) => x.state = state,
-            None if t.tried.len() < MAX_TRIED => t.tried.push(TriedNow { name, state }),
+            None if room => t.tried.push(TriedNow { name, state }),
             None => {}
         }
     }

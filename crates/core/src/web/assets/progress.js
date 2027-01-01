@@ -81,12 +81,26 @@ const steps = {
   edit: ["改要变的地方", (n) => `第 ${n} 处`],
 };
 
-/** 模型写之前说的打算；`when`：写明现在做到哪里了。只是它说的，不是权限。 */
-export const planned = (p, when) => [
+/** 草样：照打算里说的几块画灰色的轮廓。名称是模型写的；种类固定，认不出的不画；什么也点不了。 */
+const shapes = {
+  number: (name) => [h("span", { class: "hint" }, name), h("i")],
+  button: (name) => h("span", { class: "draft-press" }, name),
+  list: (name) => [h("span", { class: "hint" }, name), h("i"), h("i"), h("i")],
+  input: (name) => [h("span", { class: "hint" }, name), h("i")],
+  chart: (name) => [h("span", { class: "hint" }, name), h("span", { class: "draft-bars" }, [40, 75, 55, 90, 60].map(() => h("i")))],
+  calendar: (name) => [h("span", { class: "hint" }, name), h("span", { class: "draft-days" }, Array.from({ length: 14 }, () => h("i")))],
+  text: (name) => h("span", {}, name),
+};
+export const sketched = (parts) => h("figure", { class: "wish-draft" },
+  h("figcaption", {}, h("strong", {}, "草样"), " ", h("span", { class: "hint" }, "还不是真的，做好了换成真的界面")),
+  parts.filter((p) => Object.hasOwn(shapes, p.kind)).map((p) => h("div", { class: `draft-${p.kind}` }, shapes[p.kind](u(p.name)))));
+
+/** 模型写之前说的打算；`when`：写明现在做到哪里了；`brief`：还在做，少占几行。只是它说的，不是权限。 */
+export const planned = (p, when, brief) => [
   h("p", {}, h("strong", {}, "打算"), " ", h("span", { class: "hint" }, `模型说的，${when}`)),
   h("p", {}, u(p.what)),
   p.when && h("p", {}, "什么时候运行：", u(p.when)),
-  p.guesses.length > 0 && [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))],
+  p.guesses.length > 0 && (brief ? h("p", {}, "它猜的：", p.guesses.map((g, i) => [i > 0 && "；", u(g)])) : [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))]),
 ];
 
 /**
@@ -294,6 +308,7 @@ export function wishNow(see, stop) {
   const said = h("div", { class: "now-said" });
   const plan = h("div", { class: "now-planned" });
   const planBox = h("div", { class: "plan", hidden: true }, plan, stop);
+  const look = h("div", { class: "now-look" });
   const tried = h("div", { class: "now-tried" });
   const thought = h("div", { class: "now-thought" });
   const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
@@ -320,6 +335,8 @@ export function wishNow(see, stop) {
   return {
     node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, size, planBox),
     more: h("div", { class: "now-more" }, all, said, thinking, see),
+    /** 草样；没有说界面上有什么时是空的。 */
+    look,
     /** 试过的；还没有试的时候是空的。 */
     tried,
     /** 要不要思考的内容：展开了才要。 */
@@ -348,7 +365,8 @@ export function wishNow(see, stop) {
         shown.plan = plans;
         if (planBox.hidden && p.plan) all.open = false;
         planBox.hidden = !p.plan;
-        fill(plan, p.plan && planned(p.plan, "还没有做"));
+        fill(plan, p.plan && planned(p.plan, "还没有做", true));
+        fill(look, p.plan?.sketch?.length > 0 && sketched(p.plan.sketch));
       }
       const tries = JSON.stringify(p.tried ?? []);
       if (tries !== shown.tries) {

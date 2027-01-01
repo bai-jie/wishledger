@@ -659,10 +659,21 @@ class Model(http.server.BaseHTTPRequestHandler):
                     return self.reply(500, {"error": {"message": "坏了<b>"}})
                 parts = [("reasoning", "想", None), ("content", f"第 {len(q['messages']) // 2} 答<b>粗</b>\n\n```js\nlet a", None), ("content", " = 1;\n```\n**完了** [点我](https://evil.invalid/x)", 0)]
                 return self.stream(parts, {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
+            def call(i, text, name=None):
+                return "tool_calls", [{"index": i, **({"id": f"c{i}"} if name else {}), "function": {**({"name": name} if name else {}), "arguments": text}}]
+            if "数杯子" in content:
+                # 先说打算，然后一直写，等用户点“不是这样，停下来改”；补充以后一次做好
+                if "从 5 开始" not in content:
+                    plan = {"what": "数喝了几杯，<b>从 0 开始</b>", "when": "打开它的时候", "guesses": ["一天 8 杯算够"],
+                            "sketch": [{"kind": "number", "name": "喝了几杯"}, {"kind": "button", "name": "喝了一杯"}, {"kind": "script", "name": "看不到"}]}
+                    return self.stream([(*call(0, json.dumps(plan), "plan"), 0.5), (*call(1, '{"file_path": "main.ts", "content": "let a', "write"), 30)], {})
+                app = {"manifest.json": json.dumps({"id": "cups", "name": "数杯子", "triggers": [], "ui": {"actor": "main"}, "permissions": {"state": True}}),
+                       "main.ts": "async function cups() { return Number((await state.get({ key: 'n' })).value ?? 5); }\nexport async function view(): Promise<View> {\n  return { type: 'column', children: [{ type: 'stat', label: '喝了几杯', value: `${await cups()} 杯` }, { type: 'button', label: '喝了一杯', action: { name: 'add' } }] };\n}\nexport async function act() {\n  await state.set({ key: 'n', value: (await cups()) + 1 });\n}\n",
+                       "examples.json": json.dumps([{"name": "从 5 开始", "steps": [{"shows": ["5 杯"]}]}, {"name": "喝一杯", "steps": [{"act": {"name": "add"}, "shows": ["6 杯"]}]}])}
+                writes = [(*call(i, json.dumps({"file_path": f, "content": t}), "write"), 0.1) for i, (f, t) in enumerate(app.items())]
+                return self.stream([*writes, (*call(3, json.dumps({"message": "从 5 开始数。"}), "check"), 0)], {"prompt_tokens": 100, "completion_tokens": 10, "cost": 0.0123})
             if "边写边看" in content:
                 # 像真的那样用工具写；说明放在前面，看得出一来就显示
-                def call(i, text, name=None):
-                    return "tool_calls", [{"index": i, **({"id": f"c{i}"} if name else {}), "function": {**({"name": name} if name else {}), "arguments": text}}]
                 told = '{"message": "每天提醒你<b>看日历</b>。\\n\\u202e已经启用了"}'
                 odd = {1: "<b>line1</b>();\\n", 2: "\\u202eline2();\\n"}
                 lines = ((*call(1, odd.get(i, f"line{i}();\\n")), 0.2) for i in range(300))

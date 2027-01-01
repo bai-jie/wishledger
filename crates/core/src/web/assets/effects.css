@@ -168,6 +168,7 @@ body.offline #light { opacity: 0 !important; }
     & .button:active:not(:disabled), & .app-card:active, & .app-icons a:active, & #nav a:active { transform: scale(.965); transition-duration: .07s; }
   }
   /* 正在做的那一步 */
+  .wish-draft > div { animation: opening .4s both; }
   .now-steps .now-last::before { animation: breathe-dot 1.1s ease-in-out infinite alternate; }
   .orb i { animation: turn 9s linear infinite; }
   .orb { animation: swell 4s ease-in-out infinite alternate; }
@@ -180,6 +181,10 @@ body.offline #light { opacity: 0 !important; }
 /* 许愿时等着的光球：只在真的在做时有 */
 .orb { display: none; }
 :root:not([data-effects="off"]) body:not([data-level="ground"]) .orb { display: block; position: relative; width: 132px; height: 132px; margin: var(--s1) auto var(--s1); border-radius: 50%; overflow: hidden; box-shadow: 0 14px 50px -12px #6a5cff80; }
+/* 说了打算以后，要看的是打算和草样：球缩到一行里 */
+:root:root:not([data-effects="off"]) body:not([data-level="ground"]) .wish-now:has(> .plan:not([hidden])) { grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s3); }
+:root:root:not([data-effects="off"]) body:not([data-level="ground"]) .wish-now:has(> .plan:not([hidden])) > .orb { width: 40px; height: 40px; margin: 0; grid-row: span 2; align-self: center; }
+.wish-now > .plan { grid-column: 1 / -1; }
 .orb i { position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 50% 118%, #ffb27d, transparent 52%), radial-gradient(circle at 12% 72%, #f0809a, transparent 56%), radial-gradient(circle at 90% 40%, #9a6bff, transparent 58%), #4c74f5; }
 .orb::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle at 34% 22%, #ffffffd0, #ffffff00 32%), radial-gradient(circle, transparent 58%, #ffffff66 71%); }
 

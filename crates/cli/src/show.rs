@@ -1505,6 +1505,10 @@ pub fn wish(w: &Wish) -> String {
         for g in &p.guesses {
             let _ = write!(out, "\n  它猜的：{}", esc(g));
         }
+        if !p.sketch.is_empty() {
+            let all: Vec<_> = p.sketch.iter().map(|x| esc(&x.name)).collect();
+            let _ = write!(out, "\n  界面上有：{}", all.join("、"));
+        }
     }
     for (i, c) in w.calls.iter().enumerate() {
         let model = esc(c.model.as_deref().unwrap_or("未知模型"));

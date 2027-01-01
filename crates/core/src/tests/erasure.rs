@@ -784,7 +784,8 @@ impl World {
             .tx(|tx| tx.execute(waiting, rusqlite::params![w.id, mark("wish-waiting")]))
             .unwrap();
         // 写之前说的打算
-        let plan = json!({"what": mark("wish-plan"), "when": "", "guesses": [mark("wish-guess")]});
+        let plan = json!({"what": mark("wish-plan"), "when": "", "guesses": [mark("wish-guess")],
+            "sketch": [{"kind": "list", "name": mark("wish-sketch")}]});
         let said = json!({"wish": w.id, "step": "plan", "plan": plan});
         (e.sys().core())
             .append(NewRecord::new(RecordType::Wish, said).parent(w.id))

@@ -113,7 +113,7 @@ export async function show(root, { id, query }) {
       now.update(p);
       if (pick === "code") code.update(p);
     });
-    working = { id: w.id, node: [now.node, now.tried, now.more], code: code.node, stop };
+    working = { id: w.id, node: [now.node, now.look, now.tried, now.more], code: code.node, stop };
   }
 
   async function draw(must = false) {
@@ -326,7 +326,7 @@ export async function show(root, { id, query }) {
       fill(body, look, box);
       // 要看清了再决定：说话的一块先让开
       if (small()) folded(true);
-      page = await appPage(box, { id: app.app, beside: (x) => fill(look, x) });
+      page = await appPage(box, { id: app.app, beside: (x) => fill(look, h("h2", {}, "先看样子"), x) });
       if (stopped || shown !== mode) page.stop?.();
       return;
     }

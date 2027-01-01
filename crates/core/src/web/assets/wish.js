@@ -166,12 +166,11 @@ async function one(root, { id }) {
   const begin = turns();
 
   /** 正在做的时候跟着进度；做完了就重画。 */
-  function watch() {
+  function watch(w) {
     if (unfollow) return;
     busy(true);
     views.reset();
     counted = "";
-    views.look.replaceChildren(h("p", { class: "wish-none" }, "做好、检查通过以后，这里就是它真正的样子。"));
     const code = codeNow();
     fill(views.code, code.node, h("p", { class: "hint" }, "只当文字，还没有检查，也没有运行。清单（它叫什么、要哪些权限）做好以后才看得到。"));
     now = wishNow(null,
@@ -182,10 +181,14 @@ async function one(root, { id }) {
       }));
     const waiting = h("p", { class: "wish-none" }, "写完以后，系统会拿几种情况逐个试，试完一个这里多一行。");
     fill(views.tried, waiting, now.tried);
+    const plain = h("p", { class: "wish-none" });
+    fill(views.look, plain, now.look);
     views.label("tried", "试过的");
     unfollow = follow(() => run("wish_progress", { wish, thinking: now.thinking(), code: views.at() === "code" ? code.ask() : null }), async (p) => {
       if (!p) return draw();
       now.update(p);
+      plain.hidden = !!p.plan?.sketch?.length;
+      plain.textContent = p.plan && !w.base ? "按它说的，没有界面。做好以后，这里写明什么时候运行、会做什么。" : "做好、检查通过以后，这里就是它真正的样子。";
       const own = (p.tried ?? []).filter((x) => x.name !== null);
       waiting.hidden = !!p.tried?.length;
       const bad = p.tried?.some((x) => x.state === "failed");
@@ -193,7 +196,7 @@ async function one(root, { id }) {
       const key = p.tried?.length ? `${count} ${bad}` : "";
       if (key !== counted) {
         counted = key;
-        views.label("tried", "试过的", key && [" ", count, bad && [" ", h("span", { class: "no", role: "img", "aria-label": "有没通过的" }, "×")]]);
+        views.label("tried", "试过的", key && h("b", {}, count, bad && h("i", { class: "no", role: "img", "aria-label": "，有没通过的" }, " ×")));
       }
       if (views.at() === "code") code.update(p);
     });
@@ -204,7 +207,7 @@ async function one(root, { id }) {
     const w = await run("wish_status", { wish });
     if (stopped || turn.late()) return;
     if (w.status === "working") {
-      watch();
+      watch(w);
     } else {
       unfollow?.();
       unfollow = undefined;
@@ -352,7 +355,7 @@ function headline(w, made, beside) {
     h("div", { class: "app-top" }, made && tile(made), h("div", {}, h("h2", {}, made ? u(made.name, "name") : u(app)),
       h("p", { class: "hint" }, u(app, "id"), ` 版本 ${version}`, !w.uninstalled && (on ? "，正在用" : active ? "，已停用" : beside ? "，还没有启用，先看看" : "，没有在用")))),
     fixResult(w.result),
-    !w.uninstalled && !beside && h("div", { class: "buttons wide" },
+    !w.uninstalled && (!beside || active) && h("div", { class: "buttons wide" },
       on && made.ui ? h("a", { class: "button primary", href: opening(app) }, "打开") : page,
       h("a", { class: "button", href: `#/bench/${w.id}` }, "在旁边接着改")));
 }

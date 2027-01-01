@@ -106,8 +106,8 @@ export async function one(root, { id, beside }) {
     // 没有启用成，但数据已经放回了：也要看得到、清得掉
     const going = (info.active || info.saved && data.exported_at == null) && leaving(info, data, () => forget(id), redraw);
     const [picture, can] = look ? firstLook(id, look) : [];
-    const apart = beside && info.pending;
-    if (apart) beside(looked(info, review, picture));
+    const apart = !!beside;
+    if (apart && info.pending) beside(looked(info, review, picture));
     const lost = refill(root,
       !apart && h("a", { class: "back", href: "#/apps" }, "应用"),
       !apart && h("header", { class: "app-head" },

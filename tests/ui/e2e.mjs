@@ -418,6 +418,7 @@ async function fixing() {
   await see("旧代码以同样的错误失败，新代码通过");
   await click("文件名没有横线", ".changes");
   await see("运行失败：cannot read property 'trim'");
+  await page.click("input[name=wish-look][value=code]");
   await see("+  const names = entries.map");
   await shot("让模型修-修好了", { only: ["", "-手机", "-深色"] });
   await click("同意这些权限");
@@ -1001,6 +1002,38 @@ async function chatting() {
   await cli("uninstall", "chat", "--yes");
 }
 
+/** 先说打算、画草样；真的点一次“不是这样，停下来改”，补充一句接着做。 */
+async function rethink() {
+  step("许愿：打算不对，停下来改，接着做好");
+  await cli("models", "add-service", await host.chat_service(), "--title", "写应用的", "--no-key");
+  const service = () => cli("--json", "models").then((x) => JSON.parse(x).data.services.find((s) => s.title === "写应用的").id);
+  await cli("models", "add", await service(), "fake/quick", "--title", "写应用");
+  const config = JSON.parse(await cli("--json", "models")).data.configs.find((c) => c.title === "写应用").id;
+  await cli("models", "use", "wish", config);
+  await go("#/wish");
+  await type("textarea[name=wish]", "数杯子");
+  await click("许愿", "form");
+  await click("同意并继续", "dialog");
+  await see("还不是真的");
+  await see("喝了一杯");
+  await see("<b>从 0 开始</b>");
+  await unseen("看不到");
+  assert.equal(await page.$(".wish-draft :is(button, a, input)"), null, "草样点不了");
+  await shot("许愿-草样", { only: ["", "-手机"] });
+  await click("不是这样，停下来改");
+  await see("哪里不对，想改成什么样？");
+  await until("可以直接写", () => page.evaluate(() => document.activeElement?.name === "reply"));
+  await type("textarea[name=reply]", "从 5 开始");
+  await click("接着做");
+  await until("换成了成品", () => page.$(".wish-look .app-ui"), 40000);
+  await see("5 杯");
+  await unseen("还不是真的");
+  await cli("uninstall", "cups", "--yes");
+  await cli("models", "use", "wish", "command");
+  await cli("models", "remove", config);
+  await cli("models", "remove-service", await service());
+}
+
 /** 许愿、让模型修、换外观。要有画不出来的“系统设置”。 */
 async function wishes() {
   step("许愿：告知、提问、回答、结果");
@@ -1069,9 +1102,12 @@ async function wishes() {
     await click("许愿", "form");
     await see(want, 30000);
   }
+  await rethink();
   await go("#/wish");
   await type("textarea[name=wish]", "慢慢来");
   await click("许愿", "form");
+  // 换过模型，说明要再同意一次
+  await click("同意并继续", "dialog");
   await see("模型正在写");
   await click("取消");
   await see("你取消了");
