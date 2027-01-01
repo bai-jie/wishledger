@@ -31568,6 +31568,43 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "sketch": {
+                    "description": "草样：界面上有哪几块，照次序；没有界面、没有说的是空的",
+                    "type": "array",
+                    "items": {
+                      "description": "草样里的一块。只有种类和名称，由系统画成灰色的轮廓，不运行任何东西。",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "button",
+                                "list",
+                                "input",
+                                "chart",
+                                "calendar",
+                                "text"
+                              ]
+                            },
+                            {
+                              "description": "大数字",
+                              "type": "string",
+                              "const": "number"
+                            }
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -32953,6 +32990,43 @@
                       "type": "array",
                       "items": {
                         "type": "string"
+                      }
+                    },
+                    "sketch": {
+                      "description": "草样：界面上有哪几块，照次序；没有界面、没有说的是空的",
+                      "type": "array",
+                      "items": {
+                        "description": "草样里的一块。只有种类和名称，由系统画成灰色的轮廓，不运行任何东西。",
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "oneOf": [
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "button",
+                                  "list",
+                                  "input",
+                                  "chart",
+                                  "calendar",
+                                  "text"
+                                ]
+                              },
+                              {
+                                "description": "大数字",
+                                "type": "string",
+                                "const": "number"
+                              }
+                            ]
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "name"
+                        ]
                       }
                     }
                   },
@@ -34353,6 +34427,43 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "sketch": {
+                          "description": "草样：界面上有哪几块，照次序；没有界面、没有说的是空的",
+                          "type": "array",
+                          "items": {
+                            "description": "草样里的一块。只有种类和名称，由系统画成灰色的轮廓，不运行任何东西。",
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "oneOf": [
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "button",
+                                      "list",
+                                      "input",
+                                      "chart",
+                                      "calendar",
+                                      "text"
+                                    ]
+                                  },
+                                  {
+                                    "description": "大数字",
+                                    "type": "string",
+                                    "const": "number"
+                                  }
+                                ]
+                              },
+                              "name": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "name"
+                            ]
+                          }
                         }
                       },
                       "required": [
@@ -34859,6 +34970,43 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "sketch": {
+                    "description": "草样：界面上有哪几块，照次序；没有界面、没有说的是空的",
+                    "type": "array",
+                    "items": {
+                      "description": "草样里的一块。只有种类和名称，由系统画成灰色的轮廓，不运行任何东西。",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "oneOf": [
+                            {
+                              "type": "string",
+                              "enum": [
+                                "button",
+                                "list",
+                                "input",
+                                "chart",
+                                "calendar",
+                                "text"
+                              ]
+                            },
+                            {
+                              "description": "大数字",
+                              "type": "string",
+                              "const": "number"
+                            }
+                          ]
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "name"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -34866,6 +35014,53 @@
                   "when",
                   "guesses"
                 ]
+              },
+              "tried": {
+                "description": "最近一次检查里逐个试的；还没有检查过则为空",
+                "type": "array",
+                "items": {
+                  "description": "检查时试过的一种情况。通过没有由系统照真的结果写，模型说了不算。",
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "description": "例子的名称，模型写的；空的是系统自动试的每个按钮和表单",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "state": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "passed"
+                          ]
+                        },
+                        {
+                          "description": "没有通过，接着会改",
+                          "type": "string",
+                          "const": "failed"
+                        },
+                        {
+                          "description": "改过了，还没有重新试到",
+                          "type": "string",
+                          "const": "again"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "state"
+                  ]
+                }
+              },
+              "to_try": {
+                "description": "一共几个例子要试，不算自动试的",
+                "type": "integer",
+                "format": "uint",
+                "minimum": 0,
+                "default": 0
               },
               "thinking": {
                 "description": "思考的最后一段；要了才给",

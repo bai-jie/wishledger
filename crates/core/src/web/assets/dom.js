@@ -180,6 +180,10 @@ export function refill(root, ...children) {
   return lost;
 }
 
+/** 同一块地方换着看几样：一排里选一个。`ways`：值和上面的字；`pick`：现在选的；`choose`：选了哪个。 */
+export const segments = (label, name, ways, pick, choose) => h("div", { class: "segments", role: "radiogroup", "aria-label": label },
+  ways.map(([v, text]) => h("label", {}, h("input", { type: "radio", name, value: v, checked: v === pick, onchange: () => choose(v) }), h("span", {}, text))));
+
 /** 夹在系统的话中间的外来文字：隔离文字方向，免得把旁边的字挪位。 */
 export const u = (text, cls) => h("bdi", { class: cls }, text);
 

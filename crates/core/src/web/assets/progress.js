@@ -81,13 +81,41 @@ const steps = {
   edit: ["改要变的地方", (n) => `第 ${n} 处`],
 };
 
-/** 模型写之前说的打算；`when`：写明现在做到哪里了。只是它说的，不是权限。 */
-export const planned = (p, when) => [
+/** 草样：照打算里说的几块画灰色的轮廓。名称是模型写的；种类固定，认不出的不画；什么也点不了。 */
+const shapes = {
+  number: (name) => [h("span", { class: "hint" }, name), h("i")],
+  button: (name) => h("span", { class: "draft-press" }, name),
+  list: (name) => [h("span", { class: "hint" }, name), h("i"), h("i"), h("i")],
+  input: (name) => [h("span", { class: "hint" }, name), h("i")],
+  chart: (name) => [h("span", { class: "hint" }, name), h("span", { class: "draft-bars" }, [40, 75, 55, 90, 60].map(() => h("i")))],
+  calendar: (name) => [h("span", { class: "hint" }, name), h("span", { class: "draft-days" }, Array.from({ length: 14 }, () => h("i")))],
+  text: (name) => h("span", {}, name),
+};
+export const sketched = (parts) => h("figure", { class: "wish-draft" },
+  h("figcaption", {}, h("strong", {}, "草样"), " ", h("span", { class: "hint" }, "还不是真的，做好了换成真的界面")),
+  parts.filter((p) => Object.hasOwn(shapes, p.kind)).map((p) => h("div", { class: `draft-${p.kind}` }, shapes[p.kind](u(p.name)))));
+
+/** 模型写之前说的打算；`when`：写明现在做到哪里了；`brief`：还在做，少占几行。只是它说的，不是权限。 */
+export const planned = (p, when, brief) => [
   h("p", {}, h("strong", {}, "打算"), " ", h("span", { class: "hint" }, `模型说的，${when}`)),
   h("p", {}, u(p.what)),
   p.when && h("p", {}, "什么时候运行：", u(p.when)),
-  p.guesses.length > 0 && [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))],
+  p.guesses.length > 0 && (brief ? h("p", {}, "它猜的：", p.guesses.map((g, i) => [i > 0 && "；", u(g)])) : [h("p", {}, "你没有说、它猜的："), h("ul", {}, p.guesses.map((g) => h("li", {}, u(g))))]),
 ];
+
+/**
+ * 检查时试过的，一种情况一行。名称是模型写的；勾是系统照真的结果打的。
+ */
+const tries = {
+  passed: ["✓", "yes", ""],
+  failed: ["×", "no", "没通过，正在改"],
+  again: ["○", "again", "等着再试"],
+};
+export const triedNow = (all) => h("ul", { class: "rows tried" }, all.map((x) => {
+  const [sign, cls, text] = tries[x.state];
+  return h("li", { class: "row" }, h("span", { class: cls, role: "img", "aria-label": { passed: "通过", failed: "没通过", again: "还没试" }[x.state] }, sign),
+    h("span", { class: "row-main" }, x.name === null ? "把每个按钮和表单都点一遍" : u(x.name)), text && h("span", { class: "hint" }, text));
+}));
 
 const nameOf = (s) => (s.kind === "queued" && s.ms > 2000 ? "还没有发出去，在等别的提问答完" : steps[s.kind][0]);
 
@@ -267,18 +295,26 @@ export function codeNow() {
 /**
  * 许愿正在做的：每一步用了多久，模型的说明，想看的话还有它在想什么。
  * `stop`：觉得打算不对时停下来改的按钮。
- * `see`：去看它写的代码的链接或按钮；用外部命令写的中途没有代码，就不显示。
+ * `see`：去看它写的代码的按钮；用外部命令写的中途没有代码，就不显示。
+ * 返回的 `node` 是一直要看得到的；`more` 是做到哪几步、它在想什么，放在后面。
  */
 export function wishNow(see, stop) {
   const list = h("ol", { class: "now-steps" });
   const status = h("p", { class: "now-doing", role: "status" });
+  // 每秒都变的不放进读屏会念的那一行
+  const size = h("p", { class: "hint now-size" });
+  const sum = h("summary", {});
   const total = h("p", { class: "hint" });
   const said = h("div", { class: "now-said" });
   const plan = h("div", { class: "now-planned" });
   const planBox = h("div", { class: "plan", hidden: true }, plan, stop);
+  const look = h("div", { class: "now-look" });
+  const tried = h("div", { class: "now-tried" });
   const thought = h("div", { class: "now-thought" });
   const think = growing((box) => fill(thought, h("p", { class: "hint" }, "只是它的草稿，做完就不留了。"), box));
   const thinking = h("details", { hidden: true }, h("summary", {}, "看它在想什么"), thought);
+  // 说了打算以后，做到哪几步就不是要紧的了
+  const all = h("details", { class: "now-all", open: true }, sum, list, total);
   let rows = [];
   let shown = {};
 
@@ -297,7 +333,12 @@ export function wishNow(see, stop) {
   }
 
   return {
-    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, planBox, list, total, said, thinking, see),
+    node: h("section", { class: "wish-now", "aria-label": "进度" }, h("div", { class: "orb" }, h("i")), status, size, planBox),
+    more: h("div", { class: "now-more" }, all, said, thinking, see),
+    /** 草样；没有说界面上有什么时是空的。 */
+    look,
+    /** 试过的；还没有试的时候是空的。 */
+    tried,
     /** 要不要思考的内容：展开了才要。 */
     thinking: () => thinking.open,
     update(p) {
@@ -306,6 +347,8 @@ export function wishNow(see, stop) {
       const before = p.before.at(-1);
       const fixing = before?.unproven ? "，上一次没有证明修好了" : before?.problems > 0 ? `，改上一次检查出的 ${before.problems} 个问题` : "";
       set(status, `${n > 0 ? `第 ${n + 1} 次写${fixing}：` : "正在做："}${nameOf(last)}`);
+      set(size, [last.size === null ? "" : steps[last.kind][1]?.(last.size) ?? "", `一共 ${spent(p.ms)}`].filter(Boolean).join("，"));
+      set(sum, "做到哪几步了");
       draw([
         ...p.before.map((b, i) => ({ key: `before ${i}`, name: `第 ${i + 1} 次写`, size: b.unproven ? "通过了检查，但没有证明修好了" : `检查出 ${b.problems} 个问题`, ms: b.ms })),
         // 马上就有回音的，不值得占一行
@@ -316,12 +359,19 @@ export function wishNow(see, stop) {
       const recent = !p.recent_ms ? "一般要几分钟。"
         : p.slower ? "这次写得比前几次都久，还在做。"
         : `这个模型前几次每次写了 ${between(p.recent_ms)}；需求复杂、没写对要再写时会更久。`;
-      set(total, `一共 ${spent(p.ms)}。${recent}可以离开这一页。`);
+      set(total, `${recent}可以离开这一页。`);
       const plans = JSON.stringify(p.plan);
       if (plans !== shown.plan) {
         shown.plan = plans;
+        if (planBox.hidden && p.plan) all.open = false;
         planBox.hidden = !p.plan;
-        fill(plan, p.plan && planned(p.plan, "还没有做"));
+        fill(plan, p.plan && planned(p.plan, "还没有做", true));
+        fill(look, p.plan?.sketch?.length > 0 && sketched(p.plan.sketch));
+      }
+      const tries = JSON.stringify(p.tried ?? []);
+      if (tries !== shown.tries) {
+        shown.tries = tries;
+        fill(tried, p.tried?.length > 0 && triedNow(p.tried));
       }
       if (p.message !== shown.message) {
         shown.message = p.message;

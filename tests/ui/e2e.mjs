@@ -225,7 +225,7 @@ async function lateAnswers() {
 }
 
 async function beside() {
-  step("接着改：做好了换到旁边，第一次照旧看权限");
+  step("接着改：做好了原处换成成品，第一次照旧看权限");
   const bench = async (t) => {
     await type("textarea[name=say]", t);
     await page.click(".bench-say button[type=submit]");
@@ -241,8 +241,14 @@ async function beside() {
   await go("#/wish");
   await type("textarea[name=wish]", "帮我数数");
   await click("许愿", "form");
-  await until("换到了旁边", () => page.evaluate(() => location.hash.startsWith("#/bench/")), 40000);
-  const here = await page.evaluate(() => location.hash);
+  await until("原处换成了成品", () => page.$(".wish-look .app-ui"), 40000);
+  assert.ok((await text()).includes("数到 0"));
+  await until("先看样子，再看权限", () => page.evaluate(() => !!(document.querySelector(".wish-look").compareDocumentPosition(document.querySelector(".wish-enable .steps")) & 4)));
+  await shot("许愿-做好了", { only: ["", "-手机"] });
+  await page.click("input[name=wish-look][value=tried]");
+  await see("从零开始");
+  await page.click("input[name=wish-look][value=look]");
+  const here = (await page.evaluate(() => location.hash)).replace("#/wish/", "#/bench/");
   await see("没列出来的一律不行");
   assert.equal((await using()).active, null);
   await click("同意并启用");
@@ -412,9 +418,9 @@ async function fixing() {
   await see("旧代码以同样的错误失败，新代码通过");
   await click("文件名没有横线", ".changes");
   await see("运行失败：cannot read property 'trim'");
+  await page.click("input[name=wish-look][value=code]");
   await see("+  const names = entries.map");
   await shot("让模型修-修好了", { only: ["", "-手机", "-深色"] });
-  await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
   await see("1 首歌，跳过 1 个");
@@ -996,6 +1002,38 @@ async function chatting() {
   await cli("uninstall", "chat", "--yes");
 }
 
+/** 先说打算、画草样；真的点一次“不是这样，停下来改”，补充一句接着做。 */
+async function rethink() {
+  step("许愿：打算不对，停下来改，接着做好");
+  await cli("models", "add-service", await host.chat_service(), "--title", "写应用的", "--no-key");
+  const service = () => cli("--json", "models").then((x) => JSON.parse(x).data.services.find((s) => s.title === "写应用的").id);
+  await cli("models", "add", await service(), "fake/quick", "--title", "写应用");
+  const config = JSON.parse(await cli("--json", "models")).data.configs.find((c) => c.title === "写应用").id;
+  await cli("models", "use", "wish", config);
+  await go("#/wish");
+  await type("textarea[name=wish]", "数杯子");
+  await click("许愿", "form");
+  await click("同意并继续", "dialog");
+  await see("还不是真的");
+  await see("喝了一杯");
+  await see("<b>从 0 开始</b>");
+  await unseen("看不到");
+  assert.equal(await page.$(".wish-draft :is(button, a, input)"), null, "草样点不了");
+  await shot("许愿-草样", { only: ["", "-手机"] });
+  await click("不是这样，停下来改");
+  await see("哪里不对，想改成什么样？");
+  await until("可以直接写", () => page.evaluate(() => document.activeElement?.name === "reply"));
+  await type("textarea[name=reply]", "从 5 开始");
+  await click("接着做");
+  await until("换成了成品", () => page.$(".wish-look .app-ui"), 40000);
+  await see("5 杯");
+  await unseen("还不是真的");
+  await cli("uninstall", "cups", "--yes");
+  await cli("models", "use", "wish", "command");
+  await cli("models", "remove", config);
+  await cli("models", "remove-service", await service());
+}
+
 /** 许愿、让模型修、换外观。要有画不出来的“系统设置”。 */
 async function wishes() {
   step("许愿：告知、提问、回答、结果");
@@ -1020,14 +1058,15 @@ async function wishes() {
   await click("回答");
   await see("模型正在写");
   await shot("许愿进行中", { only: ["", "-深色"] });
-  await see("去看权限和计划", 40000);
+  await see("同意这些权限", 40000);
+  await see("它没有界面");
   assert.ok((await text()).includes("\\u{202e}"), "双向控制符要显示出来");
-  await click("看清单、例子和代码");
+  await shot("许愿结果");
+  await page.click("input[name=wish-look][value=code]");
   await see('"permissions"');
   await unseen("await notify");
   await click("代码，", ".source", false);
   await see("await notify");
-  await shot("许愿结果");
   await click("问了模型 2 次", undefined, false);
   await click("看每次发出去的和模型写的");
   await click("发出去的内容", "ol li:first-child");
@@ -1035,7 +1074,6 @@ async function wishes() {
   await click("全部显示", "ol li:first-child", false);
   await see("用户：提醒我喝水");
   const wished = await page.evaluate(() => location.hash);
-  await click("去看权限和计划");
   await click("同意这些权限");
   await click("开始预演");
   await click("执行这 1 项并启用");
@@ -1043,7 +1081,7 @@ async function wishes() {
   // 启用以后，许愿的那一页不再叫人去看权限
   await go(wished);
   await see("正在用");
-  await unseen("去看权限和计划");
+  await unseen("同意这些权限");
   await click("看它的页面");
   await see("启用中");
 
@@ -1064,9 +1102,12 @@ async function wishes() {
     await click("许愿", "form");
     await see(want, 30000);
   }
+  await rethink();
   await go("#/wish");
   await type("textarea[name=wish]", "慢慢来");
   await click("许愿", "form");
+  // 换过模型，说明要再同意一次
+  await click("同意并继续", "dialog");
   await see("模型正在写");
   await click("取消");
   await see("你取消了");
@@ -5024,7 +5065,7 @@ async function watching() {
   await click("许愿", "form");
   await click("同意并继续", "dialog");
   await see("想怎么做");
-  await click("看它在想什么", ".wish-now", false);
+  await click("看它在想什么", ".now-more", false);
   await see("用户要<i>提醒</i>");
   await see("用 timer\\u{202e}。");
   await shot("许愿-正在想", { only: ["", "-手机"] });
@@ -5066,7 +5107,7 @@ async function liveCode() {
   });
   await sleep(2500);
   assert.equal(await page.evaluate(() => window.askedCode), 0, "没点开就不取");
-  await click("看它写的代码");
+  await page.click("input[name=wish-look][value=code]");
   const rows = () => page.$$eval(".now-code li", (all) => all.length);
   await until("看到了代码", async () => (await rows()) > 3);
   await see("还没有检查，也没有运行");
@@ -5089,12 +5130,12 @@ async function howLong() {
     const now = wishNow();
     return [[null, false], [[33900, 35000], false], [[33000, 33900], false], [[33900, 125000], false], [[33900, 35000], true]].map(([recent_ms, slower]) => {
       now.update({ ms: 88000, before: [], steps: [{ kind: "thinking", ms: 88000, size: 1 }], recent_ms, slower, message: null, thinking: null });
-      return now.node.querySelector(":scope > p.hint").textContent;
+      return now.more.querySelector(".now-all > p.hint").textContent;
     });
   });
   const recent = (time) => `这个模型前几次每次写了 ${time}；需求复杂、没写对要再写时会更久。`;
   assert.deepEqual(said, ["一般要几分钟。", recent("33 秒到 35 秒"), recent("33 秒"), recent("33 秒到 2 分 5 秒"), "这次写得比前几次都久，还在做。"]
-    .map((x) => `一共 1 分 28 秒。${x}可以离开这一页。`));
+    .map((x) => `${x}可以离开这一页。`));
 }
 
 /**

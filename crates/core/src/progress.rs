@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::{
     builtin::changes::diff,
     core::Core,
+    examples::Trying,
     explain::{self, Said},
     ledger::DbResult,
     manifest::Package,
@@ -45,6 +46,9 @@ const MAX_CODE: usize = 256 << 10;
 /// 上一次为什么没通过：最多给几条，每条多少字。
 const MAX_WHY: usize = 20;
 const MAX_WHY_TEXT: usize = 1000;
+/// 逐条打勾：最多给几条，名称多少字。
+const MAX_TRIED: usize = 40;
+const MAX_TRIED_NAME: usize = 80;
 
 /// 许愿写一次分成的几步，按发生的先后。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -100,6 +104,24 @@ pub struct Attempt {
     pub unproven: bool,
 }
 
+/// 检查时试过的一种情况。通过没有由系统照真的结果写，模型说了不算。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct TriedNow {
+    /// 例子的名称，模型写的；空的是系统自动试的每个按钮和表单
+    pub name: Option<String>,
+    pub state: TriedState,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TriedState {
+    Passed,
+    /// 没有通过，接着会改
+    Failed,
+    /// 改过了，还没有重新试到
+    Again,
+}
+
 /// 一次许愿正做到哪一步。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct WishProgress {
@@ -117,6 +139,12 @@ pub struct WishProgress {
     /// 模型说的打算，可能还没写完；只给用户看
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<WishPlan>,
+    /// 最近一次检查里逐个试的；还没有检查过则为空
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<TriedNow>,
+    /// 一共几个例子要试，不算自动试的
+    #[serde(default)]
+    pub to_try: usize,
     /// 思考的最后一段；要了才给
     pub thinking: Option<String>,
     /// 写到一半的代码；要了才给，用外部命令写的没有
@@ -308,6 +336,8 @@ struct Tracker {
     draft: Option<Arc<Now>>,
     /// 说过的打算
     plan: Option<WishPlan>,
+    tried: Vec<TriedNow>,
+    to_try: usize,
     /// 现在写的这一次
     round: Round,
 }
@@ -388,6 +418,8 @@ impl Board {
             last: None,
             draft: None,
             plan: None,
+            tried: vec![],
+            to_try: 0,
             round: Round::new(),
         });
         match w.stage {
@@ -412,6 +444,8 @@ impl Board {
                         .map(|p| clip(p, MAX_WHY_TEXT))
                         .collect(),
                 }));
+                // 改了名称或去掉了的，这次没有试到
+                t.tried.retain(|x| x.state != TriedState::Again);
                 t.round = Round::new();
             }
             _ => {}
@@ -447,14 +481,38 @@ impl Board {
     pub(crate) fn wish_whole(&self, id: i64) {
         if let Some(t) = lock(&self.wishes).get_mut(&id) {
             t.draft = None;
+            t.tried.clear();
             t.round = Round::new();
         }
     }
 
-    /// 类型检查完了，开始跑例子。
-    pub(crate) fn wish_examples(&self, id: i64) {
-        if let Some(t) = lock(&self.wishes).get_mut(&id) {
-            t.round.examples = Some(Instant::now());
+    /// 类型检查完了，开始跑例子；之后试完一个说一声。
+    pub(crate) fn wish_trying(&self, id: i64, now: Trying) {
+        let mut all = lock(&self.wishes);
+        let Some(t) = all.get_mut(&id) else { return };
+        let (name, passed) = match now {
+            Trying::Start(all) => {
+                t.round.examples = Some(Instant::now());
+                t.to_try = all;
+                // 代码改过，上次的不算数了
+                for x in &mut t.tried {
+                    x.state = TriedState::Again;
+                }
+                return;
+            }
+            Trying::Done { name, passed } => (Some(clip(name, MAX_TRIED_NAME)), passed),
+            Trying::Buttons { passed } => (None, passed),
+        };
+        let state = match passed {
+            true => TriedState::Passed,
+            false => TriedState::Failed,
+        };
+        let again = |x: &&mut TriedNow| x.state == TriedState::Again && x.name == name;
+        let room = t.tried.len() < MAX_TRIED;
+        match t.tried.iter_mut().find(again) {
+            Some(x) => x.state = state,
+            None if room => t.tried.push(TriedNow { name, state }),
+            None => {}
         }
     }
 
@@ -627,6 +685,8 @@ impl Core {
             recent_ms: t.round.recent_ms,
             message,
             plan,
+            tried: t.tried,
+            to_try: t.to_try,
             thinking: live
                 .filter(|_| thinking)
                 .map(Live::thinking)

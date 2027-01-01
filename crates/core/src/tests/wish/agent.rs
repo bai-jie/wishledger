@@ -190,7 +190,9 @@ fn a_new_app_is_written_with_tools_and_only_waits() {
 fn a_plan_is_shown_before_anything_is_written() {
     let w = world(|_| {});
     let guesses = json!([" ", 3, "晚上不提醒", "a", "b", "c", "d", "e"]);
-    let plan = json!({"what": "每小时提醒你\n喝水", "when": "很".repeat(1000), "guesses": guesses, "allow": "all"});
+    let plan = json!({"what": "每小时提醒你\n喝水", "when": "很".repeat(1000), "guesses": guesses, "allow": "all",
+        "sketch": [{"kind": "number", "name": "今天\n几杯", "action": "x"}, {"kind": "iframe", "name": "看不出"}, 3, {"kind": "button"},
+            {"kind": "list", "name": "长".repeat(99)}, {"kind": "text"}, {"kind": "text"}, {"kind": "text"}, {"kind": "text"}]});
     w.says_then_holds(&[("plan", plan)]);
     let id = w.start(None);
     w.until_asked(2);
@@ -199,6 +201,15 @@ fn a_plan_is_shown_before_anything_is_written() {
     assert_eq!(p.what, "每小时提醒你 喝水");
     assert!(p.when.chars().count() < 130, "{}", p.when);
     assert_eq!(p.guesses, ["晚上不提醒", "a", "b", "c", "d"]);
+    use crate::wish::SketchKind::*;
+    let kinds: Vec<_> = p.sketch.iter().map(|x| x.kind).collect();
+    assert_eq!(kinds, [Number, Button, List, Text, Text, Text]);
+    assert_eq!(p.sketch[0].name, "今天 几杯");
+    assert!(p.sketch[2].name.chars().count() < 30);
+    // 以前记的没有这一项
+    let old: crate::wish::WishPlan =
+        serde_json::from_value(json!({"what": "a", "when": "", "guesses": []})).unwrap();
+    assert!(old.sketch.is_empty());
     assert!(w.results()[0].contains("接着写"));
     assert_eq!(w.get(id).plan, Some(p.clone()));
 
@@ -565,6 +576,76 @@ fn only_the_first_round_falls_back() {
     w.s.says(&water(GOOD).to_string());
     assert_eq!(w.wish(None).status, WishStatus::Failed);
     assert_eq!(w.s.asked().len(), 2);
+}
+
+/// 检查时逐个试的看得到：勾照真的结果打，没通过的改好、重新试过才变。
+#[test]
+fn each_example_is_ticked_by_what_happened() {
+    use crate::progress::{TriedNow, TriedState::*};
+    let w = world(|_| {});
+    let mut app = water("await notify({ title: '喝水', body: '错的' });");
+    let long = format!("<b>已经通过</b>{}", "很".repeat(82));
+    let mut second = app["examples"][0].clone();
+    second["name"] = json!(long);
+    second["requests"] = json!([{"capability": "notify", "args": {"title": "喝水", "body": "错的"}, "reply": {"ok": {"delivered": true}}}]);
+    app["examples"].as_array_mut().unwrap().push(second);
+    let mut all = whole(&app);
+    all.push(check());
+    w.says_then_holds(&all);
+    let id = w.start(None);
+    w.until_asked(2);
+    let p = w.e.sys().core().wish_progress(id, false, None).unwrap();
+    let states: Vec<_> = p.tried.iter().map(|x| x.state).collect();
+    assert_eq!(
+        (states, p.to_try),
+        (vec![Failed, Passed, Passed], 3),
+        "{:?}",
+        p.tried
+    );
+    assert!(p.tried[2].name.as_ref().unwrap().chars().count() <= 81);
+
+    // 重新开始试：以前的勾不算数，试到才算；这次没有的去掉
+    use crate::examples::Trying;
+    let board = &w.e.sys().core().progress;
+    let now = || {
+        w.e.sys()
+            .core()
+            .wish_progress(id, false, None)
+            .unwrap()
+            .tried
+    };
+    let first = p.tried[0].name.clone().unwrap();
+    board.wish_trying(id, Trying::Start(1));
+    assert!(now().iter().all(|x| x.state == Again));
+    board.wish_trying(
+        id,
+        Trying::Done {
+            name: &first,
+            passed: true,
+        },
+    );
+    board.wish_trying(id, Trying::Buttons { passed: true });
+    let states: Vec<_> = now().iter().map(|x| x.state).collect();
+    assert_eq!(states, [Passed, Again, Again, Passed]);
+    assert_eq!(
+        now()[3],
+        TriedNow {
+            name: None,
+            state: Passed
+        }
+    );
+    for _ in 0..100 {
+        board.wish_trying(
+            id,
+            Trying::Done {
+                name: "又一个",
+                passed: true,
+            },
+        );
+    }
+    assert_eq!(now().len(), 40);
+    w.e.run(Command::CancelWish { wish: id });
+    w.e.sys().wait_idle();
 }
 
 /// 说做好了不算：最后一次改动以后检查通过才算。

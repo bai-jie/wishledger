@@ -65,6 +65,8 @@ const MAX_PROMPT: usize = 600_000;
 const MAX_PLAN_WHAT: usize = 300;
 const MAX_PLAN_LINE: usize = 120;
 const MAX_GUESSES: usize = 5;
+const MAX_SKETCH: usize = 6;
+const MAX_SKETCH_NAME: usize = 24;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -192,6 +194,29 @@ pub struct WishPlan {
     pub when: String,
     /// 它猜的几样
     pub guesses: Vec<String>,
+    /// 草样：界面上有哪几块，照次序；没有界面、没有说的是空的
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sketch: Vec<SketchPart>,
+}
+
+/// 草样里的一块。只有种类和名称，由系统画成灰色的轮廓，不运行任何东西。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SketchPart {
+    pub kind: SketchKind,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SketchKind {
+    /// 大数字
+    Number,
+    Button,
+    List,
+    Input,
+    Chart,
+    Calendar,
+    Text,
 }
 
 impl WishPlan {
@@ -202,6 +227,14 @@ impl WishPlan {
             clip(&words.join(" "), max)
         };
         let guesses = v["guesses"].as_array().map_or(&[][..], Vec::as_slice);
+        let sketch = v["sketch"].as_array().map_or(&[][..], Vec::as_slice);
+        // 认不出的种类跳过；正写到一半的那块也是
+        let part = |p: &Value| {
+            Some(SketchPart {
+                kind: SketchKind::deserialize(&p["kind"]).ok()?,
+                name: line(&p["name"], MAX_SKETCH_NAME),
+            })
+        };
         let p = Self {
             what: line(&v["what"], MAX_PLAN_WHAT),
             when: line(&v["when"], MAX_PLAN_LINE),
@@ -209,6 +242,7 @@ impl WishPlan {
                 .filter(|g| !g.is_empty())
                 .take(MAX_GUESSES)
                 .collect(),
+            sketch: sketch.iter().filter_map(part).take(MAX_SKETCH).collect(),
         };
         (!p.what.is_empty()).then_some(p)
     }
@@ -1292,14 +1326,14 @@ impl Core {
             ));
         }
         problems.extend(self.unfit(&package.manifest)?);
-        let checked = match self.check_steps(&package, stop, &|| self.progress.wish_examples(w.id))
-        {
-            Ok(c) => c,
-            Err(e) => {
-                problems.push(e.message);
-                return Ok(fix(problems));
-            }
-        };
+        let checked =
+            match self.check_steps(&package, stop, &|t| self.progress.wish_trying(w.id, t)) {
+                Ok(c) => c,
+                Err(e) => {
+                    problems.push(e.message);
+                    return Ok(fix(problems));
+                }
+            };
         problems.extend(checked.problems.iter().cloned());
         for p in &checked.unused_permissions {
             problems.push(format!("清单里有权限 {p}，但代码没有用到，去掉它"));
@@ -1403,7 +1437,7 @@ impl Core {
             ..p.clone()
         };
         // 界面的例子可能多出自动检查的结果，所以按名字找
-        let results = self.try_examples(&old, code, stop);
+        let results = self.try_examples(&old, code, stop, &|_| {});
         for c in changes.iter_mut().filter(|c| c.before.is_some()) {
             c.old_result = (results.iter())
                 .find(|t| t.result.name == c.name)

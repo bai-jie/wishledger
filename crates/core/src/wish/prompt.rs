@@ -843,8 +843,13 @@ pub(super) fn agent_tools(guide: bool) -> Value {
             "写之前告诉用户你打算做什么，用户马上看得到。只是说一声，不算做完，也不代表得到同意。",
             json!({"what": {"type": "string", "description": "做成什么样，一两句中文，不用术语"},
                 "when": {"type": "string", "description": "什么时候运行，一句话，如“每小时一次”“打开它的时候”"},
-                "guesses": {"type": "array", "items": {"type": "string"}, "description": "用户没有说、你自己定的，每样一短句，最多 5 样，没有就空着"}}),
-            json!(["what", "when", "guesses"]),
+                "guesses": {"type": "array", "items": {"type": "string"}, "description": "用户没有说、你自己定的，每样一短句，最多 5 样，没有就空着"},
+                "sketch": {"type": "array", "description": "打开它会看到哪几块，从上到下，最多 6 块，只挑要紧的。没有界面就空着",
+                    "items": {"type": "object", "properties": {
+                        "kind": {"type": "string", "enum": ["number", "button", "list", "input", "chart", "calendar", "text"], "description": "number 是大数字"},
+                        "name": {"type": "string", "description": "上面写的字，几个字，如“今天喝了几杯”“喝了一杯”"}},
+                        "required": ["kind", "name"], "additionalProperties": false}}}),
+            json!(["what", "when", "guesses", "sketch"]),
         ),
         tool(
             "read",
